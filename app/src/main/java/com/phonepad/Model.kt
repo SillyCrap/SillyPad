@@ -191,6 +191,7 @@ class AppState(
     var rumbleGlow: Boolean = true,          // glow/spark border while rumbling
     var rumbleVibrate: Boolean = true,       // pass rumble on to the controller's motors
     var keepAwake: Boolean = true,           // low-latency mode: keep the Bluetooth link out of sniff
+    var lastHost: String = "",               // Bluetooth address of the last PC, for auto-reconnect
 ) {
     private val base = Profile.keyboardMouse()
     /** Keyboard & Mouse first, then the user's layouts. */
@@ -211,7 +212,7 @@ class AppState(
                     o.optString("controller", ""), o.optInt("current"), list,
                     o.optInt("handleSide", 1), o.optDouble("handleY", 0.4).toFloat(),
                     o.optInt("emojiSet", 0), o.optBoolean("rumbleGlow", true), o.optBoolean("rumbleVibrate", true),
-                    o.optBoolean("keepAwake", true))
+                    o.optBoolean("keepAwake", true), o.optString("lastHost", ""))
             }.getOrElse { AppState() }
         }
     }
@@ -220,7 +221,7 @@ class AppState(
         val o = JSONObject().put("scheme", schemeIndex).put("sensitivity", sensitivity.toDouble())
             .put("controller", controllerDescriptor).put("current", current)
             .put("handleSide", handleSide).put("handleY", handleY.toDouble())
-            .put("emojiSet", emojiSet).put("rumbleGlow", rumbleGlow).put("rumbleVibrate", rumbleVibrate).put("keepAwake", keepAwake)
+            .put("emojiSet", emojiSet).put("rumbleGlow", rumbleGlow).put("rumbleVibrate", rumbleVibrate).put("keepAwake", keepAwake).put("lastHost", lastHost)
             .put("profiles", JSONArray().apply { profiles.forEach { put(it.toJson()) } })
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, o.toString()).apply()
     }

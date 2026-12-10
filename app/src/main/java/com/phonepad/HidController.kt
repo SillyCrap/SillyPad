@@ -23,6 +23,8 @@ class HidController(private val context: Context) {
 
     interface Listener {
         fun onStatus(text: String, connected: Boolean)
+        /** A PC connected; remember it so we can reconnect to it automatically. */
+        fun onHostConnected(address: String) {}
         /** Rumble from the PC, 0..1 per motor (big/left, small/right). Called on the main thread. */
         fun onRumble(big: Float, small: Float) {}
     }
@@ -76,6 +78,7 @@ class HidController(private val context: Context) {
     }
 
     fun stop() {
+        main.removeCallbacks(autoReconnect)
         runCatching { releaseAll() }
         runCatching {
             hid?.let {
@@ -130,19 +133,21 @@ class HidController(private val context: Context) {
                 runCatching { hid?.connect(pluggedDevice) }
                 status("Reconnecting to ${name(pluggedDevice)}…", false)
             } else {
-                status("Ready - tap Connect to pick your PC", false)
+                status(if (autoHost != null) "Waiting for your PC…" else "Ready - pick your PC from the menu", false)
             }
+            main.removeCallbacks(autoReconnect); main.postDelayed(autoReconnect, 1500)
         }
 
         override fun onConnectionStateChanged(device: BluetoothDevice, state: Int) {
             when (state) {
                 BluetoothProfile.STATE_CONNECTED -> {
                     host = device; status("Connected to ${name(device)}", true)
+                    main.post { listener?.onHostConnected(device.address) }
                 }
                 BluetoothProfile.STATE_CONNECTING -> status("Connecting to ${name(device)}…", false)
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     if (host == device) host = null
-                    status("Disconnected", false)
+                    status(if (autoHost != null) "Waiting for your PC…" else "Disconnected", false)
                 }
             }
         }
@@ -178,6 +183,26 @@ class HidController(private val context: Context) {
         val big = (data[0].toInt() and 0xFF) / 255f
         val small = (data[1].toInt() and 0xFF) / 255f
         main.post { listener?.onRumble(big, small) }
+    }
+
+    // ---------------- waiting / auto-reconnect ----------------
+
+    /** Bluetooth address of the PC to keep reconnecting to while not connected (null = none yet). */
+    @Volatile var autoHost: String? = null
+
+    /** While not connected, quietly try the last PC every few seconds. The app just waits; it never closes. */
+    private val autoReconnect = object : Runnable {
+        override fun run() {
+            val h = hid; val addr = autoHost
+            if (h != null && registered && host == null && addr != null) {
+                runCatching {
+                    val dev = adapter?.getRemoteDevice(addr)
+                    val state = dev?.let { h.getConnectionState(it) }
+                    if (dev != null && state == BluetoothProfile.STATE_DISCONNECTED) h.connect(dev)
+                }
+            }
+            if (hid != null) main.postDelayed(this, 5000)
+        }
     }
 
     fun bondedDevices(): List<BluetoothDevice> = runCatching { adapter?.bondedDevices?.toList() }.getOrNull().orEmpty()

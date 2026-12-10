@@ -48,6 +48,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     private var touchpad: TouchpadView? = null
     private var handle: EdgeHandle? = null
     private var effects: EffectsView? = null
+    private var waitingLabel: TextView? = null
     private var scrim: View? = null
     private var drawer: View? = null
     private var statusView: TextView? = null   // only exist while the drawer is open
@@ -69,7 +70,10 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             runCatching { hideSystemBars() }
             runCatching { preferFastestDisplayMode() }   // nice-to-have: never worth a crash
             state = AppState.load(this)
-            hid = HidController(applicationContext).also { it.listener = this; it.keepAwake = state.keepAwake }
+            hid = HidController(applicationContext).also {
+                it.listener = this; it.keepAwake = state.keepAwake
+                it.autoHost = state.lastHost.ifEmpty { null }
+            }
             router = InputRouter(hid).apply { profile = state.profile; sensitivity = state.sensitivity }
             applyControllerFilter()
             (getSystemService(Context.INPUT_SERVICE) as InputManager).registerInputDeviceListener(this, null)
@@ -167,6 +171,17 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             setOnClickListener { closeDrawer() }
         }
         root.addView(scrim, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+
+        // "Waiting for PC…" - small, top-center, only while not connected. Tap it to pick a PC.
+        waitingLabel = TextView(this).apply {
+            textSize = 12f; setTextColor(s.text); alpha = 0.85f
+            setPadding(dp(12), dp(4), dp(12), dp(4))
+            background = GradientDrawable().apply { setColor(s.surface); cornerRadius = dp(12).toFloat() }
+            setOnClickListener { showConnectDialog() }
+        }
+        root.addView(waitingLabel, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+            .apply { topMargin = dp(6) })
+        refreshWaitingLabel()
 
         // The edge handle: the only always-visible menu element
         handle = EdgeHandle(this, s, state.handleSide, state.handleY,
@@ -503,8 +518,25 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
 
     private var warnedUnsupported = false
 
+    private fun refreshWaitingLabel() {
+        val w = waitingLabel ?: return
+        w.visibility = if (lastConnected || editing) View.GONE else View.VISIBLE
+        w.text = when {
+            lastStatus.startsWith("This phone doesn't allow") -> "⚠ Bluetooth keyboard/mouse mode blocked"
+            lastStatus.startsWith("Turn Bluetooth on") -> "⚠ Turn Bluetooth on"
+            state.lastHost.isNotEmpty() -> "⏳ Waiting for PC… (tap to choose)"
+            else -> "⏳ Not connected · tap to pick your PC"
+        }
+    }
+
+    override fun onHostConnected(address: String) {
+        if (state.lastHost != address) { state.lastHost = address; save() }
+        hid.autoHost = address
+    }
+
     override fun onStatus(text: String, connected: Boolean) {
         lastStatus = text; lastConnected = connected
+        refreshWaitingLabel()
         // Important problems pop up; normal status stays in the drawer.
         if (text.startsWith("This phone doesn't allow") && !warnedUnsupported && !isFinishing) {
             warnedUnsupported = true
