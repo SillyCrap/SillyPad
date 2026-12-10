@@ -28,7 +28,11 @@ class InputRouter(private val hid: HidController) {
         when (a.kind) {
             ActionKind.KEY -> { modUsages(a.mods).forEach(hid::keyDown); hid.keyDown(a.code) }
             ActionKind.MOUSE -> hid.mouseButton(a.code, true)
-            ActionKind.PAD -> { screenPad[a.code]++; update() }
+            ActionKind.PAD -> {
+                screenPad[a.code]++
+                if (a.mods > 0) screenPad[a.mods - 1]++      // second button of a combo
+                update()
+            }
             ActionKind.NONE -> {}
         }
     }
@@ -37,7 +41,11 @@ class InputRouter(private val hid: HidController) {
         when (a.kind) {
             ActionKind.KEY -> { hid.keyUp(a.code); modUsages(a.mods).reversed().forEach(hid::keyUp) }
             ActionKind.MOUSE -> hid.mouseButton(a.code, false)
-            ActionKind.PAD -> { if (screenPad[a.code] > 0) screenPad[a.code]--; update() }
+            ActionKind.PAD -> {
+                if (screenPad[a.code] > 0) screenPad[a.code]--
+                if (a.mods > 0 && screenPad[a.mods - 1] > 0) screenPad[a.mods - 1]--
+                update()
+            }
             ActionKind.NONE -> {}
         }
     }
@@ -68,7 +76,10 @@ class InputRouter(private val hid: HidController) {
             if (act.kind == ActionKind.PAD) {
                 // Analog triggers pass through smoothly (no on/off threshold).
                 val down = if (i == Pad.LT || i == Pad.RT) analogOf(i) > 0.02f else phys.pressed[i]
-                if (down) applyPad(out, act.code, analogOf(i))
+                if (down) {
+                    applyPad(out, act.code, analogOf(i))
+                    if (act.mods > 0) applyPad(out, act.mods - 1, analogOf(i))   // combo, same report
+                }
             } else {
                 val down = phys.pressed[i]
                 val held = heldFromController[i]

@@ -15,7 +15,7 @@ data class Action(val kind: ActionKind = ActionKind.NONE, val code: Int = 0, val
         ActionKind.NONE -> "Nothing"
         ActionKind.KEY -> modsLabel(mods) + KeyMap.nameOf(code)
         ActionKind.MOUSE -> MOUSE_NAMES.getOrElse(code) { "Mouse $code" }
-        ActionKind.PAD -> "Pad " + Pad.NAMES[code]
+        ActionKind.PAD -> "Pad " + Pad.NAMES[code] + (if (mods > 0) " + " + Pad.NAMES[mods - 1] else "")
     }
 
     fun toJson(): JSONObject = JSONObject().put("k", kind.name).put("c", code).put("m", mods)
@@ -24,6 +24,8 @@ data class Action(val kind: ActionKind = ActionKind.NONE, val code: Int = 0, val
         val MOUSE_NAMES = listOf("Left click", "Right click", "Middle click", "Mouse back", "Mouse forward")
         fun none() = Action()
         fun pad(i: Int) = Action(ActionKind.PAD, i)
+        /** Two gamepad buttons at once, e.g. Steam's chords (Guide+A = Quick Access). For PAD, mods = second button + 1. */
+        fun padCombo(first: Int, second: Int) = Action(ActionKind.PAD, first, second + 1)
         fun key(usage: Int, mods: Int = 0) = Action(ActionKind.KEY, usage, mods)
         fun mouse(b: Int) = Action(ActionKind.MOUSE, b)
         fun modsLabel(m: Int) = buildString {
@@ -32,9 +34,18 @@ data class Action(val kind: ActionKind = ActionKind.NONE, val code: Int = 0, val
             if (m and KeyMap.MOD_LALT != 0) append("Alt+")
             if (m and KeyMap.MOD_LGUI != 0) append("Win+")
         }
-        fun fromJson(o: JSONObject) = Action(
-            runCatching { ActionKind.valueOf(o.optString("k")) }.getOrDefault(ActionKind.NONE),
-            o.optInt("c"), o.optInt("m"))
+        /** Reads an action; anything out of range (e.g. from a hand-edited share code) becomes "Nothing". */
+        fun fromJson(o: JSONObject): Action {
+            val a = Action(runCatching { ActionKind.valueOf(o.optString("k")) }.getOrDefault(ActionKind.NONE),
+                o.optInt("c"), o.optInt("m"))
+            val valid = when (a.kind) {
+                ActionKind.NONE -> true
+                ActionKind.KEY -> a.code in 0..0xFF && a.mods in 0..0x0F
+                ActionKind.MOUSE -> a.code in MOUSE_NAMES.indices
+                ActionKind.PAD -> a.code in 0 until Pad.COUNT && a.mods in 0..Pad.COUNT
+            }
+            return if (valid) a else Action()
+        }
     }
 }
 
@@ -134,7 +145,15 @@ data class Profile(
                 buttons += CustomButton("New tab", Action.key(KeyMap.letter('t'), KeyMap.MOD_LCTRL), 0.88f, 0.2f, 64)
                 buttons += CustomButton("Close", Action.key(KeyMap.letter('w'), KeyMap.MOD_LCTRL), 0.88f, 0.55f, 64)
             }
-            return mutableListOf(gaming, browsing)
+            return mutableListOf(gaming, browsing, steamDeck())
+        }
+
+        /** Steam's own controls, as Steam-button chords on the (virtual) Xbox controller. */
+        fun steamDeck() = Profile("Steam Deck", keyboard = false).apply {
+            buttons += CustomButton("Steam", Action.pad(Pad.GUIDE), 0.12f, 0.2f, 64)
+            buttons += CustomButton("⋯ Quick", Action.padCombo(Pad.GUIDE, Pad.A), 0.12f, 0.55f, 64)
+            buttons += CustomButton("Keyboard", Action.padCombo(Pad.GUIDE, Pad.X), 0.88f, 0.2f, 64)
+            buttons += CustomButton("Screenshot", Action.padCombo(Pad.GUIDE, Pad.RB), 0.88f, 0.55f, 64)
         }
     }
 }
@@ -179,6 +198,9 @@ val EMOJI_SETS: List<Pair<String, List<String>>> = run {
 //  Saved state
 // ============================================================================
 
+/** Version of the starter-layout set (2 = adds Steam Deck). */
+const val STARTERS = 2
+
 class AppState(
     var schemeIndex: Int = 0,
     var sensitivity: Float = 1.4f,
@@ -192,6 +214,7 @@ class AppState(
     var rumbleVibrate: Boolean = true,       // pass rumble on to the controller's motors
     var keepAwake: Boolean = true,           // low-latency mode: keep the Bluetooth link out of sniff
     var lastHost: String = "",               // Bluetooth address of the last PC, for auto-reconnect
+    var starters: Int = STARTERS,            // which starter layouts this install has been given
 ) {
     private val base = Profile.keyboardMouse()
     /** Keyboard & Mouse first, then the user's layouts. */
@@ -212,7 +235,11 @@ class AppState(
                     o.optString("controller", ""), o.optInt("current"), list,
                     o.optInt("handleSide", 1), o.optDouble("handleY", 0.4).toFloat(),
                     o.optInt("emojiSet", 0), o.optBoolean("rumbleGlow", true), o.optBoolean("rumbleVibrate", true),
-                    o.optBoolean("keepAwake", true), o.optString("lastHost", ""))
+                    o.optBoolean("keepAwake", true), o.optString("lastHost", ""), o.optInt("starters", 1))
+                    .also { st ->
+                        // Layouts added in later versions show up once for people who already use the app.
+                        if (st.starters < 2) { st.profiles.add(Profile.steamDeck()); st.starters = 2 }
+                    }
             }.getOrElse { AppState() }
         }
     }
@@ -221,7 +248,7 @@ class AppState(
         val o = JSONObject().put("scheme", schemeIndex).put("sensitivity", sensitivity.toDouble())
             .put("controller", controllerDescriptor).put("current", current)
             .put("handleSide", handleSide).put("handleY", handleY.toDouble())
-            .put("emojiSet", emojiSet).put("rumbleGlow", rumbleGlow).put("rumbleVibrate", rumbleVibrate).put("keepAwake", keepAwake).put("lastHost", lastHost)
+            .put("emojiSet", emojiSet).put("rumbleGlow", rumbleGlow).put("rumbleVibrate", rumbleVibrate).put("keepAwake", keepAwake).put("lastHost", lastHost).put("starters", starters)
             .put("profiles", JSONArray().apply { profiles.forEach { put(it.toJson()) } })
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, o.toString()).apply()
     }

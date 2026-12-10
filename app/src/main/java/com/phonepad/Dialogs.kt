@@ -35,7 +35,17 @@ object Dialogs {
             when (i) {
                 0 -> pickKey(ctx, onPicked)
                 1 -> list(ctx, "Mouse button", Action.MOUSE_NAMES) { onPicked(Action.mouse(it)) }
-                2 -> list(ctx, "Gamepad button on PC", Pad.NAMES) { onPicked(Action.pad(it)) }
+                2 -> list(ctx, "Gamepad button on PC", Pad.NAMES) { first ->
+                    // Optional second button, for chords like Steam+A (Quick Access menu).
+                    list(ctx, "Also press another button? (combos like Guide + A)",
+                        listOf("No, just ${Pad.NAMES[first]}") + Pad.NAMES.filterIndexed { i, _ -> i != first }) { j ->
+                        if (j == 0) onPicked(Action.pad(first))
+                        else {
+                            val second = (0 until Pad.COUNT).filter { it != first }[j - 1]
+                            onPicked(Action.padCombo(first, second))
+                        }
+                    }
+                }
                 else -> onPicked(Action.none())
             }
         }

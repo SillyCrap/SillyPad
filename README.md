@@ -16,7 +16,7 @@ Nothing needs to be installed on the PC.
 Requires Android 9+ and a phone that supports "Bluetooth HID Device" mode (most Pixels and Samsungs do).
 
 ## Download
-Get **PhonePad.apk** (phone) and, optionally, **PhonePadBridge.exe** (Windows, for in-game rumble) from this repo's
+Get **PhonePad.apk** (phone) and, optionally, **PhonePadBridge.exe** (Windows) or **PhonePadBridge-SteamDeck.tar.gz** (Steam Deck / Linux) for in-game rumble, from this repo's
 **Releases** page. Every push also builds both: open the **Actions** tab → latest run → **Artifacts**.
 
 ## Screen layout (landscape)
@@ -69,6 +69,7 @@ Everything else is customizable. The app comes with **Gaming** and **Browsing** 
 | Layout | Keyboard | Controller | On-screen buttons |
 |---|---|---|---|
 | **Gaming** | hidden (big touchpad) | normal gamepad | Esc, Tab, Map (M), Inv (I) |
+| **Steam Deck** | hidden | normal gamepad | Steam, ⋯ Quick (Steam+A), Keyboard (Steam+X), Screenshot (Steam+R1) |
 | **Browsing** | hidden | left stick = mouse, right stick = scroll, A = click, B = right click, LB/RB = switch tabs, X = back, Y = new tab | Back, Forward, New tab, Close |
 
 Each layout stores: keyboard shown or hidden, on-screen buttons, controller mapping, and stick modes.
@@ -131,6 +132,28 @@ Keyboard and mouse aren't affected.
 
 Troubleshooting: `PhonePadBridge.exe --list` shows every HID device. `--no-rumble` turns rumble forwarding off.
 
+## Steam Deck (and other Linux PCs)
+**Without anything installed**, PhonePad already works with a Steam Deck. Pair it in the Deck's Bluetooth settings,
+then the keyboard and mouse work right away. The controller shows up in Steam as a generic gamepad;
+run Steam's controller setup for it once.
+
+**With the Steam Deck bridge** (recommended for games), Steam sees a real **Xbox 360 controller**:
+- the Steam button works, including chords (Steam+A Quick Access, Steam+X keyboard, Steam+R1 screenshot)
+- in-game **rumble** reaches the phone (glow + your controller vibrates)
+- the phone's generic gamepad is hidden from games, so there's no double input
+
+Install (one time, in **Desktop Mode** → Konsole):
+1. If you've never set a password on the Deck, run `passwd` first (sudo needs one).
+2. Download **PhonePadBridge-SteamDeck.tar.gz** from the Releases page, extract it, and in that folder run `bash install.sh`.
+3. That's it: it runs automatically from now on, including in Gaming Mode.
+   Check it with `systemctl status phonepad-bridge`; remove it with `bash uninstall.sh`.
+
+On the phone, pick the **Steam Deck** layout: on-screen **Steam**, **⋯ Quick** (Quick Access menu), **Keyboard** and **Screenshot** buttons.
+You can make your own combos too: when choosing a gamepad button for any on-screen button or remap, PhonePad asks whether to press a second button with it.
+
+The bridge is plain Python (SteamOS already has it) and needs no extra packages.
+It also works on any Linux PC: `sudo python3 bridge/linux/phonepad_bridge_linux.py`.
+
 ## Latency: how input is kept fast
 - **Nothing queues up.** Mouse movement and stick positions are merged so only the newest state is sent each Bluetooth slot.
   The link can't fall behind your hands.
@@ -179,5 +202,6 @@ For non-Steam games that only accept Xbox (XInput) controllers, add the game to 
 | `EffectsView.kt` | Tap-bubble emojis and the rumble glow/spark border |
 | `Rumble.kt` | Vibrates the controller connected to the phone |
 | `bridge/phonepad_bridge.py` | Windows helper: virtual Xbox controller + in-game rumble |
+| `bridge/linux/phonepad_bridge_linux.py` | Steam Deck / Linux helper: virtual Xbox 360 controller + rumble |
 | `Share.kt` | Layout codes and QR codes for sharing |
 | `MainActivity.kt` | Screen layout, the slide-out drawer, menus |
