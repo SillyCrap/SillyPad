@@ -22,7 +22,10 @@ modprobe uinput || true
 cat > /etc/systemd/system/phonepad-bridge.service <<UNIT
 [Unit]
 Description=PhonePad Bridge (virtual Xbox controller + rumble for PhonePad)
-After=bluetooth.target
+After=bluetooth.target systemd-modules-load.service
+Wants=bluetooth.target
+# Never stop retrying, however many times it has to restart (e.g. during a slow boot).
+StartLimitIntervalSec=0
 
 [Service]
 ExecStart=/usr/bin/python3 $DEST/phonepad_bridge_linux.py
@@ -35,10 +38,16 @@ Nice=-10
 WantedBy=multi-user.target
 UNIT
 
+systemctl enable bluetooth.service 2>/dev/null || true
 systemctl daemon-reload
-systemctl enable --now phonepad-bridge.service
+systemctl enable phonepad-bridge.service
+systemctl restart phonepad-bridge.service
 
 echo
 echo "PhonePad Bridge installed and running."
-echo "Connect PhonePad to this device over Bluetooth; Steam will see an Xbox 360 controller."
+echo "It now starts automatically every time the Deck boots, straight into Gaming Mode:"
+echo "you never need Desktop Mode for it again. Updates to SteamOS keep it installed."
+echo
+echo "Next: pair the phone (Steam > Settings > Bluetooth, with PhonePad's 'Pair a new PC' open)."
+echo "After the first connection the phone reconnects by itself, even after a reboot."
 echo "Status:  systemctl status phonepad-bridge      Logs:  journalctl -u phonepad-bridge -f"

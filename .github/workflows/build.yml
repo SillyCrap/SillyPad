@@ -42,12 +42,14 @@ jobs:
           python-version: "3.12"
       - name: Test
         run: python bridge/test_bridge.py
+      - name: Test install-on-first-run and start-with-Windows
+        run: python bridge/test_windows_startup.py
       - name: Build PhonePadBridge.exe
         env:
           VGAMEPAD_SKIP_VIGEMBUS_INSTALL: "true"   # don't launch the driver installer on the build machine
         run: |
           pip install -r bridge/requirements.txt pyinstaller
-          pyinstaller --onefile --console --name PhonePadBridge --collect-all vgamepad bridge/phonepad_bridge.py
+          pyinstaller --onefile --noconsole --name PhonePadBridge --collect-all vgamepad bridge/phonepad_bridge.py
       - uses: actions/upload-artifact@v4
         with:
           name: PhonePadBridge-windows

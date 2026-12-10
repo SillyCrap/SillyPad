@@ -25,6 +25,7 @@ import glob
 import os
 import select
 import struct
+import subprocess
 import sys
 import time
 
@@ -241,6 +242,50 @@ class VirtualPad:
             os.close(self.fd)
 
 
+def phone_bluetooth_address(sysfs_dir):
+    """The phone's Bluetooth address (HID_UNIQ in the HID device's uevent), or None."""
+    try:
+        with open(os.path.join(sysfs_dir, "device", "uevent")) as f:
+            for line in f:
+                if line.startswith("HID_UNIQ="):
+                    addr = line.split("=", 1)[1].strip().upper()
+                    if len(addr) == 17 and addr.count(":") == 5:
+                        return addr
+    except OSError:
+        pass
+    return None
+
+
+def trust_phone(addr):
+    """Mark the phone as trusted in BlueZ so it can reconnect by itself after a reboot,
+    with nobody touching the Deck. Best effort: harmless if bluetoothctl is missing."""
+    if not addr:
+        return
+    try:
+        subprocess.run(["bluetoothctl", "trust", addr], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=5, check=False)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def wait_for_uinput(on_rumble, delay=2.0):
+    """At boot the uinput driver may not be ready yet: keep trying instead of giving up."""
+    warned = False
+    while True:
+        try:
+            return VirtualPad(on_rumble)
+        except OSError as e:
+            if not warned:
+                log(f"Virtual controller not available yet ({e}); retrying until it is...")
+                warned = True
+            try:
+                subprocess.run(["modprobe", "uinput"], stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=5, check=False)
+            except (OSError, subprocess.SubprocessError):
+                pass
+            time.sleep(delay)
+
+
 # ----------------------------------------------------------------------------- bridge loop
 
 def log(msg):
@@ -263,11 +308,10 @@ def run(rumble_on=True):
         except OSError:
             pass
 
-    try:
-        pad = VirtualPad(send_rumble)
-    except OSError as e:
-        log(f"Can't create the virtual controller ({e}). Run with sudo, or use the installer.")
+    if os.geteuid() != 0 and not os.access("/dev/uinput", os.W_OK):
+        log("Needs root to create the virtual controller: run with sudo, or use install.sh.")
         sys.exit(1)
+    pad = wait_for_uinput(send_rumble)
     log("Virtual Xbox 360 controller ready. Waiting for PhonePad (connect the phone over Bluetooth)...")
 
     try:
@@ -287,6 +331,7 @@ def run(rumble_on=True):
                         grabbed.append(fd)
                     except OSError:
                         pass
+                trust_phone(phone_bluetooth_address(sysdir))   # auto-reconnect after reboots
                 log(f"Connected to PhonePad ({path}). Steam now sees an Xbox 360 controller."
                     + ("" if rumble_on else " (rumble off)"))
                 while True:

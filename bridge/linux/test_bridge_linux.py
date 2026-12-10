@@ -163,6 +163,27 @@ def test_timed_rumble_stops_by_itself():
     tmp.close()
 
 
+def test_phone_bluetooth_address_from_uevent():
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, "device"))
+        with open(os.path.join(d, "device", "uevent"), "w") as f:
+            f.write("DRIVER=hid-generic\nHID_ID=0005:000018D1:00000001\nHID_NAME=Pixel\n"
+                    "HID_PHYS=aa:bb:cc:dd:ee:ff\nHID_UNIQ=11:22:33:44:55:66\n")
+        assert b.phone_bluetooth_address(d) == "11:22:33:44:55:66"
+    with tempfile.TemporaryDirectory() as d:
+        assert b.phone_bluetooth_address(d) is None          # no uevent: just skip trusting
+
+
+def test_trust_phone_never_raises_without_bluetoothctl():
+    old = os.environ.get("PATH", "")
+    os.environ["PATH"] = "/nonexistent"
+    try:
+        b.trust_phone("11:22:33:44:55:66")
+        b.trust_phone(None)
+    finally:
+        os.environ["PATH"] = old
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

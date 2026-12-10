@@ -121,8 +121,14 @@ GameSir ─▶ Phone ─▶ PC: PhonePad gamepad ─▶ PhonePad Bridge ─▶ v
 ```
 
 1. Install the free **ViGEmBus** driver: https://github.com/nefarius/ViGEmBus/releases
-2. Connect PhonePad to the PC as usual, then run **PhonePadBridge.exe**. It finds the phone on its own and reconnects if the phone drops.
-3. In games, use the **Xbox controller**. Rumble now reaches the phone: the screen edges glow and your GameSir vibrates.
+2. **Double-click PhonePadBridge.exe once.** It installs itself (no admin needed), adds itself to Windows startup, and starts in the background.
+   From then on it **starts silently every time you sign in**: no window, nothing to click, and only one copy ever runs.
+3. Connect PhonePad. The bridge finds the phone by itself, and reconnects whenever the phone drops or comes back.
+4. In games, use the **Xbox controller**. Rumble now reaches the phone: the screen edges glow and your GameSir vibrates.
+
+- **Updating:** double-click a newer PhonePadBridge.exe. It replaces the old one and restarts.
+- **Removing:** run `PhonePadBridge.exe --uninstall`.
+- **Log file:** `%LOCALAPPDATA%\PhonePad\bridge.log`. Run `--console` to watch it live.
 
 Bonus: games that only support Xbox (XInput) controllers now work without Steam.
 
@@ -130,7 +136,7 @@ Bonus: games that only support Xbox (XInput) controllers now work without Steam.
 To fix that, install [HidHide](https://github.com/nefarius/HidHide/releases), hide the PhonePad gamepad, and allow `PhonePadBridge.exe` in HidHide.
 Keyboard and mouse aren't affected.
 
-Troubleshooting: `PhonePadBridge.exe --list` shows every HID device. `--no-rumble` turns rumble forwarding off.
+Troubleshooting: `PhonePadBridge.exe --list` writes every HID device to the log. `--no-rumble` turns rumble forwarding off.
 
 ## Steam Deck (and other Linux PCs)
 **Without anything installed**, PhonePad already works with a Steam Deck. Pair it in the Deck's Bluetooth settings,
@@ -145,8 +151,18 @@ run Steam's controller setup for it once.
 Install (one time, in **Desktop Mode** → Konsole):
 1. If you've never set a password on the Deck, run `passwd` first (sudo needs one).
 2. Download **PhonePadBridge-SteamDeck.tar.gz** from the Releases page, extract it, and in that folder run `bash install.sh`.
-3. That's it: it runs automatically from now on, including in Gaming Mode.
+3. That's it. **You never need Desktop Mode for it again.** It starts automatically on every boot,
+   before Gaming Mode appears, and it stays installed through SteamOS updates.
    Check it with `systemctl status phonepad-bridge`; remove it with `bash uninstall.sh`.
+
+Built to come up reliably on its own:
+- If the virtual-controller driver isn't ready yet during boot, the bridge waits for it instead of giving up,
+  and the service is set to keep retrying forever.
+- After the first connection the phone is marked as **trusted**, so after a reboot or sleep
+  it reconnects automatically without anyone touching the Deck.
+- The virtual Xbox controller stays in place while the phone is away, so games don't lose the controller.
+
+Desktop Mode is needed only for that one-time install, because that's where you can type the admin password.
 
 On the phone, pick the **Steam Deck** layout: on-screen **Steam**, **⋯ Quick** (Quick Access menu), **Keyboard** and **Screenshot** buttons.
 You can make your own combos too: when choosing a gamepad button for any on-screen button or remap, PhonePad asks whether to press a second button with it.
