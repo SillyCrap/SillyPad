@@ -1,0 +1,72 @@
+name: Build
+
+# Every push builds the Android APK and the Windows bridge (downloadable from the run's "Artifacts").
+# Pushing a tag like v1.0.0 also publishes them as a GitHub Release.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build APK
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk PhonePad.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PhonePad-apk
+          path: PhonePad.apk
+
+  bridge:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test
+        run: python bridge/test_bridge.py
+      - name: Build PhonePadBridge.exe
+        env:
+          VGAMEPAD_SKIP_VIGEMBUS_INSTALL: "true"   # don't launch the driver installer on the build machine
+        run: |
+          pip install -r bridge/requirements.txt pyinstaller
+          pyinstaller --onefile --console --name PhonePadBridge --collect-all vgamepad bridge/phonepad_bridge.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PhonePadBridge-windows
+          path: dist/PhonePadBridge.exe
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [android, bridge]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            PhonePad.apk
+            PhonePadBridge.exe
+          body: |
+            **PhonePad.apk**: install on your Android phone (allow "install unknown apps" when asked).
+            **PhonePadBridge.exe**: optional Windows helper for in-game rumble and Xbox-controller support.
+            It needs the free [ViGEmBus driver](https://github.com/nefarius/ViGEmBus/releases).

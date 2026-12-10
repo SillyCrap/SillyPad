@@ -1,0 +1,595 @@
+package com.phonepad
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.AlertDialog
+import android.bluetooth.BluetoothAdapter
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.hardware.input.InputManager
+import android.os.Build
+import android.os.Bundle
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import com.google.zxing.integration.android.IntentIntegrator
+
+@SuppressLint("MissingPermission")
+class MainActivity : Activity(), HidController.Listener, InputManager.InputDeviceListener {
+
+    private lateinit var state: AppState
+    private lateinit var hid: HidController
+    private lateinit var router: InputRouter
+    private val reader = ControllerReader { p -> router.onController(p); flashPad() }
+
+    private lateinit var root: RootFrame
+    private var keyboard: KeyboardView? = null
+    private var touchpad: TouchpadView? = null
+    private var handle: EdgeHandle? = null
+    private var effects: EffectsView? = null
+    private var scrim: View? = null
+    private var drawer: View? = null
+    private var statusView: TextView? = null   // only exist while the drawer is open
+    private var padView: TextView? = null
+    private var editing = false
+
+    private var lastStatus = "Starting…"
+    private var lastConnected = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        hideSystemBars()
+        preferFastestDisplayMode()
+        state = AppState.load(this)
+        hid = HidController(applicationContext).also { it.listener = this; it.keepAwake = state.keepAwake }
+        router = InputRouter(hid).apply { profile = state.profile; sensitivity = state.sensitivity }
+        applyControllerFilter()
+        (getSystemService(Context.INPUT_SERVICE) as InputManager).registerInputDeviceListener(this, null)
+        rebuild()
+        requestBtPermissions()
+        handleIncoming(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIncoming(intent)
+    }
+
+    private fun hideSystemBars() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.insetsController?.let {
+                it.hide(WindowInsets.Type.systemBars())
+                it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        }
+    }
+
+    // ============================================================ permissions
+
+    private fun requestBtPermissions() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val needed = arrayOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE)
+                .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+            if (needed.isNotEmpty()) { requestPermissions(needed.toTypedArray(), 1); return }
+        }
+        hid.start()
+    }
+
+    override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, results: IntArray) {
+        if (code != 1) return
+        if (results.isNotEmpty() && results.all { it == PackageManager.PERMISSION_GRANTED }) hid.start()
+        else onStatus("Bluetooth permission is required", false)
+    }
+
+    // ============================================================ main screen
+    // Nothing but touchpad + keyboard (+ your buttons). All menus live in the hidden drawer.
+
+    private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+
+    private fun save() = state.save(this)
+
+    private fun rebuild() {
+        val s = state.scheme
+        val p = state.profile
+        window.decorView.setBackgroundColor(s.bg)
+        statusView = null; padView = null; drawer = null
+
+        root = RootFrame(this).apply { setBackgroundColor(s.bg) }
+        root.preIme = { e -> reader.onKey(e) }
+
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        // [Left click] [touchpad] [Right click], with custom buttons floating on top
+        val middle = FrameLayout(this)
+        val padRow = LinearLayout(this).apply { setPadding(dp(6), dp(6), dp(6), dp(6)) }
+        padRow.addView(ClickBar(this, "Left\nclick", 0, hid, s), LinearLayout.LayoutParams(dp(78), MATCH_PARENT))
+        touchpad = TouchpadView(this, hid, s).also { it.sensitivity = state.sensitivity }
+        padRow.addView(touchpad, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { setMargins(dp(6), 0, dp(6), 0) })
+        padRow.addView(ClickBar(this, "Right\nclick", 1, hid, s), LinearLayout.LayoutParams(dp(78), MATCH_PARENT))
+        middle.addView(padRow, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        val layer = ButtonLayer(this, router, s, p, onMoved = { save() }, onEditRequest = { editButton(it, false) })
+        layer.editing = editing
+        middle.addView(layer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply { setMargins(dp(90), 0, dp(90), 0) })
+        content.addView(middle, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+
+        keyboard = if (p.keyboard) KeyboardView(this, hid, s).also {
+            val h = (resources.displayMetrics.heightPixels * 0.48f).toInt()
+            content.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, h).apply { setMargins(dp(4), 0, dp(4), dp(4)) })
+        } else null
+        root.addView(content, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+
+        // Edit mode only: a small floating toolbar (gone again when you tap Done)
+        if (editing) root.addView(editToolbar(p), FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+            .apply { topMargin = dp(8) })
+
+        // Drawer scrim (hidden until the drawer opens)
+        scrim = View(this).apply {
+            setBackgroundColor(Color.argb(140, 0, 0, 0)); visibility = View.GONE
+            setOnClickListener { closeDrawer() }
+        }
+        root.addView(scrim, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+
+        // The edge handle: the only always-visible menu element
+        handle = EdgeHandle(this, s, state.handleSide, state.handleY,
+            onOpen = { openDrawer() },
+            onMoved = { side, y -> state.handleSide = side; state.handleY = y; save() }
+        ).also { it.connected = lastConnected }
+        root.addView(handle, FrameLayout.LayoutParams(dp(26), dp(88)))
+
+        // Effects on top of everything (tap bubbles, rumble glow). Touches pass straight through.
+        effects = EffectsView(this, s).also { it.emojis = EMOJI_SETS[state.emojiSet.coerceIn(0, EMOJI_SETS.lastIndex)].second }
+        root.addView(effects, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        root.onFingerDown = { x, y -> effects?.tap(x, y) }
+        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> handle?.place() }
+
+        setContentView(root)
+        root.isFocusableInTouchMode = true
+        root.requestFocus()
+        // Low latency: hand touch and controller events to us the instant they arrive,
+        // instead of batching them until the next screen refresh.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+            root.requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_JOYSTICK or InputDevice.SOURCE_CLASS_POINTER)
+    }
+
+    /** Ask for the display's fastest refresh rate: most phones sample touch at the refresh rate. */
+    private fun preferFastestDisplayMode() {
+        @Suppress("DEPRECATION")
+        val disp = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else windowManager.defaultDisplay) ?: return
+        val cur = disp.mode
+        val best = disp.supportedModes
+            .filter { it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight }
+            .maxByOrNull { it.refreshRate } ?: return
+        window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId }
+    }
+
+    private fun pill(label: String, onClick: () -> Unit) = TextView(this).apply {
+        text = label; setTextColor(state.scheme.text); textSize = 14f; gravity = Gravity.CENTER
+        setPadding(dp(14), dp(6), dp(14), dp(6))
+        background = GradientDrawable().apply { setColor(state.scheme.key); cornerRadius = dp(16).toFloat() }
+        setOnClickListener { onClick() }
+    }
+
+    private fun editToolbar(p: Profile) = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), dp(6), dp(6), dp(6))
+        background = GradientDrawable().apply { setColor(state.scheme.surface); cornerRadius = dp(20).toFloat() }
+        elevation = dp(6).toFloat()
+        addView(TextView(context).apply {
+            text = "Editing \"${p.name}\": drag to move · tap to change"; setTextColor(state.scheme.accent); textSize = 13f
+        })
+        val lp = { LinearLayout.LayoutParams(WRAP_CONTENT, dp(32)).apply { marginStart = dp(8) } }
+        addView(pill("＋ Add") { addButton() }, lp())
+        addView(pill("Done") { editing = false; rebuild() }, lp())
+    }
+
+    // ============================================================ drawer
+
+    private fun openDrawer() {
+        if (drawer != null) return
+        val s = state.scheme
+        val w = dp(300)
+        val left = state.handleSide == 0
+        val panel = ScrollView(this).apply {
+            setBackgroundColor(s.surface); elevation = dp(12).toFloat()
+            addView(drawerContent())
+            translationX = if (left) -w.toFloat() else w.toFloat()
+        }
+        root.addView(panel, FrameLayout.LayoutParams(w, MATCH_PARENT, if (left) Gravity.START else Gravity.END))
+        panel.animate().translationX(0f).setDuration(160).start()
+        scrim?.apply { alpha = 0f; visibility = View.VISIBLE; animate().alpha(1f).setDuration(160).start() }
+        drawer = panel
+    }
+
+    /** Close the drawer, then (optionally) run [then] once it's gone. */
+    private fun closeDrawer(then: (() -> Unit)? = null) {
+        val panel = drawer ?: run { then?.invoke(); return }
+        drawer = null; statusView = null; padView = null
+        val w = panel.width.toFloat()
+        scrim?.visibility = View.GONE
+        panel.animate().translationX(if (state.handleSide == 0) -w else w).setDuration(140)
+            .withEndAction { (panel.parent as? ViewGroup)?.removeView(panel); then?.invoke() }.start()
+    }
+
+    private fun drawerContent(): View {
+        val s = state.scheme
+        val p = state.profile
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(14), dp(14), dp(20)) }
+
+        fun section(t: String) = col.addView(TextView(this).apply {
+            text = t; setTextColor(s.accent); textSize = 12f; typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = 0.08f; setPadding(0, dp(16), 0, dp(4))
+        })
+        fun item(t: String, highlighted: Boolean = false, action: () -> Unit) = col.addView(TextView(this).apply {
+            text = t; textSize = 15f; setPadding(dp(10), dp(10), dp(10), dp(10))
+            setTextColor(if (highlighted) s.bg else s.text)
+            background = GradientDrawable().apply {
+                setColor(if (highlighted) s.accent else Color.TRANSPARENT); cornerRadius = dp(10).toFloat()
+            }
+            setOnClickListener { closeDrawer { action() } }
+        })
+
+        col.addView(TextView(this).apply { text = "PhonePad"; setTextColor(s.text); textSize = 20f; typeface = Typeface.DEFAULT_BOLD })
+        statusView = TextView(this).apply { textSize = 13f; setPadding(0, dp(4), 0, 0) }
+        padView = TextView(this).apply { textSize = 13f }
+        col.addView(statusView); col.addView(padView)
+        onStatus(lastStatus, lastConnected)
+        refreshPadLabel()
+
+        section("LAYOUTS  ·  TAP TO SWITCH")
+        state.all.forEachIndexed { i, prof ->
+            item((if (prof.locked) "⌨🖱  " else "▤  ") + prof.name + (if (prof.locked) "  (default)" else ""),
+                highlighted = i == state.current) { switchProfile(i) }
+        }
+        item("＋  New layout (copy of current)") { newLayout() }
+        item("✎  Manage layouts…") {
+            Dialogs.manageProfiles(this, state) { save(); router.profile = state.profile; rebuild() }
+        }
+
+        section("THIS LAYOUT")
+        item(if (p.keyboard) "⌨  Hide keyboard" else "⌨  Show keyboard") {
+            requireEditable { state.profile.keyboard = !state.profile.keyboard; save(); rebuild() }
+        }
+        item("✎  Add / move on-screen buttons") { requireEditable { editing = true; rebuild() } }
+        item("🎮  Controller button mapping…") {
+            requireEditable { Dialogs.mapping(this, state.profile) { save(); router.profile = state.profile } }
+        }
+
+        section("SHARE LAYOUTS")
+        item("▣  Show QR code for this layout") { showQr(state.profile) }
+        item("📷  Scan a QR code to import") { scanQr() }
+        item("✉  Send this layout as text") { shareText(state.profile) }
+        item("📋  Import a pasted layout code") { pasteCode() }
+
+        section("EFFECTS")
+        item("🫧  Tap bubbles: ${EMOJI_SETS[state.emojiSet.coerceIn(0, EMOJI_SETS.lastIndex)].first}") { chooseEmojiSet() }
+        item("✨  Rumble glow border: ${if (state.rumbleGlow) "On" else "Off"}") {
+            state.rumbleGlow = !state.rumbleGlow; save()
+        }
+        item("📳  Vibrate controller on rumble: ${if (state.rumbleVibrate) "On" else "Off"}") {
+            state.rumbleVibrate = !state.rumbleVibrate; save()
+        }
+        item("▶  Test rumble") { testRumble() }
+
+        section("SETTINGS")
+        item(if (lastConnected) "💻  PC: connected (change…)" else "💻  Connect to PC…") { showConnectDialog() }
+        item("🎮  Which controller to use…") { chooseController() }
+        item("➶  Touchpad & stick speed…") {
+            Dialogs.speed(this, state) { save(); router.sensitivity = state.sensitivity; touchpad?.sensitivity = state.sensitivity }
+        }
+        item("⚡  Low-latency mode: ${if (state.keepAwake) "On" else "Off (saves battery)"}") {
+            state.keepAwake = !state.keepAwake; hid.keepAwake = state.keepAwake; save()
+        }
+        item("🎨  Color scheme…") {
+            AlertDialog.Builder(this).setTitle("Color scheme")
+                .setSingleChoiceItems(SCHEMES.map { it.name }.toTypedArray(), state.schemeIndex) { d, i ->
+                    state.schemeIndex = i; save(); d.dismiss(); rebuild()
+                }.show()
+        }
+        item("⇄  Move this menu handle to the ${if (state.handleSide == 0) "right" else "left"} side") {
+            state.handleSide = 1 - state.handleSide; save(); handle?.side = state.handleSide; handle?.place(); handle?.invalidate()
+        }
+        col.addView(TextView(this).apply {
+            text = "Tip: drag the handle up or down to move it, or long-press it and drag it anywhere."
+            setTextColor((s.text and 0x00FFFFFF) or 0x99000000.toInt()); textSize = 12f; setPadding(0, dp(16), 0, 0)
+        })
+        return col
+    }
+
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onBackPressed() {
+        if (drawer != null) closeDrawer()
+        else if (editing) { editing = false; rebuild() }
+        else super.onBackPressed()
+    }
+
+    // ============================================================ layouts
+
+    private fun switchProfile(i: Int) {
+        state.current = i; save()
+        editing = false
+        router.profile = state.profile   // releases anything held by the old layout
+        rebuild()
+    }
+
+    private fun uniqueName(base: String): String {
+        val names = state.all.map { it.name }.toSet()
+        if (base !in names) return base
+        var n = 2
+        while ("$base ($n)" in names) n++
+        return "$base ($n)"
+    }
+
+    private fun newLayout(onCreated: (() -> Unit)? = null) {
+        val suggested = uniqueName(if (state.profile.locked) "My layout" else "${state.profile.name} copy")
+        Dialogs.askText(this, "Name for the new layout", suggested) { name ->
+            state.profiles.add(state.profile.duplicate(uniqueName(name)))
+            switchProfile(state.all.lastIndex)
+            onCreated?.invoke()
+        }
+    }
+
+    /** Keyboard & Mouse is the fixed default. Offer an editable copy instead of changing it. */
+    private fun requireEditable(then: () -> Unit) {
+        if (!state.profile.locked) { then(); return }
+        AlertDialog.Builder(this).setTitle("Keyboard & Mouse is the default")
+            .setMessage("The default layout always stays the same, so you can get back to a plain keyboard and mouse. " +
+                "Make your own copy to customize?")
+            .setPositiveButton("Make a copy") { _, _ -> newLayout(then) }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    // ============================================================ sharing
+
+    private fun showQr(p: Profile) {
+        val code = Share.encode(p)
+        val size = (minOf(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels) * 0.7f).toInt()
+        val img = ImageView(this).apply {
+            setImageBitmap(Share.qrBitmap(code, size)); setBackgroundColor(Color.WHITE)
+            setPadding(dp(8), dp(8), dp(8), dp(8)); adjustViewBounds = true
+        }
+        val box = FrameLayout(this).apply {
+            addView(img, FrameLayout.LayoutParams(size, size, Gravity.CENTER)); setPadding(0, dp(8), 0, 0)
+        }
+        AlertDialog.Builder(this).setTitle("Share \"${p.name}\"")
+            .setMessage("On the other phone, open PhonePad's menu → \"Scan a QR code to import\".")
+            .setView(box)
+            .setPositiveButton("Close", null)
+            .setNeutralButton("Send as text") { _, _ -> shareText(p) }
+            .show()
+    }
+
+    private fun shareText(p: Profile) {
+        val text = "PhonePad layout \"${p.name}\". Copy this whole message, then in PhonePad choose " +
+            "\"Import a pasted layout code\" (or share it straight to PhonePad):\n\n${Share.encode(p)}"
+        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_SUBJECT, "PhonePad layout: ${p.name}")
+            .putExtra(Intent.EXTRA_TEXT, text), "Send layout"))
+    }
+
+    private fun scanQr() {
+        IntentIntegrator(this)
+            .setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+            .setPrompt("Point at a PhonePad layout QR code")
+            .setBeepEnabled(false)
+            .initiateScan()
+    }
+
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        val r = IntentIntegrator.parseActivityResult(requestCode, resultCode, data)
+        if (r != null) { r.contents?.let { importCode(it) }; return }
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    private fun pasteCode() {
+        val clip = (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
+        val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
+        Dialogs.askText(this, "Paste a layout code", if (text.contains("PHONEPAD1:")) text else "") { importCode(it) }
+    }
+
+    /** Text shared to PhonePad from another app (Messages, email, Discord…). */
+    private fun handleIncoming(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            intent.getStringExtra(Intent.EXTRA_TEXT)?.let { root.post { importCode(it) } }
+            intent.action = null   // don't import again on rotation/recreate
+        }
+    }
+
+    private fun importCode(text: String) {
+        val p = Share.decode(text)
+        if (p == null) {
+            Toast.makeText(this, "That isn't a PhonePad layout code", Toast.LENGTH_LONG).show(); return
+        }
+        p.name = uniqueName(p.name)
+        val remaps = (0 until Pad.COUNT).count { p.mapping[it] != Action.pad(it) }
+        AlertDialog.Builder(this).setTitle("Import \"${p.name}\"?")
+            .setMessage("${p.buttons.size} on-screen buttons · $remaps controller remaps · keyboard ${if (p.keyboard) "shown" else "hidden"}\n" +
+                "Left stick: ${p.leftStick.label} · Right stick: ${p.rightStick.label}")
+            .setPositiveButton("Import & use") { _, _ -> state.profiles.add(p); switchProfile(state.all.lastIndex) }
+            .setNeutralButton("Import") { _, _ -> state.profiles.add(p); save() }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    // ============================================================ effects
+
+    private fun chooseEmojiSet() {
+        AlertDialog.Builder(this).setTitle("Tap bubbles")
+            .setSingleChoiceItems(EMOJI_SETS.map { it.first }.toTypedArray(), state.emojiSet) { d, i ->
+                state.emojiSet = i; save()
+                effects?.emojis = EMOJI_SETS[i].second
+                d.dismiss()
+            }.show()
+    }
+
+    /** Rumble from the PC (via the rumble report) or from the test button. */
+    override fun onRumble(big: Float, small: Float) {
+        if (state.rumbleGlow) effects?.rumble(big, small)
+        if (state.rumbleVibrate) {
+            val pads = gamepads()
+            val targets = pads.filter { state.controllerDescriptor.isEmpty() || it.descriptor == state.controllerDescriptor }
+            Rumble.apply(targets, big, small)
+        }
+    }
+
+    /** Big motor, then small motor, then both, then stop: shows the left/right glow. */
+    private fun testRumble() {
+        val steps = listOf(0L to (1f to 0f), 700L to (0f to 1f), 1400L to (1f to 1f), 2100L to (0f to 0f))
+        steps.forEach { (at, lv) -> root.postDelayed({ onRumble(lv.first, lv.second) }, at) }
+    }
+
+    // ============================================================ custom buttons
+
+    private fun addButton() = editButton(CustomButton("New", Action.key(KeyMap.ESC), 0.5f, 0.5f, 64), true)
+
+    private fun editButton(b: CustomButton, isNew: Boolean) {
+        Dialogs.editButton(this, b, isNew,
+            onSave = { if (isNew) state.profile.buttons.add(b); save(); rebuild() },
+            onDelete = { state.profile.buttons.remove(b); save(); rebuild() })
+    }
+
+    // ============================================================ PC connection
+
+    private fun showConnectDialog() {
+        val devices = hid.bondedDevices()
+        val labels = devices.map { hid.name(it) } + listOf("➕ Pair a new PC (make phone discoverable)", "Disconnect")
+        AlertDialog.Builder(this).setTitle("Choose your PC")
+            .setItems(labels.toTypedArray()) { _, i ->
+                when {
+                    i < devices.size -> hid.connect(devices[i])
+                    i == devices.size -> startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
+                        .putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 120))
+                    else -> hid.disconnect()
+                }
+            }.show()
+    }
+
+    override fun onStatus(text: String, connected: Boolean) {
+        lastStatus = text; lastConnected = connected
+        handle?.connected = connected
+        statusView?.let {
+            it.text = text
+            it.setTextColor(if (connected) state.scheme.accent else state.scheme.text)
+        }
+    }
+
+    // ============================================================ controllers
+
+    private fun gamepads(): List<InputDevice> = InputDevice.getDeviceIds().toList()
+        .mapNotNull { InputDevice.getDevice(it) }
+        .filter { !it.isVirtual && ControllerReader.isGamepad(it.sources) }
+
+    private fun applyControllerFilter() {
+        val want = state.controllerDescriptor
+        reader.accept = { d -> want.isEmpty() || d?.descriptor == want }
+    }
+
+    private fun chooseController() {
+        val pads = gamepads()
+        if (pads.isEmpty()) {
+            AlertDialog.Builder(this).setTitle("No controller found")
+                .setMessage("Pair your controller with this phone in Android's Bluetooth settings (not with the PC), " +
+                    "or plug it in with USB.")
+                .setPositiveButton("OK", null).show(); return
+        }
+        val labels = listOf("Any connected controller") + pads.map { it.name }
+        val checked = if (state.controllerDescriptor.isEmpty()) 0
+            else pads.indexOfFirst { it.descriptor == state.controllerDescriptor } + 1
+        AlertDialog.Builder(this).setTitle("Controller to forward to the PC")
+            .setSingleChoiceItems(labels.toTypedArray(), checked) { d, i ->
+                state.controllerDescriptor = if (i == 0) "" else pads[i - 1].descriptor
+                save(); applyControllerFilter(); router.releaseAll(); reader.reset(); d.dismiss()
+            }.show()
+    }
+
+    private fun refreshPadLabel() {
+        val pv = padView ?: return
+        val pads = gamepads()
+        val chosen = pads.firstOrNull { it.descriptor == state.controllerDescriptor }
+        pv.text = when {
+            pads.isEmpty() -> "🎮 No controller connected"
+            chosen != null -> "🎮 ${chosen.name}"
+            state.controllerDescriptor.isNotEmpty() -> "🎮 Chosen controller is offline"
+            else -> "🎮 ${pads.first().name}" + if (pads.size > 1) " (+${pads.size - 1} more)" else ""
+        }
+        pv.setTextColor(state.scheme.text)
+    }
+
+    private var flashPending = false
+    private fun flashPad() {
+        val pv = padView ?: return
+        pv.setTextColor(state.scheme.accent)
+        if (!flashPending) {
+            flashPending = true
+            pv.postDelayed({ flashPending = false; padView?.setTextColor(state.scheme.text) }, 600)
+        }
+    }
+
+    override fun onInputDeviceAdded(id: Int) { reader.forgetDevices(); refreshPadLabel() }
+    override fun onInputDeviceRemoved(id: Int) { router.releaseAll(); reader.reset(); reader.forgetDevices(); refreshPadLabel() }
+    override fun onInputDeviceChanged(id: Int) { reader.forgetDevices(); refreshPadLabel() }
+
+    // ============================================================ controller input
+    // Controller events are grabbed first, so the controller works no matter what you're touching.
+
+    override fun dispatchKeyEvent(e: KeyEvent): Boolean = reader.onKey(e) || super.dispatchKeyEvent(e)
+
+    override fun dispatchGenericMotionEvent(e: MotionEvent): Boolean = reader.onMotion(e) || super.dispatchGenericMotionEvent(e)
+
+    // ============================================================ lifecycle
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideSystemBars()
+        else { router.releaseAll(); reader.reset(); keyboard?.reset(); Rumble.apply(gamepads(), 0f, 0f) }  // nothing stuck
+    }
+
+    override fun onDestroy() {
+        (getSystemService(Context.INPUT_SERVICE) as InputManager).unregisterInputDeviceListener(this)
+        hid.stop()
+        super.onDestroy()
+    }
+}
+
+/** Root layout that sees key events before anything else can eat them. */
+class RootFrame(ctx: Context) : FrameLayout(ctx) {
+    var preIme: ((KeyEvent) -> Boolean)? = null
+    /** Sees every finger that touches down anywhere (for tap bubbles), without consuming it. */
+    var onFingerDown: ((Float, Float) -> Unit)? = null
+
+    override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        val handled = super.dispatchTouchEvent(e)   // real input first...
+        if (e.actionMasked == MotionEvent.ACTION_DOWN || e.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+            val i = e.actionIndex
+            onFingerDown?.invoke(e.getX(i), e.getY(i))   // ...eye candy after
+        }
+        return handled
+    }
+
+    override fun dispatchKeyEventPreIme(event: KeyEvent): Boolean =
+        preIme?.invoke(event) == true || super.dispatchKeyEventPreIme(event)
+}

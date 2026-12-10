@@ -1,0 +1,227 @@
+package com.phonepad
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+
+// ============================================================================
+//  Actions: what a controller button or on-screen button does on the PC.
+// ============================================================================
+
+enum class ActionKind { NONE, KEY, MOUSE, PAD }
+
+data class Action(val kind: ActionKind = ActionKind.NONE, val code: Int = 0, val mods: Int = 0) {
+    fun label(): String = when (kind) {
+        ActionKind.NONE -> "Nothing"
+        ActionKind.KEY -> modsLabel(mods) + KeyMap.nameOf(code)
+        ActionKind.MOUSE -> MOUSE_NAMES.getOrElse(code) { "Mouse $code" }
+        ActionKind.PAD -> "Pad " + Pad.NAMES[code]
+    }
+
+    fun toJson(): JSONObject = JSONObject().put("k", kind.name).put("c", code).put("m", mods)
+
+    companion object {
+        val MOUSE_NAMES = listOf("Left click", "Right click", "Middle click", "Mouse back", "Mouse forward")
+        fun none() = Action()
+        fun pad(i: Int) = Action(ActionKind.PAD, i)
+        fun key(usage: Int, mods: Int = 0) = Action(ActionKind.KEY, usage, mods)
+        fun mouse(b: Int) = Action(ActionKind.MOUSE, b)
+        fun modsLabel(m: Int) = buildString {
+            if (m and KeyMap.MOD_LCTRL != 0) append("Ctrl+")
+            if (m and KeyMap.MOD_LSHIFT != 0) append("Shift+")
+            if (m and KeyMap.MOD_LALT != 0) append("Alt+")
+            if (m and KeyMap.MOD_LGUI != 0) append("Win+")
+        }
+        fun fromJson(o: JSONObject) = Action(
+            runCatching { ActionKind.valueOf(o.optString("k")) }.getOrDefault(ActionKind.NONE),
+            o.optInt("c"), o.optInt("m"))
+    }
+}
+
+/** Controller inputs (physical side) and gamepad outputs (PC side) share these indexes. */
+object Pad {
+    const val A = 0; const val B = 1; const val X = 2; const val Y = 3
+    const val LB = 4; const val RB = 5; const val LT = 6; const val RT = 7
+    const val BACK = 8; const val START = 9; const val L3 = 10; const val R3 = 11; const val GUIDE = 12
+    const val UP = 13; const val DOWN = 14; const val LEFT = 15; const val RIGHT = 16
+    const val COUNT = 17
+    val NAMES = listOf("A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Back/Select", "Start", "L3", "R3",
+        "Guide/Home", "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right")
+    /** HID button bit for each index; -1 for d-pad (sent as a hat switch). LT/RT also get digital bits 11/12. */
+    val BIT = intArrayOf(0, 1, 2, 3, 4, 5, 11, 12, 6, 7, 8, 9, 10, -1, -1, -1, -1)
+}
+
+enum class StickMode(val label: String) {
+    GAMEPAD("Gamepad stick"), MOUSE("Mouse pointer"), SCROLL("Scroll wheel"),
+    WASD("W A S D keys"), ARROWS("Arrow keys"), OFF("Off")
+}
+
+// ============================================================================
+//  Profiles: one per "what I'm doing right now" (desktop, gaming, browsing…)
+// ============================================================================
+
+data class CustomButton(
+    var label: String,
+    var action: Action,
+    var cx: Float = 0.5f,   // center position as a fraction of the button area
+    var cy: Float = 0.5f,
+    var sizeDp: Int = 64,
+    var toggle: Boolean = false,
+) {
+    fun toJson(): JSONObject = JSONObject().put("label", label).put("action", action.toJson())
+        .put("cx", cx.toDouble()).put("cy", cy.toDouble()).put("size", sizeDp).put("toggle", toggle)
+
+    companion object {
+        fun fromJson(o: JSONObject) = CustomButton(
+            o.optString("label", "?"), Action.fromJson(o.optJSONObject("action") ?: JSONObject()),
+            o.optDouble("cx", 0.5).toFloat(), o.optDouble("cy", 0.5).toFloat(),
+            o.optInt("size", 64), o.optBoolean("toggle", false))
+    }
+}
+
+data class Profile(
+    var name: String,
+    var keyboard: Boolean = true,
+    val buttons: MutableList<CustomButton> = mutableListOf(),
+    val mapping: Array<Action> = Array(Pad.COUNT) { Action.pad(it) },
+    var leftStick: StickMode = StickMode.GAMEPAD,
+    var rightStick: StickMode = StickMode.GAMEPAD,
+    /** The built-in Keyboard & Mouse layout: always available, never edited or deleted. */
+    val locked: Boolean = false,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("name", name).put("keyboard", keyboard)
+        .put("buttons", JSONArray().apply { buttons.forEach { put(it.toJson()) } })
+        .put("mapping", JSONArray().apply { mapping.forEach { put(it.toJson()) } })
+        .put("leftStick", leftStick.name).put("rightStick", rightStick.name)
+
+    fun duplicate(newName: String): Profile = fromJson(toJson()).also { it.name = newName }
+
+    companion object {
+        fun fromJson(o: JSONObject): Profile {
+            val p = Profile(o.optString("name", "Profile"), o.optBoolean("keyboard", true))
+            o.optJSONArray("buttons")?.let { a -> for (i in 0 until a.length()) p.buttons.add(CustomButton.fromJson(a.getJSONObject(i))) }
+            o.optJSONArray("mapping")?.let { a -> for (i in 0 until minOf(a.length(), Pad.COUNT)) p.mapping[i] = Action.fromJson(a.getJSONObject(i)) }
+            p.leftStick = runCatching { StickMode.valueOf(o.optString("leftStick")) }.getOrDefault(StickMode.GAMEPAD)
+            p.rightStick = runCatching { StickMode.valueOf(o.optString("rightStick")) }.getOrDefault(StickMode.GAMEPAD)
+            return p
+        }
+
+        /** The dedicated default: full keyboard + touchpad + click bars, controller passed straight through. */
+        fun keyboardMouse() = Profile("Keyboard & Mouse", keyboard = true, locked = true)
+
+        /** Starter layouts the user can change freely. */
+        fun defaults(): MutableList<Profile> {
+
+            val gaming = Profile("Gaming", keyboard = false).apply {
+                buttons += CustomButton("Esc", Action.key(KeyMap.ESC), 0.12f, 0.2f, 64)
+                buttons += CustomButton("Tab", Action.key(KeyMap.TAB), 0.12f, 0.55f, 64)
+                buttons += CustomButton("Map", Action.key(KeyMap.letter('m')), 0.88f, 0.2f, 64)
+                buttons += CustomButton("Inv", Action.key(KeyMap.letter('i')), 0.88f, 0.55f, 64)
+            }
+
+            val browsing = Profile("Browsing", keyboard = false).apply {
+                // Controller drives the PC like a mouse: left stick = pointer, right stick = scroll.
+                leftStick = StickMode.MOUSE; rightStick = StickMode.SCROLL
+                mapping[Pad.A] = Action.mouse(0)
+                mapping[Pad.B] = Action.mouse(1)
+                mapping[Pad.LB] = Action.key(KeyMap.TAB, KeyMap.MOD_LCTRL or KeyMap.MOD_LSHIFT)
+                mapping[Pad.RB] = Action.key(KeyMap.TAB, KeyMap.MOD_LCTRL)
+                mapping[Pad.X] = Action.key(KeyMap.LEFT, KeyMap.MOD_LALT)
+                mapping[Pad.Y] = Action.key(KeyMap.letter('t'), KeyMap.MOD_LCTRL)
+                buttons += CustomButton("◀ Back", Action.key(KeyMap.LEFT, KeyMap.MOD_LALT), 0.12f, 0.2f, 64)
+                buttons += CustomButton("Fwd ▶", Action.key(KeyMap.RIGHT, KeyMap.MOD_LALT), 0.12f, 0.55f, 64)
+                buttons += CustomButton("New tab", Action.key(KeyMap.letter('t'), KeyMap.MOD_LCTRL), 0.88f, 0.2f, 64)
+                buttons += CustomButton("Close", Action.key(KeyMap.letter('w'), KeyMap.MOD_LCTRL), 0.88f, 0.55f, 64)
+            }
+            return mutableListOf(gaming, browsing)
+        }
+    }
+}
+
+// ============================================================================
+//  Color schemes
+// ============================================================================
+
+data class Scheme(
+    val name: String, val bg: Int, val surface: Int, val key: Int, val keyDown: Int,
+    val text: Int, val accent: Int, val pad: Int,
+)
+
+private fun c(v: Long) = v.toInt()
+
+val SCHEMES = listOf(
+    Scheme("Midnight", c(0xFF121418), c(0xFF1E2128), c(0xFF2C3039), c(0xFF4A78C8), c(0xFFE8EAF0), c(0xFF5A9CFF), c(0xFF181A20)),
+    Scheme("Ocean",    c(0xFF08151F), c(0xFF102536), c(0xFF19384E), c(0xFF1F8FB8), c(0xFFDDF2FF), c(0xFF34C6F4), c(0xFF0C1D2A)),
+    Scheme("Ember",    c(0xFF161010), c(0xFF261915), c(0xFF3A261E), c(0xFFD2562C), c(0xFFFFECE3), c(0xFFFF7A45), c(0xFF1D1411)),
+    Scheme("Forest",   c(0xFF0D1610), c(0xFF16251A), c(0xFF213826), c(0xFF3E9E5A), c(0xFFE6F5EA), c(0xFF5DD37F), c(0xFF111C14)),
+    Scheme("Neon",     c(0xFF0B0814), c(0xFF161026), c(0xFF22183A), c(0xFFB43CFF), c(0xFFF3E9FF), c(0xFFFF3CC8), c(0xFF110C1E)),
+    Scheme("Light",    c(0xFFE9EBEF), c(0xFFF7F8FA), c(0xFFFFFFFF), c(0xFF8FB4F5), c(0xFF1D2128), c(0xFF2F6FE0), c(0xFFDDE0E6)),
+)
+
+// ============================================================================
+//  Tap-bubble emoji sets
+// ============================================================================
+
+val EMOJI_SETS: List<Pair<String, List<String>>> = run {
+    val party = listOf("🎉", "✨", "🥳", "🎈", "🎊", "⭐", "🪩")
+    val hearts = listOf("❤️", "💖", "💜", "💙", "💚", "🧡", "💛", "💕")
+    val gaming = listOf("🎮", "👾", "🕹️", "🏆", "💥", "⚡", "🔥", "💎")
+    val cute = listOf("🐱", "🐶", "🐰", "🦊", "🐼", "🐸", "🐥", "🐙")
+    val nature = listOf("🌸", "🌼", "🍀", "🌙", "☀️", "🌈", "🍃", "🦋")
+    val food = listOf("🍕", "🍩", "🍓", "🌮", "🍪", "🧋", "🍉", "🍔")
+    listOf("Off" to emptyList(), "Party 🎉" to party, "Hearts 💖" to hearts, "Gaming 🎮" to gaming,
+        "Cute 🐱" to cute, "Nature 🌸" to nature, "Food 🍕" to food,
+        "Everything 🎲" to party + hearts + gaming + cute + nature + food)
+}
+
+// ============================================================================
+//  Saved state
+// ============================================================================
+
+class AppState(
+    var schemeIndex: Int = 0,
+    var sensitivity: Float = 1.4f,
+    var controllerDescriptor: String = "",   // "" = use any connected controller
+    var current: Int = 0,                    // index into [all]; 0 = Keyboard & Mouse
+    val profiles: MutableList<Profile> = Profile.defaults(),  // the user's own layouts
+    var handleSide: Int = 1,                 // menu handle: 0 = left edge, 1 = right edge
+    var handleY: Float = 0.4f,               // menu handle height, 0 = top, 1 = bottom
+    var emojiSet: Int = 0,                   // index into EMOJI_SETS; 0 = off
+    var rumbleGlow: Boolean = true,          // glow/spark border while rumbling
+    var rumbleVibrate: Boolean = true,       // pass rumble on to the controller's motors
+    var keepAwake: Boolean = true,           // low-latency mode: keep the Bluetooth link out of sniff
+) {
+    private val base = Profile.keyboardMouse()
+    /** Keyboard & Mouse first, then the user's layouts. */
+    val all: List<Profile> get() = listOf(base) + profiles
+    val scheme get() = SCHEMES[schemeIndex.coerceIn(0, SCHEMES.lastIndex)]
+    val profile: Profile get() = all[current.coerceIn(0, all.lastIndex)]
+
+    companion object {
+        private const val PREFS = "phonepad"; private const val KEY = "state"
+
+        fun load(ctx: Context): AppState {
+            val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null) ?: return AppState()
+            return runCatching {
+                val o = JSONObject(raw)
+                val list = mutableListOf<Profile>()
+                o.optJSONArray("profiles")?.let { a -> for (i in 0 until a.length()) list.add(Profile.fromJson(a.getJSONObject(i))) }
+                AppState(o.optInt("scheme"), o.optDouble("sensitivity", 1.4).toFloat(),
+                    o.optString("controller", ""), o.optInt("current"), list,
+                    o.optInt("handleSide", 1), o.optDouble("handleY", 0.4).toFloat(),
+                    o.optInt("emojiSet", 0), o.optBoolean("rumbleGlow", true), o.optBoolean("rumbleVibrate", true),
+                    o.optBoolean("keepAwake", true))
+            }.getOrElse { AppState() }
+        }
+    }
+
+    fun save(ctx: Context) {
+        val o = JSONObject().put("scheme", schemeIndex).put("sensitivity", sensitivity.toDouble())
+            .put("controller", controllerDescriptor).put("current", current)
+            .put("handleSide", handleSide).put("handleY", handleY.toDouble())
+            .put("emojiSet", emojiSet).put("rumbleGlow", rumbleGlow).put("rumbleVibrate", rumbleVibrate).put("keepAwake", keepAwake)
+            .put("profiles", JSONArray().apply { profiles.forEach { put(it.toJson()) } })
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, o.toString()).apply()
+    }
+}

@@ -1,0 +1,149 @@
+package com.phonepad
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.drawable.GradientDrawable
+import android.os.SystemClock
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.View
+import android.widget.TextView
+import kotlin.math.hypot
+import kotlin.math.pow
+
+/**
+ * Trackpad. Clicking is kept simple:
+ *  - tap                  -> left click
+ *  - press and hold still -> right click (phone buzzes)
+ *  - Left / Right bars on either side of the pad (under your thumbs) -> hold to drag
+ *  - 2-finger drag        -> scroll        - 2-finger tap -> right click
+ */
+@SuppressLint("ViewConstructor")
+class TouchpadView(ctx: Context, private val hid: HidController, private val scheme: Scheme) : View(ctx) {
+
+    var sensitivity = 1.4f
+
+    private val density = resources.displayMetrics.density
+    private val tapSlop = 10 * density
+    private val scrollStep = 18 * density
+    private val tapMs = 220L
+    private val holdMs = 450L
+
+    private var downTime = 0L
+    private var maxPointers = 0
+    private var travel = 0f
+    private var lastX = 0f; private var lastY = 0f
+    private var remX = 0f; private var remY = 0f
+    private var scrollAccY = 0f; private var scrollAccX = 0f
+    private var longPressFired = false
+
+    private val longPress = Runnable {
+        if (maxPointers == 1 && travel < tapSlop) {
+            longPressFired = true
+            hid.click(1)
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        }
+    }
+
+    private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = (scheme.text and 0x00FFFFFF) or 0x55000000; textAlign = Paint.Align.CENTER; textSize = 13 * density
+    }
+
+    init {
+        background = GradientDrawable().apply { setColor(scheme.pad); cornerRadius = 14 * density }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val cx = width / 2f; var y = height / 2f - 10 * density
+        for (line in listOf("tap = left click  ·  hold = right click", "2 fingers = scroll")) {
+            canvas.drawText(line, cx, y, hintPaint); y += 20 * density
+        }
+    }
+
+    private fun centroid(e: MotionEvent, skip: Int = -1): Pair<Float, Float>? {
+        var x = 0f; var y = 0f; var n = 0
+        for (i in 0 until e.pointerCount) if (i != skip) { x += e.getX(i); y += e.getY(i); n++ }
+        return if (n == 0) null else Pair(x / n, y / n)
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                requestUnbufferedDispatch(e)   // deliver moves immediately, not once per frame
+                downTime = SystemClock.uptimeMillis(); maxPointers = 1; travel = 0f
+                lastX = e.x; lastY = e.y; remX = 0f; remY = 0f; longPressFired = false
+                postDelayed(longPress, holdMs)
+            }
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
+                if (e.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+                    maxPointers = maxOf(maxPointers, e.pointerCount); removeCallbacks(longPress)
+                }
+                // Re-anchor so the centroid jump isn't treated as movement.
+                val skip = if (e.actionMasked == MotionEvent.ACTION_POINTER_UP) e.actionIndex else -1
+                centroid(e, skip)?.let { lastX = it.first; lastY = it.second }
+                scrollAccX = 0f; scrollAccY = 0f
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val (x, y) = centroid(e) ?: return true
+                val dx = x - lastX; val dy = y - lastY
+                lastX = x; lastY = y
+                travel += hypot(dx, dy)
+                if (travel >= tapSlop) removeCallbacks(longPress)
+                if (e.pointerCount >= 2) {
+                    scrollAccY += dy; scrollAccX += dx   // natural scrolling
+                    val v = (scrollAccY / scrollStep).toInt()
+                    val hz = (-scrollAccX / scrollStep).toInt()
+                    if (v != 0 || hz != 0) {
+                        hid.scroll(v, hz)
+                        scrollAccY -= v * scrollStep; scrollAccX += hz * scrollStep
+                    }
+                } else if (!longPressFired) {
+                    // Pointer acceleration: faster swipes travel further.
+                    val speed = hypot(dx, dy) / density
+                    val gain = sensitivity * (1f + 0.06f * speed).pow(1.15f).coerceAtMost(4f)
+                    remX += dx / density * gain; remY += dy / density * gain
+                    val ix = remX.toInt(); val iy = remY.toInt()
+                    if (ix != 0 || iy != 0) { hid.mouseMove(ix, iy); remX -= ix; remY -= iy }
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(longPress)
+                val isTap = e.actionMasked == MotionEvent.ACTION_UP && !longPressFired &&
+                    SystemClock.uptimeMillis() - downTime < tapMs && travel < tapSlop
+                if (isTap) when (maxPointers) {
+                    1 -> hid.click(0)
+                    2 -> hid.click(1)
+                    else -> hid.click(2)
+                }
+            }
+        }
+        return true
+    }
+}
+
+/** Tall Left/Right mouse button beside the pad. Press = down, release = up, so you can drag. */
+@SuppressLint("ClickableViewAccessibility", "ViewConstructor")
+class ClickBar(ctx: Context, label: String, private val button: Int, private val hid: HidController, scheme: Scheme)
+    : TextView(ctx) {
+    private val bg = GradientDrawable().apply { setColor(scheme.surface); cornerRadius = 14 * resources.displayMetrics.density }
+    init {
+        text = label; gravity = Gravity.CENTER; setTextColor(scheme.text); textSize = 13f
+        background = bg
+        setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    hid.mouseButton(button, true)   // input first, cosmetics after
+                    bg.setColor(scheme.keyDown)
+                    v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { hid.mouseButton(button, false); bg.setColor(scheme.surface) }
+            }
+            true
+        }
+    }
+}

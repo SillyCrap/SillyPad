@@ -1,0 +1,183 @@
+# PhonePad
+
+Turns an Android phone (held in landscape) into a **Bluetooth keyboard + mouse + gamepad** for your PC,
+and acts as the **middle man for your controller** (e.g. a GameSir).
+
+```
+ GameSir ──Bluetooth──▶ Phone (PhonePad) ──Bluetooth──▶ PC
+                       remaps, profiles,          sees: keyboard, mouse, gamepad
+                       touchpad, keyboard
+```
+
+The controller pairs **only with the phone** and never talks to the PC directly.
+The phone translates it using your current profile and passes the result to the PC.
+Nothing needs to be installed on the PC.
+
+Requires Android 9+ and a phone that supports "Bluetooth HID Device" mode (most Pixels and Samsungs do).
+
+## Download
+Get **PhonePad.apk** (phone) and, optionally, **PhonePadBridge.exe** (Windows, for in-game rumble) from this repo's
+**Releases** page. Every push also builds both: open the **Actions** tab → latest run → **Artifacts**.
+
+## Screen layout (landscape)
+
+No menu bar takes up space. The whole screen is touchpad and keyboard, plus a slim **handle** on the edge (▌):
+
+```
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ ┌──────┐ ┌───────────────────────────────────────────────────────┐ ┌──────┐  │
+│ │ Left │ │                 touchpad          [Esc]  [Map]        │ │Right │ ▌│ ◀ menu handle
+│ │click │ │   tap = left click · hold = right click   [Tab]  [Inv]│ │click │  │
+│ └──────┘ └───────────────────────────────────────────────────────┘ └──────┘  │
+│ Esc 1 2 3 4 5 6 7 8 9 0 - = ⌫                                                 │
+│ Tab q w e r t y u i o p [ ] \           full keyboard docked at the bottom    │
+│ Caps a s d f g h j k l ; ' Enter                                              │
+│ Shift z x c v b n m , . / Shift ↑                                             │
+│ Ctrl Win Alt [   Space   ] Fn ← ↓ →                                           │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+### The menu handle
+- **Tap it, or swipe inward from it**, to slide out the menu drawer. Tap outside the drawer (or press Back) to close it.
+- **Drag it up or down** to move it along the edge.
+- **Long-press, then drag** to move it anywhere. It snaps to the nearest side.
+- It **lights up in your accent color while the PC is connected**.
+
+The drawer holds everything: layout quick-swap, this layout's options, sharing, and settings.
+
+### Clicking
+- **Left click / Right click bars** sit on either side of the pad, under your thumbs.
+  Hold one and move on the pad to drag.
+- On the pad: **tap = left click**, **press and hold still = right click** (the phone buzzes).
+- Two-finger drag = scroll. Two-finger tap = right click. Three-finger tap = middle click.
+
+### Keyboard
+- Keys are real press-and-hold keys, so holding W walks in a game. Multi-touch works (Shift+key, W+Space).
+- **Shift / Ctrl / Alt / Win / Fn**: hold one while pressing a key, or tap it once to make it stick for the next key.
+- **Fn** layer: number row → F1–F12, Esc → `, ⌫ → Delete, arrows → Home/End/PgUp/PgDn, i → Insert, p → PrtSc.
+
+## Layouts
+
+### ⌨🖱 Keyboard & Mouse: the built-in default
+It is always first in the list and **never changes**: full keyboard, touchpad, Left/Right click bars,
+and the controller passed straight through. It can't be edited or deleted, so you can always get back to a plain keyboard and mouse.
+If you try to change it, PhonePad offers to make an editable copy.
+
+### Your layouts
+Everything else is customizable. The app comes with **Gaming** and **Browsing** to start from:
+
+| Layout | Keyboard | Controller | On-screen buttons |
+|---|---|---|---|
+| **Gaming** | hidden (big touchpad) | normal gamepad | Esc, Tab, Map (M), Inv (I) |
+| **Browsing** | hidden | left stick = mouse, right stick = scroll, A = click, B = right click, LB/RB = switch tabs, X = back, Y = new tab | Back, Forward, New tab, Close |
+
+Each layout stores: keyboard shown or hidden, on-screen buttons, controller mapping, and stick modes.
+**Quick swap:** open the drawer and tap a layout.
+
+## Sharing layouts (QR code or text)
+In the drawer, under **SHARE LAYOUTS**:
+- **Show QR code for this layout**: a friend opens PhonePad's drawer on their phone and taps **Scan a QR code to import**.
+- **Send this layout as text**: sends a `PHONEPAD1:…` code through Messages, email, Discord and similar apps.
+  The friend can share that message straight to PhonePad, or copy it and use **Import a pasted layout code**.
+- Before importing, PhonePad shows a summary (button count, remaps, stick modes).
+  Imported layouts are added to the list and never overwrite one of yours.
+
+## Custom on-screen buttons
+Open the drawer → **Add / move on-screen buttons** to enter edit mode (a small toolbar appears only while editing):
+- **＋ Add button** creates a new button.
+- **Drag** a button to move it. **Tap** it to change its label, action, size (S/M/L/XL), or hold vs toggle, or to delete it.
+- An action can be any **key**, a **key combo** (e.g. Ctrl+Shift+Esc), a **mouse button**, or a **gamepad button**.
+- Tap **Done** when you're finished. Everything saves automatically.
+
+## Controller (GameSir etc.)
+1. Put the GameSir in its **Android / HID mode** (check its manual; usually a button combo at power-on),
+   then pair it with the **phone** in Android Bluetooth settings. Do not pair it with the PC.
+2. The top of the drawer shows `🎮 <controller name>`, which lights up when you press buttons.
+3. **Drawer → Which controller to use…** picks one controller when several are connected, or "Any".
+4. **Drawer → Controller button mapping…** lets you change what every button does in the current profile.
+   A button can send a different gamepad button, a key or combo, a mouse click, or nothing.
+   Each stick can act as a **gamepad stick, mouse pointer, scroll wheel, WASD, arrow keys, or off**.
+
+## Effects
+In the drawer, under **EFFECTS**:
+- **Tap bubbles**: each tap pops out an emoji inside a little bubble that drifts up, wobbles, and pops.
+  Sets: Party, Hearts, Gaming, Cute, Nature, Food, Everything, or Off (the default).
+  It's purely on the phone, so nothing is sent to the PC.
+- **Rumble glow border**: when the controller is told to rumble, the screen edges glow and throw sparks.
+  The left edge shows the big (left) motor and the right edge shows the small (right) motor. It shimmers with the strength.
+- **Vibrate controller on rumble**: passes the rumble on to the motors of the controller connected to the phone.
+- **Test rumble**: plays left, then right, then both, so you can see and feel it.
+
+> For **real in-game rumble**, run the optional **PhonePad Bridge** on the PC (see below).
+
+## PhonePad Bridge (optional, Windows): in-game rumble + Xbox controller
+Games send rumble only to Xbox-style controllers, so the bridge gives them one:
+
+```
+GameSir ─▶ Phone ─▶ PC: PhonePad gamepad ─▶ PhonePad Bridge ─▶ virtual Xbox 360 controller ─▶ game
+                         ▲                                                           │
+                         └──────────── rumble (glow + controller vibration) ─────────┘
+```
+
+1. Install the free **ViGEmBus** driver: https://github.com/nefarius/ViGEmBus/releases
+2. Connect PhonePad to the PC as usual, then run **PhonePadBridge.exe**. It finds the phone on its own and reconnects if the phone drops.
+3. In games, use the **Xbox controller**. Rumble now reaches the phone: the screen edges glow and your GameSir vibrates.
+
+Bonus: games that only support Xbox (XInput) controllers now work without Steam.
+
+**Double input?** Some games and Steam see both the phone's own gamepad and the Xbox one.
+To fix that, install [HidHide](https://github.com/nefarius/HidHide/releases), hide the PhonePad gamepad, and allow `PhonePadBridge.exe` in HidHide.
+Keyboard and mouse aren't affected.
+
+Troubleshooting: `PhonePadBridge.exe --list` shows every HID device. `--no-rumble` turns rumble forwarding off.
+
+## Latency: how input is kept fast
+- **Nothing queues up.** Mouse movement and stick positions are merged so only the newest state is sent each Bluetooth slot.
+  The link can't fall behind your hands.
+- **Presses are never merged or dropped.** Keys, clicks and gamepad buttons go out immediately and in order,
+  so even a very quick tap registers.
+- **Unbuffered input:** touch and controller events reach the app the instant they happen, instead of once per screen frame.
+- **Highest refresh rate** is requested, because most phones sample touch at the refresh rate.
+- A **high-priority send thread** keeps input from waiting behind animations or drawing.
+- **Low-latency mode** (drawer → Settings, on by default) keeps the Bluetooth link awake between inputs.
+  That avoids the delay of waking the radio, at a small battery cost.
+- Effects and haptics always run *after* the input is sent, and animations only run while visible.
+- The bridge forwards each report the moment it arrives (no polling).
+- Tips: two Bluetooth links (controller → phone → PC) work best with Wi-Fi on **5 GHz** or off,
+  since 2.4 GHz Wi-Fi shares the radio band. Keep the phone within a few meters of the PC.
+
+## Color schemes
+**Drawer → Color scheme**: Midnight, Ocean, Ember, Forest, Neon, Light.
+
+## Build it yourself
+- **Phone app:** open this folder in [Android Studio](https://developer.android.com/studio) and press **Run ▶**, or run `./gradlew assembleDebug`.
+- **Bridge:** `pip install -r bridge/requirements.txt`, then `python bridge/phonepad_bridge.py`. Tests: `python bridge/test_bridge.py`.
+
+## First-time PC pairing
+1. If the phone was ever paired with the PC, **remove it on the PC first**.
+2. In PhonePad, open the drawer → **Connect to PC… → "Pair a new PC"**. Then on the PC, go to **Add device → Bluetooth** and pick the phone.
+3. After that, pick your PC from the same menu (it also reconnects automatically).
+
+## PC-side gamepad notes
+The PC sees a standard HID gamepad laid out like an Xbox pad (buttons 1–11 = A, B, X, Y, LB, RB, Back, Start, L3, R3, Guide).
+**Steam games** map it automatically through Steam Input.
+For non-Steam games that only accept Xbox (XInput) controllers, add the game to Steam, or use x360ce / DS4Windows.
+
+## Source files
+| File | What it does |
+|---|---|
+| `HidDescriptor.kt` | Tells the PC the phone is a keyboard + mouse + gamepad |
+| `HidController.kt` | Bluetooth connection and sending input to the PC |
+| `GamepadState.kt` | Reads the physical controller (`ControllerReader`) and builds gamepad reports |
+| `InputRouter.kt` | The translator: applies the profile mapping, stick modes, and button actions |
+| `KeyboardView.kt` | The docked landscape keyboard |
+| `TouchpadView.kt` | Touchpad gestures and Left/Right click bars |
+| `ButtonLayer.kt` | Custom on-screen buttons (use + drag-to-edit) |
+| `Dialogs.kt` | Action picker, button editor, controller mapping, profile management |
+| `Model.kt` | Layouts (incl. the locked Keyboard & Mouse default), actions, color schemes, saving |
+| `EdgeHandle.kt` | The movable menu handle on the screen edge |
+| `EffectsView.kt` | Tap-bubble emojis and the rumble glow/spark border |
+| `Rumble.kt` | Vibrates the controller connected to the phone |
+| `bridge/phonepad_bridge.py` | Windows helper: virtual Xbox controller + in-game rumble |
+| `Share.kt` | Layout codes and QR codes for sharing |
+| `MainActivity.kt` | Screen layout, the slide-out drawer, menus |
