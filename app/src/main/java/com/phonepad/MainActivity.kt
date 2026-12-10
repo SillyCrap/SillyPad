@@ -57,19 +57,32 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     private var lastStatus = "Starting…"
     private var lastConnected = false
 
+    /** True once startup finished; lifecycle callbacks do nothing before that. */
+    private var ready = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        hideSystemBars()
-        preferFastestDisplayMode()
-        state = AppState.load(this)
-        hid = HidController(applicationContext).also { it.listener = this; it.keepAwake = state.keepAwake }
-        router = InputRouter(hid).apply { profile = state.profile; sensitivity = state.sensitivity }
-        applyControllerFilter()
-        (getSystemService(Context.INPUT_SERVICE) as InputManager).registerInputDeviceListener(this, null)
-        rebuild()
-        requestBtPermissions()
-        handleIncoming(intent)
+        // A previous run crashed? Show what happened instead of crashing again silently.
+        CrashReport.pending(this)?.let { CrashReport.show(this, it); finish(); return }
+        try {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            runCatching { hideSystemBars() }
+            runCatching { preferFastestDisplayMode() }   // nice-to-have: never worth a crash
+            state = AppState.load(this)
+            hid = HidController(applicationContext).also { it.listener = this; it.keepAwake = state.keepAwake }
+            router = InputRouter(hid).apply { profile = state.profile; sensitivity = state.sensitivity }
+            applyControllerFilter()
+            (getSystemService(Context.INPUT_SERVICE) as InputManager).registerInputDeviceListener(this, null)
+            rebuild()
+            ready = true
+            requestBtPermissions()
+            handleIncoming(intent)
+        } catch (t: Throwable) {
+            val report = CrashReport.describe(t, "startup")
+            CrashReport.save(this, report)
+            CrashReport.show(this, report)
+            finish()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -102,7 +115,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     }
 
     override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, results: IntArray) {
-        if (code != 1) return
+        if (code != 1 || !ready) return
         if (results.isNotEmpty() && results.all { it == PackageManager.PERMISSION_GRANTED }) hid.start()
         else onStatus("Bluetooth permission is required", false)
     }
@@ -549,28 +562,41 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         }
     }
 
-    override fun onInputDeviceAdded(id: Int) { reader.forgetDevices(); refreshPadLabel() }
-    override fun onInputDeviceRemoved(id: Int) { router.releaseAll(); reader.reset(); reader.forgetDevices(); refreshPadLabel() }
-    override fun onInputDeviceChanged(id: Int) { reader.forgetDevices(); refreshPadLabel() }
+    override fun onInputDeviceAdded(id: Int) {
+        if (!ready) return
+        reader.forgetDevices(); refreshPadLabel()
+    }
+    override fun onInputDeviceRemoved(id: Int) {
+        if (!ready) return
+        router.releaseAll(); reader.reset(); reader.forgetDevices(); refreshPadLabel()
+    }
+    override fun onInputDeviceChanged(id: Int) {
+        if (!ready) return
+        reader.forgetDevices(); refreshPadLabel()
+    }
 
     // ============================================================ controller input
     // Controller events are grabbed first, so the controller works no matter what you're touching.
 
-    override fun dispatchKeyEvent(e: KeyEvent): Boolean = reader.onKey(e) || super.dispatchKeyEvent(e)
+    override fun dispatchKeyEvent(e: KeyEvent): Boolean = (ready && reader.onKey(e)) || super.dispatchKeyEvent(e)
 
-    override fun dispatchGenericMotionEvent(e: MotionEvent): Boolean = reader.onMotion(e) || super.dispatchGenericMotionEvent(e)
+    override fun dispatchGenericMotionEvent(e: MotionEvent): Boolean =
+        (ready && reader.onMotion(e)) || super.dispatchGenericMotionEvent(e)
 
     // ============================================================ lifecycle
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) hideSystemBars()
+        if (!ready) return
+        if (hasFocus) runCatching { hideSystemBars() }
         else { router.releaseAll(); reader.reset(); keyboard?.reset(); Rumble.apply(gamepads(), 0f, 0f) }  // nothing stuck
     }
 
     override fun onDestroy() {
-        (getSystemService(Context.INPUT_SERVICE) as InputManager).unregisterInputDeviceListener(this)
-        hid.stop()
+        if (ready) {
+            (getSystemService(Context.INPUT_SERVICE) as InputManager).unregisterInputDeviceListener(this)
+            hid.stop()
+        }
         super.onDestroy()
     }
 }

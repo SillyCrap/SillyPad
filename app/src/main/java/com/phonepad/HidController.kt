@@ -36,9 +36,15 @@ class HidController(private val context: Context) {
     @Volatile var host: BluetoothDevice? = null
         private set
 
-    // Highest priority an app thread may normally use: input must never wait behind UI work.
-    private val thread = HandlerThread("hid-send", android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY).apply { start() }
-    private val sender = Handler(thread.looper)
+    private val thread = HandlerThread("hid-send").apply { start() }
+    private val sender = Handler(thread.looper).apply {
+        // Ask for a high priority so input never waits behind UI work. Some phones refuse
+        // very high priorities, so step down instead of crashing.
+        post {
+            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY) }
+                .recoverCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY) }
+        }
+    }
     private val main = Handler(context.mainLooper)
 
     // ---------------- lifecycle ----------------
