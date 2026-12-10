@@ -501,8 +501,19 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             }.show()
     }
 
+    private var warnedUnsupported = false
+
     override fun onStatus(text: String, connected: Boolean) {
         lastStatus = text; lastConnected = connected
+        // Important problems pop up; normal status stays in the drawer.
+        if (text.startsWith("This phone doesn't allow") && !warnedUnsupported && !isFinishing) {
+            warnedUnsupported = true
+            AlertDialog.Builder(this).setTitle("Bluetooth keyboard/mouse mode blocked")
+                .setMessage("$text\n\nPhonePad turns your phone into a Bluetooth keyboard, mouse and gamepad, " +
+                    "and your phone's software doesn't allow that. The touchpad and keyboard will open, " +
+                    "but the PC won't receive anything.")
+                .setPositiveButton("OK", null).show()
+        }
         handle?.connected = connected
         statusView?.let {
             it.text = text

@@ -49,34 +49,47 @@ class HidController(private val context: Context) {
 
     // ---------------- lifecycle ----------------
 
+    private val NOT_SUPPORTED = "This phone doesn't allow Bluetooth keyboard/mouse mode (HID Device). " +
+        "Some OnePlus/Oppo/Realme models block it."
+
     fun start() {
-        val a = adapter ?: return status("This phone has no Bluetooth", false)
-        if (!a.isEnabled) return status("Turn Bluetooth on, then tap Connect", false)
-        val ok = a.getProfileProxy(context, object : BluetoothProfile.ServiceListener {
-            override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
-                hid = proxy as BluetoothHidDevice
-                register()
-            }
-            override fun onServiceDisconnected(profile: Int) {
-                hid = null; registered = false; host = null
-                status("HID service lost", false)
-            }
-        }, BluetoothProfile.HID_DEVICE)
-        if (!ok) status("This phone does not support Bluetooth HID Device mode", false)
+        try {
+            val a = adapter ?: return status("This phone has no Bluetooth", false)
+            if (!a.isEnabled) return status("Turn Bluetooth on, then reopen PhonePad", false)
+            val ok = a.getProfileProxy(context, object : BluetoothProfile.ServiceListener {
+                override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
+                    val h = proxy as? BluetoothHidDevice ?: return status(NOT_SUPPORTED, false)
+                    hid = h
+                    register()
+                }
+                override fun onServiceDisconnected(profile: Int) {
+                    hid = null; registered = false; host = null
+                    status("Bluetooth HID service stopped", false)
+                }
+            }, BluetoothProfile.HID_DEVICE)
+            if (!ok) status(NOT_SUPPORTED, false)
+        } catch (t: Throwable) {
+            // Some phones throw instead of saying "not supported" - report it, don't crash.
+            Log.e("PhonePad", "HID start failed", t)
+            status("$NOT_SUPPORTED (${t.javaClass.simpleName})", false)
+        }
     }
 
     fun stop() {
-        releaseAll()
-        hid?.let {
-            host?.let { d -> it.disconnect(d) }
-            if (registered) it.unregisterApp()
-            adapter?.closeProfileProxy(BluetoothProfile.HID_DEVICE, it)
+        runCatching { releaseAll() }
+        runCatching {
+            hid?.let {
+                host?.let { d -> it.disconnect(d) }
+                if (registered) it.unregisterApp()
+                adapter?.closeProfileProxy(BluetoothProfile.HID_DEVICE, it)
+            }
         }
         hid = null; registered = false; host = null
         thread.quitSafely()
     }
 
     private fun register() {
+        val h = hid ?: return
         val sdp = BluetoothHidDeviceAppSdpSettings(
             "PhonePad", "Phone keyboard, mouse and gamepad", "PhonePad",
             BluetoothHidDevice.SUBCLASS1_COMBO, HidDescriptor.DESCRIPTOR
@@ -85,7 +98,28 @@ class HidController(private val context: Context) {
         val qos = BluetoothHidDeviceAppQosSettings(
             BluetoothHidDeviceAppQosSettings.SERVICE_GUARANTEED, 800, 9, 0, 11250, 11250
         )
-        hid?.registerApp(sdp, null, qos, Executors.newSingleThreadExecutor(), callback)
+        val exec = Executors.newSingleThreadExecutor()
+        val ok = try {
+            // Some Bluetooth stacks reject custom QoS: fall back to the phone's defaults.
+            h.registerApp(sdp, null, qos, exec, callback) || h.registerApp(sdp, null, null, exec, callback)
+        } catch (t: Throwable) {
+            Log.e("PhonePad", "registerApp failed", t)
+            false
+        }
+        if (!ok) return status(NOT_SUPPORTED, false)
+        status("Starting Bluetooth keyboard/mouse mode…", false)
+        // If the phone accepts the call but never answers, say so instead of waiting forever.
+        main.postDelayed({
+            if (!registered && hid != null) status("$NOT_SUPPORTED (no response from Bluetooth)", false)
+        }, 6000)
+    }
+
+    /** Runs a Bluetooth call, turning OEM-specific exceptions into a status message. */
+    private inline fun bt(what: String, block: () -> Unit) {
+        try { block() } catch (t: Throwable) {
+            Log.e("PhonePad", "$what failed", t)
+            status("Bluetooth error during $what (${t.javaClass.simpleName})", false)
+        }
     }
 
     private val callback = object : BluetoothHidDevice.Callback() {
@@ -93,7 +127,7 @@ class HidController(private val context: Context) {
             registered = reg
             if (!reg) { host = null; status("Not registered", false); return }
             if (pluggedDevice != null) {
-                hid?.connect(pluggedDevice)
+                runCatching { hid?.connect(pluggedDevice) }
                 status("Reconnecting to ${name(pluggedDevice)}…", false)
             } else {
                 status("Ready - tap Connect to pick your PC", false)
@@ -121,14 +155,16 @@ class HidController(private val context: Context) {
                 HidDescriptor.ID_GAMEPAD -> lastPad ?: GamepadState().toReport()
                 else -> null
             }
-            if (data != null) hid?.replyReport(device, type, id, data)
-            else hid?.reportError(device, BluetoothHidDevice.ERROR_RSP_UNSUPPORTED_REQ)
+            runCatching {
+                if (data != null) hid?.replyReport(device, type, id, data)
+                else hid?.reportError(device, BluetoothHidDevice.ERROR_RSP_UNSUPPORTED_REQ)
+            }
         }
 
         override fun onSetReport(device: BluetoothDevice, type: Byte, id: Byte, data: ByteArray?) {
             if (id.toInt() == HidDescriptor.ID_RUMBLE) rumbleReport(data)
             // Anything else (e.g. Caps Lock LED) is acknowledged and ignored.
-            hid?.reportError(device, BluetoothHidDevice.ERROR_RSP_SUCCESS)
+            runCatching { hid?.reportError(device, BluetoothHidDevice.ERROR_RSP_SUCCESS) }
         }
 
         // Output reports usually arrive on the interrupt channel.
@@ -144,18 +180,20 @@ class HidController(private val context: Context) {
         main.post { listener?.onRumble(big, small) }
     }
 
-    fun bondedDevices(): List<BluetoothDevice> = adapter?.bondedDevices?.toList().orEmpty()
+    fun bondedDevices(): List<BluetoothDevice> = runCatching { adapter?.bondedDevices?.toList() }.getOrNull().orEmpty()
 
     fun connect(device: BluetoothDevice) {
-        val h = hid ?: return status("HID not ready yet", false)
-        if (!registered) return status("HID not registered yet", false)
-        host?.let { if (it != device) h.disconnect(it) }
-        h.connect(device)
+        val h = hid ?: return status("Bluetooth keyboard/mouse mode isn't ready (see message above)", false)
+        if (!registered) return status("Still starting Bluetooth keyboard/mouse mode, try again in a moment", false)
+        bt("connect") {
+            host?.let { if (it != device) h.disconnect(it) }
+            h.connect(device)
+        }
     }
 
-    fun disconnect() { host?.let { hid?.disconnect(it) } }
+    fun disconnect() = bt("disconnect") { host?.let { hid?.disconnect(it) } }
 
-    fun name(d: BluetoothDevice): String = d.name ?: d.address
+    fun name(d: BluetoothDevice): String = runCatching { d.name }.getOrNull() ?: d.address
 
     private fun status(s: String, connected: Boolean) {
         Log.i("PhonePad", s)
@@ -191,7 +229,10 @@ class HidController(private val context: Context) {
 
     private fun raw(id: Int, data: ByteArray) {   // sender thread only
         val h = hid; val d = host
-        if (h != null && d != null) { h.sendReport(d, id, data); lastSendAt = android.os.SystemClock.uptimeMillis() }
+        if (h != null && d != null) {
+            runCatching { h.sendReport(d, id, data) }   // a dropped report must never crash input
+            lastSendAt = android.os.SystemClock.uptimeMillis()
+        }
     }
 
     private fun queueFlush() {   // call with motionLock held
