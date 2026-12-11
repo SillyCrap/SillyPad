@@ -184,6 +184,30 @@ def test_trust_phone_never_raises_without_bluetoothctl():
         os.environ["PATH"] = old
 
 
+def test_wifi_keyboard_mouse_events():
+    assert b.keyboard_mouse_events(("key", 0x1A, True)) == [(b.EV_KEY, 17, 1)]          # W -> KEY_W
+    assert b.keyboard_mouse_events(("key", 0xE1, False)) == [(b.EV_KEY, 42, 0)]         # Left Shift up
+    assert b.keyboard_mouse_events(("button", 1, True)) == [(b.EV_KEY, 0x111, 1)]       # right click
+    assert b.keyboard_mouse_events(("move", 3, -2)) == [(b.EV_REL, b.REL_X, 3), (b.EV_REL, b.REL_Y, -2)]
+    assert b.keyboard_mouse_events(("wheel", -1, 0)) == [(b.EV_REL, b.REL_WHEEL, -1)]
+    assert b.keyboard_mouse_events(("button", 9, True)) == []
+
+
+def test_virtual_keyboard_mouse_device():
+    k = FakeKernel()
+    tmp = tempfile.TemporaryFile()
+    kbm = b.VirtualKeyboardMouse(ioctl=k.ioctl, opener=lambda: os.dup(tmp.fileno()))
+    assert k.calls[-1] == b.UI_DEV_CREATE
+    assert k.calls.count(b._IOW("U", 102, 4)) == 4                                     # REL_X/Y/WHEEL/HWHEEL
+    assert k.calls.count(b.UI_SET_KEYBIT) > 100                                        # full keyboard + 5 buttons
+    start = os.lseek(kbm.fd, 0, os.SEEK_CUR)
+    kbm.handle([("key", 0x04, True), ("move", 1, 1)])                                  # A down + move, one SYN
+    assert os.lseek(kbm.fd, 0, os.SEEK_CUR) - start == 4 * b.EVENT_SIZE
+    kbm.handle([("pad", bytes(13))])                                                   # not ours: nothing written
+    assert os.lseek(kbm.fd, 0, os.SEEK_CUR) - start == 4 * b.EVENT_SIZE
+    tmp.close()
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

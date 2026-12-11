@@ -33,3 +33,8 @@ print("ok startup entry removed")
 assert b.already_running(hold=True) is False             # first instance takes the lock
 assert b.already_running(hold=False) is True             # a second one sees it
 print("ok single instance")
+
+inj = b.WinInput()
+import ctypes
+assert ctypes.sizeof(inj.INPUT) == (40 if ctypes.sizeof(ctypes.c_void_p) == 8 else 28), ctypes.sizeof(inj.INPUT)
+print("ok SendInput structure size", ctypes.sizeof(inj.INPUT))

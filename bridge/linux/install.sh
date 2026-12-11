@@ -14,6 +14,7 @@ DEST="$HOME_DIR/.local/share/phonepad"          # in the home folder: survives S
 
 install -d -o "$TARGET_USER" "$DEST"
 install -m 755 -o "$TARGET_USER" "$HERE/phonepad_bridge_linux.py" "$DEST/phonepad_bridge_linux.py"
+install -m 644 -o "$TARGET_USER" "$HERE/phonepad_net.py" "$DEST/phonepad_net.py"
 
 # Make sure the virtual-device driver loads at boot.
 echo uinput > /etc/modules-load.d/phonepad-uinput.conf

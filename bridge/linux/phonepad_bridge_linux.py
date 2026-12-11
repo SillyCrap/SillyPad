@@ -27,7 +27,12 @@ import select
 import struct
 import subprocess
 import sys
+import threading
 import time
+
+_here = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [_here, os.path.dirname(_here)]   # installed: same folder; in the repo: bridge/
+import phonepad_net as net  # noqa: E402  (shared Wi-Fi protocol; installed next to this file)
 
 # ----------------------------------------------------------------------------- kernel constants
 
@@ -165,6 +170,7 @@ class VirtualPad:
         self.effects = {}                   # effect id -> (strong, weak, length_ms)
         self.stop_at = None
         self.state = {}
+        self.write_lock = threading.Lock()
         self.fd = (opener or (lambda: os.open("/dev/uinput", os.O_RDWR | os.O_NONBLOCK)))()
         for ev in (EV_KEY, EV_ABS, EV_FF):
             self.ioctl(self.fd, UI_SET_EVBIT, ev)
@@ -178,12 +184,14 @@ class VirtualPad:
         self.ioctl(self.fd, UI_DEV_CREATE)
 
     def apply(self, state):
-        """Write only what changed, then one SYN: the game sees the whole update at once."""
-        changes = [(t, c, v) for (t, c), v in state.items() if self.state.get((t, c)) != v]
-        if not changes:
-            return
-        self.state.update(state)
-        os.write(self.fd, pack_events(changes + [(EV_SYN, SYN_REPORT, 0)]))
+        """Write only what changed, then one SYN: the game sees the whole update at once.
+        Thread-safe: Bluetooth and Wi-Fi input may both arrive."""
+        with self.write_lock:
+            changes = [(t, c, v) for (t, c), v in state.items() if self.state.get((t, c)) != v]
+            if not changes:
+                return
+            self.state.update(state)
+            os.write(self.fd, pack_events(changes + [(EV_SYN, SYN_REPORT, 0)]))
 
     # --- rumble requests from games ---
 
@@ -242,6 +250,67 @@ class VirtualPad:
             os.close(self.fd)
 
 
+# ----------------------------------------------------------------------------- virtual keyboard & mouse (Wi-Fi mode)
+
+EV_REL = 0x02
+REL_X, REL_Y, REL_HWHEEL, REL_WHEEL = 0x00, 0x01, 0x06, 0x08
+MOUSE_BUTTONS = [0x110, 0x111, 0x112, 0x113, 0x114]     # BTN_LEFT, RIGHT, MIDDLE, SIDE, EXTRA
+
+
+def keyboard_mouse_events(ev):
+    """One decoded Wi-Fi event -> evdev events (without the SYN)."""
+    kind = ev[0]
+    if kind == "key":
+        code = net.linux_keycode(ev[1])
+        return [] if code is None else [(EV_KEY, code, 1 if ev[2] else 0)]
+    if kind == "button":
+        return [(EV_KEY, MOUSE_BUTTONS[ev[1]], 1 if ev[2] else 0)] if ev[1] < len(MOUSE_BUTTONS) else []
+    if kind == "move":
+        return [(EV_REL, REL_X, ev[1]), (EV_REL, REL_Y, ev[2])]
+    if kind == "wheel":
+        out = []
+        if ev[1]:
+            out.append((EV_REL, REL_WHEEL, ev[1]))
+        if ev[2]:
+            out.append((EV_REL, REL_HWHEEL, ev[2]))
+        return out
+    return []
+
+
+class VirtualKeyboardMouse:
+    """A uinput keyboard + mouse for input that arrives over Wi-Fi."""
+
+    def __init__(self, ioctl=fcntl.ioctl, opener=None):
+        self.ioctl = ioctl
+        self.lock = threading.Lock()
+        self.fd = (opener or (lambda: os.open("/dev/uinput", os.O_RDWR | os.O_NONBLOCK)))()
+        for ev in (EV_KEY, EV_REL):
+            self.ioctl(self.fd, UI_SET_EVBIT, ev)
+        codes = {net.linux_keycode(u) for u in list(net.HID_TO_SCAN) + [net.HID_PAUSE] + list(range(0x68, 0x74))}
+        for code in sorted(c for c in codes if c is not None) + MOUSE_BUTTONS:
+            self.ioctl(self.fd, UI_SET_KEYBIT, code)
+        for rel in (REL_X, REL_Y, REL_WHEEL, REL_HWHEEL):
+            self.ioctl(self.fd, _IOW("U", 102, 4), rel)       # UI_SET_RELBIT
+        dev = struct.pack(USER_DEV_FMT, b"PhonePad Keyboard and Mouse", 0x06, 0x1209, 0x5050, 1, 0,
+                          *([0] * 256))                       # BUS_VIRTUAL
+        os.write(self.fd, dev)
+        self.ioctl(self.fd, UI_DEV_CREATE)
+
+    def handle(self, events):
+        out = []
+        for ev in events:
+            out += keyboard_mouse_events(ev)
+        if out:
+            with self.lock:
+                os.write(self.fd, pack_events(out + [(EV_SYN, SYN_REPORT, 0)]))
+
+    def close(self):
+        try:
+            self.ioctl(self.fd, UI_DEV_DESTROY)
+        finally:
+            os.close(self.fd)
+
+
 def phone_bluetooth_address(sysfs_dir):
     """The phone's Bluetooth address (HID_UNIQ in the HID device's uevent), or None."""
     try:
@@ -292,80 +361,138 @@ def log(msg):
     print(msg, flush=True)
 
 
-def run(rumble_on=True):
-    phone_fd = None
-    last_rumble = [None]
+PAIRING_WINDOW = 600   # seconds after the bridge starts during which a new phone is accepted
+
+
+def trust_path():
+    if os.geteuid() == 0:
+        return "/var/lib/phonepad/phones.json"
+    return os.path.join(os.path.expanduser("~"), ".local", "share", "phonepad", "phones.json")
+
+
+def run(rumble_on=True, wifi=True):
+    started = time.monotonic()
+    bt = {"fd": None, "last": None}
+    server = [None]
 
     def send_rumble(strong, weak):
-        if not rumble_on or phone_fd is None:
+        if not rumble_on:
             return
         report = rumble_report(strong, weak)
-        if report == last_rumble[0]:
+        if report == bt["last"]:
             return
-        last_rumble[0] = report
-        try:
-            os.write(phone_fd, report)
-        except OSError:
-            pass
+        bt["last"] = report
+        if bt["fd"] is not None:
+            try:
+                os.write(bt["fd"], report)
+            except OSError:
+                pass
+        if server[0] is not None:
+            server[0].send_rumble(report[1], report[2])
 
     if os.geteuid() != 0 and not os.access("/dev/uinput", os.W_OK):
         log("Needs root to create the virtual controller: run with sudo, or use install.sh.")
         sys.exit(1)
     pad = wait_for_uinput(send_rumble)
-    log("Virtual Xbox 360 controller ready. Waiting for PhonePad (connect the phone over Bluetooth)...")
+    log("Virtual Xbox 360 controller ready.")
 
+    kbm = None
+    if wifi:
+        kbm = VirtualKeyboardMouse()
+
+        def on_events(events):
+            pads = [e for e in events if e[0] == "pad"]
+            for e in pads:
+                st = parse_gamepad(bytes([ID_GAMEPAD]) + e[1])
+                if st is not None:
+                    pad.apply(st)
+            if len(pads) != len(events):
+                kbm.handle([e for e in events if e[0] != "pad"])
+
+        def approve(phone_id, name):
+            ok = time.monotonic() - started < PAIRING_WINDOW
+            log(f"New phone \"{name}\": " + ("accepted (pairing window open)." if ok else
+                "refused: new phones are accepted only in the first 10 minutes after the bridge starts. "
+                "Reboot the Deck (or restart the bridge) and connect within 10 minutes."))
+            return ok
+
+        try:
+            name = os.uname().nodename or "Steam Deck"
+            server[0] = net.NetServer(name, net.TrustStore(trust_path()), on_events, approve, log=log).start()
+        except OSError as e:
+            log(f"Wi-Fi mode couldn't start ({e}).")
+    log("Waiting for PhonePad (Wi-Fi, or Bluetooth if the phone supports it)...")
+
+    grabbed = []
+
+    def drop_bluetooth(reason):
+        nonlocal grabbed
+        if bt["fd"] is None:
+            return
+        log(reason)
+        pad.apply(neutral_state())                # never leave a button held down
+        for fd in grabbed + [bt["fd"]]:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        grabbed, bt["fd"], bt["last"] = [], None, None
+
+    next_scan = 0.0
     try:
         while True:
-            path, sysdir = find_phone()
-            if not path:
-                time.sleep(2)
-                continue
-            grabbed = []
-            try:
-                phone_fd = os.open(path, os.O_RDWR | os.O_NONBLOCK)
-                # Hide the phone's generic gamepad from Steam/games: only the Xbox pad remains.
-                for node in phone_gamepad_event_nodes(sysdir):
+            now = time.monotonic()
+            if bt["fd"] is None and now >= next_scan:     # look for a Bluetooth-mode phone every 2 s
+                next_scan = now + 2.0
+                path, sysdir = find_phone()
+                if path:
                     try:
-                        fd = os.open(node, os.O_RDONLY | os.O_NONBLOCK)
-                        fcntl.ioctl(fd, EVIOCGRAB, 1)
-                        grabbed.append(fd)
-                    except OSError:
-                        pass
-                trust_phone(phone_bluetooth_address(sysdir))   # auto-reconnect after reboots
-                log(f"Connected to PhonePad ({path}). Steam now sees an Xbox 360 controller."
-                    + ("" if rumble_on else " (rumble off)"))
-                while True:
-                    timeout = None if pad.stop_at is None else max(0.0, pad.stop_at - time.monotonic())
-                    ready, _, _ = select.select([phone_fd, pad.fd], [], [], timeout)
-                    if phone_fd in ready:
-                        while True:
+                        bt["fd"] = os.open(path, os.O_RDWR | os.O_NONBLOCK)
+                        # Hide the phone's generic gamepad from Steam/games: only the Xbox pad remains.
+                        for node in phone_gamepad_event_nodes(sysdir):
                             try:
-                                report = os.read(phone_fd, 64)
-                            except BlockingIOError:
-                                break
-                            if not report:
-                                raise OSError(errno.ENODEV, "phone disconnected")
-                            state = parse_gamepad(report)
-                            if state is not None:
-                                pad.apply(state)
-                    if pad.fd in ready:
-                        pad.handle_events()
-                    pad.tick()
-            except OSError:
-                log("Phone disconnected. Waiting for it to come back...")
-            finally:
-                pad.apply(neutral_state())       # never leave a button held down
-                for fd in grabbed + ([phone_fd] if phone_fd is not None else []):
-                    try:
-                        os.close(fd)
+                                fd = os.open(node, os.O_RDONLY | os.O_NONBLOCK)
+                                fcntl.ioctl(fd, EVIOCGRAB, 1)
+                                grabbed.append(fd)
+                            except OSError:
+                                pass
+                        trust_phone(phone_bluetooth_address(sysdir))   # auto-reconnect after reboots
+                        log(f"Connected to PhonePad over Bluetooth ({path}).")
                     except OSError:
-                        pass
-                phone_fd = None
-                last_rumble[0] = None
-            time.sleep(1)
+                        bt["fd"] = None
+
+            # Always service the virtual pad, so games' rumble requests are answered promptly
+            # whether the phone is on Bluetooth, Wi-Fi, or not connected at all.
+            waits = [pad.fd] + ([bt["fd"]] if bt["fd"] is not None else [])
+            timeouts = [max(0.0, next_scan - time.monotonic())] if bt["fd"] is None else []
+            if pad.stop_at is not None:
+                timeouts.append(max(0.0, pad.stop_at - time.monotonic()))
+            ready, _, _ = select.select(waits, [], [], min(timeouts) if timeouts else None)
+            if bt["fd"] is not None and bt["fd"] in ready:
+                try:
+                    while True:
+                        try:
+                            report = os.read(bt["fd"], 64)
+                        except BlockingIOError:
+                            break
+                        if not report:
+                            raise OSError(errno.ENODEV, "phone disconnected")
+                        state = parse_gamepad(report)
+                        if state is not None:
+                            pad.apply(state)
+                except OSError:
+                    drop_bluetooth("Bluetooth phone disconnected. Waiting for it to come back...")
+            if pad.fd in ready:
+                pad.handle_events()
+            pad.tick()
     except KeyboardInterrupt:
         pass
     finally:
+        drop_bluetooth("Stopping.")
+        if server[0] is not None:
+            server[0].stop()
+        if kbm is not None:
+            kbm.close()
         pad.close()
 
 
@@ -373,6 +500,7 @@ def main():
     ap = argparse.ArgumentParser(description="PhonePad Bridge for Linux / Steam Deck")
     ap.add_argument("--list", action="store_true", help="show the detected phone and exit")
     ap.add_argument("--no-rumble", action="store_true", help="don't send rumble to the phone")
+    ap.add_argument("--no-wifi", action="store_true", help="Bluetooth mode only (no Wi-Fi server)")
     args = ap.parse_args()
     if args.list:
         path, sysdir = find_phone()
@@ -383,7 +511,7 @@ def main():
             for n in phone_gamepad_event_nodes(sysdir):
                 log(f"  phone gamepad input (hidden from games while bridging): {n}")
         return
-    run(rumble_on=not args.no_rumble)
+    run(rumble_on=not args.no_rumble, wifi=not args.no_wifi)
 
 
 if __name__ == "__main__":

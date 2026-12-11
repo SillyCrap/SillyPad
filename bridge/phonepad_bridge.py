@@ -1,8 +1,14 @@
 r"""
 PhonePad Bridge (Windows) - optional helper for real in-game rumble.
 
+Two ways the phone can connect
+  Wi-Fi mode (works with every phone): PhonePad finds this PC on your network; the bridge
+  creates the keyboard, mouse and Xbox controller. A new phone is approved once (pop-up).
+  Bluetooth mode (phones that support it): the phone is a Bluetooth keyboard/mouse/gamepad
+  and the bridge adds the Xbox controller + rumble on top.
+
 What it does
-  1. Finds the phone (PhonePad) among your Bluetooth HID devices.
+  1. Finds the phone (PhonePad) over Wi-Fi or among your Bluetooth HID devices.
   2. Creates a virtual Xbox 360 controller (needs the free ViGEmBus driver) and
      mirrors the phone's gamepad into it, so every game sees a normal Xbox pad.
   3. When a game rumbles that Xbox pad, sends the rumble back to the phone,
@@ -33,6 +39,9 @@ import subprocess
 import sys
 import threading
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import phonepad_net as net  # noqa: E402  (shared Wi-Fi protocol)
 
 VENDOR_PAGE, VENDOR_USAGE = 0xFF00, 0x0001     # PhonePad's rumble collection
 DESKTOP_PAGE, GAMEPAD_USAGE = 0x0001, 0x0005   # PhonePad's gamepad collection
@@ -220,13 +229,97 @@ def list_devices(hid):
 
 # ---------------------------------------------------------------------------------- bridge
 
+# ---------------------------------------------------------------------------------- Windows keyboard & mouse
+
+class WinInput:
+    """Types keys and moves the mouse with SendInput (scan codes, so games see real key presses)."""
+
+    KEYUP, EXTENDED, SCANCODE = 0x0002, 0x0001, 0x0008
+    M_MOVE, M_WHEEL, M_HWHEEL, M_XDOWN, M_XUP = 0x0001, 0x0800, 0x1000, 0x0080, 0x0100
+    BUTTONS = [(0x0002, 0x0004, 0), (0x0008, 0x0010, 0), (0x0020, 0x0040, 0), (0x0080, 0x0100, 1), (0x0080, 0x0100, 2)]
+
+    def __init__(self):
+        import ctypes
+        from ctypes import wintypes
+        ULONG_PTR = ctypes.c_size_t
+
+        class MOUSEINPUT(ctypes.Structure):
+            _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG), ("mouseData", wintypes.DWORD),
+                        ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD), ("dwExtraInfo", ULONG_PTR)]
+
+        class KEYBDINPUT(ctypes.Structure):
+            _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD),
+                        ("time", wintypes.DWORD), ("dwExtraInfo", ULONG_PTR)]
+
+        class HARDWAREINPUT(ctypes.Structure):
+            _fields_ = [("uMsg", wintypes.DWORD), ("wParamL", wintypes.WORD), ("wParamH", wintypes.WORD)]
+
+        class _U(ctypes.Union):
+            _fields_ = [("mi", MOUSEINPUT), ("ki", KEYBDINPUT), ("hi", HARDWAREINPUT)]
+
+        class INPUT(ctypes.Structure):
+            _fields_ = [("type", wintypes.DWORD), ("u", _U)]
+
+        self.ctypes, self.INPUT = ctypes, INPUT
+        self.send = ctypes.windll.user32.SendInput
+
+    def _push(self, items):
+        arr = (self.INPUT * len(items))(*items)
+        self.send(len(items), arr, self.ctypes.sizeof(self.INPUT))
+
+    def key(self, usage, down):
+        i = self.INPUT(type=1)
+        if usage == net.HID_PAUSE:
+            i.u.ki.wVk, i.u.ki.dwFlags = 0x13, (0 if down else self.KEYUP)
+        else:
+            sc = net.HID_TO_SCAN.get(usage)
+            if sc is None:
+                return
+            i.u.ki.wScan = sc[0]
+            i.u.ki.dwFlags = self.SCANCODE | (self.EXTENDED if sc[1] else 0) | (0 if down else self.KEYUP)
+        self._push([i])
+
+    def button(self, index, down):
+        if index >= len(self.BUTTONS):
+            return
+        dn, up, x = self.BUTTONS[index]
+        i = self.INPUT(type=0)
+        i.u.mi.dwFlags = dn if down else up
+        if x:
+            i.u.mi.dwFlags = self.M_XDOWN if down else self.M_XUP
+            i.u.mi.mouseData = x
+        self._push([i])
+
+    def move(self, dx, dy):
+        i = self.INPUT(type=0)
+        i.u.mi.dx, i.u.mi.dy, i.u.mi.dwFlags = dx, dy, self.M_MOVE
+        self._push([i])
+
+    def wheel(self, v, h):
+        items = []
+        if v:
+            i = self.INPUT(type=0); i.u.mi.dwFlags = self.M_WHEEL
+            i.u.mi.mouseData = (v * 120) & 0xFFFFFFFF
+            items.append(i)
+        if h:
+            i = self.INPUT(type=0); i.u.mi.dwFlags = self.M_HWHEEL
+            i.u.mi.mouseData = (h * 120) & 0xFFFFFFFF
+            items.append(i)
+        if items:
+            self._push(items)
+
+
 class Bridge:
-    def __init__(self, hid, vg, rumble=True):
-        self.hid, self.vg, self.rumble_on = hid, vg, rumble
+    def __init__(self, hid, vg, rumble=True, inject=None):
+        self.hid, self.vg, self.rumble_on = hid, vg, rumble   # hid / vg may be None (missing)
+        self.inject = inject          # WinInput for Wi-Fi mode keyboard & mouse
+        self.server = None            # net.NetServer when Wi-Fi mode is running
         self.pad = None
+        self.pad_lock = threading.Lock()
         self.rumble_dev = None
         self.lock = threading.Lock()
         self.last_rumble = None
+        self.warned_no_vigem = False
 
     def _on_rumble(self, client, target, large_motor, small_motor, led_number, user_data):
         # Called by ViGEm on its own thread whenever a game changes the rumble.
@@ -242,28 +335,73 @@ class Bridge:
                     self.rumble_dev.write(rumble_report(large_motor, small_motor))
                 except OSError:
                     pass
+        if self.server is not None:
+            self.server.send_rumble(large_motor, small_motor)        # Wi-Fi mode
 
     def ensure_pad(self):
+        if self.pad is None and self.vg is None:
+            if not self.warned_no_vigem:
+                self.warned_no_vigem = True
+                message("Keyboard and mouse work, but the controller needs the free ViGEmBus driver.\n\n"
+                        "Install it from github.com/nefarius/ViGEmBus/releases, then restart your PC.", error=True)
+            return False
         if self.pad is None:
             self.pad = self.vg.VX360Gamepad()
             self.pad.register_notification(callback_function=self._on_rumble)
             log("Virtual Xbox 360 controller created.")
+        return True
 
     def apply(self, s):
-        r = self.pad.report
-        r.wButtons = s["buttons"]
-        r.bLeftTrigger, r.bRightTrigger = s["lt"], s["rt"]
-        r.sThumbLX, r.sThumbLY, r.sThumbRX, r.sThumbRY = s["lx"], s["ly"], s["rx"], s["ry"]
-        self.pad.update()
+        with self.pad_lock:                      # Bluetooth and Wi-Fi may both feed the pad
+            if not self.ensure_pad():
+                return
+            r = self.pad.report
+            r.wButtons = s["buttons"]
+            r.bLeftTrigger, r.bRightTrigger = s["lt"], s["rt"]
+            r.sThumbLX, r.sThumbLY, r.sThumbRX, r.sThumbRY = s["lx"], s["ly"], s["rx"], s["ry"]
+            self.pad.update()
 
     def neutral(self):
-        if self.pad is not None:
-            self.pad.reset()
-            self.pad.update()
+        with self.pad_lock:
+            if self.pad is not None:
+                self.pad.reset()
+                self.pad.update()
+
+    # --- Wi-Fi mode ---
+
+    def on_net_events(self, events):
+        """Input from the phone over Wi-Fi: applied the moment it arrives."""
+        for ev in events:
+            kind = ev[0]
+            if kind == "pad":
+                s = parse_gamepad(ev[1])
+                if s is not None:
+                    self.apply(s)
+            elif self.inject is not None:
+                if kind == "key":
+                    self.inject.key(ev[1], ev[2])
+                elif kind == "button":
+                    self.inject.button(ev[1], ev[2])
+                elif kind == "move":
+                    self.inject.move(ev[1], ev[2])
+                elif kind == "wheel":
+                    self.inject.wheel(ev[1], ev[2])
+
+    def start_wifi(self, approve):
+        trust = net.TrustStore(os.path.join(app_dir(), "phones.json"))
+        name = os.environ.get("COMPUTERNAME") or __import__("socket").gethostname()
+        try:
+            self.server = net.NetServer(name, trust, self.on_net_events, approve, log=log).start()
+        except OSError as e:
+            log(f"Wi-Fi mode couldn't start ({e}). Is another bridge already running?")
+            self.server = None
 
     def run(self):
         log("PhonePad Bridge - waiting for the phone (open PhonePad and connect it to this PC)...")
         while True:
+            if self.hid is None:                 # no Bluetooth support library: Wi-Fi only
+                time.sleep(3600)
+                continue
             gpath, rpath = find_phonepad(self.hid)
             if not gpath:
                 time.sleep(2)
@@ -279,7 +417,8 @@ class Bridge:
                 continue
             with self.lock:
                 self.rumble_dev = rdev
-            self.ensure_pad()
+            with self.pad_lock:
+                self.ensure_pad()
             log("Connected to PhonePad. Games now see an Xbox controller."
                   + ("" if self.rumble_on else " (rumble off)"))
             try:
@@ -306,18 +445,35 @@ class Bridge:
             time.sleep(1)
 
 
+def approve_phone(phone_id, phone_name):
+    """Ask once whether a new phone may control this PC (Wi-Fi mode)."""
+    if sys.platform != "win32":
+        return True
+    import ctypes
+    flags = 0x4 | 0x20 | 0x40000 | 0x10000          # Yes/No, question icon, topmost, foreground
+    answer = ctypes.windll.user32.MessageBoxW(
+        None, f"\"{phone_name}\" wants to control this PC with PhonePad (keyboard, mouse and controller).\n\n"
+              "Allow it? You'll only be asked once for this phone.", "PhonePad Bridge", flags)
+    return answer == 6                               # IDYES
+
+
 def run_bridge(rumble):
-    import hid  # pip package "hidapi"
+    try:
+        import hid  # pip package "hidapi": Bluetooth mode
+    except Exception as e:
+        log(f"Bluetooth mode unavailable ({e}); Wi-Fi mode still works.")
+        hid = None
     try:
         import vgamepad as vg
-    except Exception as e:  # ViGEmBus missing or failed to load
-        message("PhonePad Bridge can't create the Xbox controller because the ViGEmBus driver is missing.\n\n"
-                "Install it from github.com/nefarius/ViGEmBus/releases, then restart your PC.\n\n"
-                f"(details: {e})", error=True)
-        sys.exit(1)
+    except Exception as e:  # ViGEmBus missing: keyboard & mouse still work over Wi-Fi
+        log(f"ViGEmBus not available ({e}); the Xbox controller is off until it's installed.")
+        vg = None
+    inject = WinInput() if sys.platform == "win32" else None
     while True:   # never give up: any unexpected error just restarts the loop
         try:
-            Bridge(hid, vg, rumble=rumble).run()
+            b = Bridge(hid, vg, rumble=rumble, inject=inject)
+            b.start_wifi(approve_phone)
+            b.run()
         except KeyboardInterrupt:
             return
         except Exception as e:

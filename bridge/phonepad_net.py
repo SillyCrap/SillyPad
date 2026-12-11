@@ -1,0 +1,374 @@
+"""
+PhonePad Wi-Fi mode: shared by the Windows and Linux/Steam Deck bridges.
+
+The phone sends the same input reports it would send over Bluetooth, but over the local
+network, and the bridge turns them into a real keyboard, mouse and Xbox controller.
+
+Protocol (port 47800, UDP for discovery and TCP for input)
+  discovery  phone -> broadcast   "PHONEPAD_DISCOVER 1"
+             bridge -> phone      "PHONEPAD_BRIDGE 1 <tcp port> <bridge id> <bridge name>"
+  handshake  phone -> bridge      "HELLO 1 <phone id> <phone name>\\n"
+             bridge -> phone      "OK <bridge name>\\n" | "WAIT\\n" (asking the user) | "DENIED <why>\\n"
+  frames     [length][report id][report bytes]   both directions, after OK
+             phone -> bridge: 1 keyboard (8), 2 mouse (5), 3 gamepad (13), 0 ping
+             bridge -> phone: 4 rumble [big, small], 0 ping
+  Either side drops the connection after 6 s of silence (both ping every second).
+
+Security: a phone must be approved once (Windows asks; Steam Deck accepts new phones only
+during a pairing window after it starts). Approved phones are remembered.
+"""
+import json
+import os
+import socket
+import struct
+import threading
+import time
+import uuid
+
+PORT = 47800
+PROTO = "1"
+DISCOVER = b"PHONEPAD_DISCOVER 1"
+ID_PING, ID_KEYBOARD, ID_MOUSE, ID_GAMEPAD, ID_RUMBLE = 0, 1, 2, 3, 4
+REPORT_SIZES = {ID_KEYBOARD: 8, ID_MOUSE: 5, ID_GAMEPAD: 13}
+IDLE_TIMEOUT = 6.0
+
+# ----------------------------------------------------------------------------- keyboard tables
+
+# HID keyboard usage -> (PC scan code set 1, extended). Used for Windows SendInput.
+HID_TO_SCAN = {}
+for _i, _c in enumerate("abcdefghijklmnopqrstuvwxyz"):
+    HID_TO_SCAN[0x04 + _i] = ({"a": 0x1E, "b": 0x30, "c": 0x2E, "d": 0x20, "e": 0x12, "f": 0x21, "g": 0x22,
+                              "h": 0x23, "i": 0x17, "j": 0x24, "k": 0x25, "l": 0x26, "m": 0x32, "n": 0x31,
+                              "o": 0x18, "p": 0x19, "q": 0x10, "r": 0x13, "s": 0x1F, "t": 0x14, "u": 0x16,
+                              "v": 0x2F, "w": 0x11, "x": 0x2D, "y": 0x15, "z": 0x2C}[_c], False)
+for _i in range(10):                                   # 1..9, 0
+    HID_TO_SCAN[0x1E + _i] = (0x02 + _i, False)
+HID_TO_SCAN.update({
+    0x28: (0x1C, False), 0x29: (0x01, False), 0x2A: (0x0E, False), 0x2B: (0x0F, False), 0x2C: (0x39, False),
+    0x2D: (0x0C, False), 0x2E: (0x0D, False), 0x2F: (0x1A, False), 0x30: (0x1B, False), 0x31: (0x2B, False),
+    0x32: (0x2B, False), 0x33: (0x27, False), 0x34: (0x28, False), 0x35: (0x29, False), 0x36: (0x33, False),
+    0x37: (0x34, False), 0x38: (0x35, False), 0x39: (0x3A, False),
+    0x44: (0x57, False), 0x45: (0x58, False),                                   # F11, F12
+    0x46: (0x37, True), 0x47: (0x46, False),                                    # PrtSc, Scroll Lock
+    0x49: (0x52, True), 0x4A: (0x47, True), 0x4B: (0x49, True), 0x4C: (0x53, True),
+    0x4D: (0x4F, True), 0x4E: (0x51, True), 0x4F: (0x4D, True), 0x50: (0x4B, True),
+    0x51: (0x50, True), 0x52: (0x48, True), 0x65: (0x5D, True),                 # arrows, Menu
+    0xE0: (0x1D, False), 0xE1: (0x2A, False), 0xE2: (0x38, False), 0xE3: (0x5B, True),
+    0xE4: (0x1D, True), 0xE5: (0x36, False), 0xE6: (0x38, True), 0xE7: (0x5C, True),
+})
+for _i in range(10):                                   # F1..F10
+    HID_TO_SCAN[0x3A + _i] = (0x3B + _i, False)
+for _i, _s in enumerate([0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6A, 0x6B, 0x6C, 0x6D, 0x6E, 0x76]):
+    HID_TO_SCAN[0x68 + _i] = (_s, False)               # F13..F24
+HID_PAUSE = 0x48                                       # sent as a virtual key on Windows (no simple scan code)
+
+# Linux key codes equal set-1 scan codes for the main block; these are the exceptions.
+_LINUX_EXTENDED = {0x37: 99, 0x52: 110, 0x47: 102, 0x49: 104, 0x53: 111, 0x4F: 107, 0x51: 109, 0x4D: 106,
+                   0x4B: 105, 0x50: 108, 0x48: 103, 0x5D: 127, 0x5B: 125, 0x5C: 126, 0x1D: 97, 0x38: 100}
+
+
+def linux_keycode(usage):
+    """HID keyboard usage -> Linux KEY_* code, or None."""
+    if usage == HID_PAUSE:
+        return 119                                     # KEY_PAUSE
+    if 0x68 <= usage <= 0x73:
+        return 183 + (usage - 0x68)                    # KEY_F13..KEY_F24
+    sc = HID_TO_SCAN.get(usage)
+    if sc is None:
+        return None
+    scan, ext = sc
+    return _LINUX_EXTENDED.get(scan) if ext else scan
+
+
+# ----------------------------------------------------------------------------- decoding reports
+
+class InputDecoder:
+    """Turns PhonePad reports into simple events (diffing against the previous report):
+      ("key", usage, down)   ("button", index 0-4, down)   ("move", dx, dy)
+      ("wheel", vertical, horizontal)   ("pad", 13-byte gamepad report)"""
+
+    def __init__(self):
+        self.keys = set()
+        self.buttons = 0
+
+    def decode(self, payload):
+        if not payload:
+            return []
+        rid, body = payload[0], bytes(payload[1:])
+        if REPORT_SIZES.get(rid) != len(body):
+            return []
+        if rid == ID_KEYBOARD:
+            now = {0xE0 + i for i in range(8) if body[0] & (1 << i)} | {k for k in body[2:8] if k > 3}
+            ev = [("key", k, False) for k in sorted(self.keys - now)] + [("key", k, True) for k in sorted(now - self.keys)]
+            self.keys = now
+            return ev
+        if rid == ID_MOUSE:
+            b, dx, dy, wheel, pan = body[0], *struct.unpack("bbbb", body[1:5])
+            ev = [("button", i, bool(b & (1 << i))) for i in range(5) if (b ^ self.buttons) & (1 << i)]
+            self.buttons = b
+            if dx or dy:
+                ev.append(("move", dx, dy))
+            if wheel or pan:
+                ev.append(("wheel", wheel, pan))
+            return ev
+        if rid == ID_GAMEPAD:
+            return [("pad", body)]
+        return []
+
+    def release_all(self):
+        """Events that let go of everything still held (connection lost)."""
+        ev = [("key", k, False) for k in sorted(self.keys)] + \
+             [("button", i, False) for i in range(5) if self.buttons & (1 << i)]
+        self.keys, self.buttons = set(), 0
+        return ev
+
+
+# ----------------------------------------------------------------------------- framing
+
+def frame(payload):
+    return bytes([len(payload)]) + bytes(payload)
+
+
+class FrameReader:
+    """Reassembles [length][payload] frames from a TCP byte stream."""
+
+    def __init__(self):
+        self.buf = bytearray()
+
+    def feed(self, data):
+        self.buf += data
+        out = []
+        while self.buf and len(self.buf) >= 1 + self.buf[0]:
+            n = self.buf[0]
+            out.append(bytes(self.buf[1:1 + n]))
+            del self.buf[:1 + n]
+        return out
+
+
+def parse_hello(line):
+    """'HELLO 1 <phone id> <name>' -> (phone_id, name) or None."""
+    parts = line.strip().split(" ", 3)
+    if len(parts) < 3 or parts[0] != "HELLO" or parts[1] != PROTO or not parts[2]:
+        return None
+    return parts[2][:64], (parts[3] if len(parts) > 3 else "Phone")[:64]
+
+
+def bridge_reply(port, bridge_id, name):
+    return f"PHONEPAD_BRIDGE {PROTO} {port} {bridge_id} {name}".encode()
+
+
+# ----------------------------------------------------------------------------- remembered phones
+
+class TrustStore:
+    """Remembers this bridge's id and which phones were approved (JSON file)."""
+
+    def __init__(self, path):
+        self.path = path
+        self.lock = threading.Lock()
+        try:
+            with open(path) as f:
+                self.data = json.load(f)
+        except (OSError, ValueError):
+            self.data = {}
+        self.data.setdefault("bridge_id", uuid.uuid4().hex[:12])
+        self.data.setdefault("phones", {})
+        self._save()
+
+    @property
+    def bridge_id(self):
+        return self.data["bridge_id"]
+
+    def trusted(self, phone_id):
+        return phone_id in self.data["phones"]
+
+    def trust(self, phone_id, name):
+        with self.lock:
+            self.data["phones"][phone_id] = name
+            self._save()
+
+    def _save(self):
+        try:
+            os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
+            tmp = self.path + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(self.data, f, indent=1)
+            os.replace(tmp, self.path)
+        except OSError:
+            pass
+
+
+# ----------------------------------------------------------------------------- server
+
+class NetServer:
+    """Discovery responder + TCP server for one phone at a time (a reconnecting phone replaces
+    the old connection). Runs in background threads; reports are handled the moment they arrive.
+
+    on_events(list)      decoded input events (see InputDecoder), called from the connection thread
+    approve(id, name)    asked for phones not yet trusted; return True to allow (may block)
+    log(msg)             status messages
+    """
+
+    def __init__(self, name, trust, on_events, approve, log=print, port=PORT, host="0.0.0.0"):
+        self.name = name.replace("\n", " ")[:40] or "PC"
+        self.trust, self.on_events, self.approve, self.log = trust, on_events, approve, log
+        self.port, self.host = port, host
+        self.client = None
+        self.client_lock = threading.Lock()
+        self.send_lock = threading.Lock()
+        self.running = False
+        self.udp = self.tcp = None
+
+    # --- lifecycle ---
+    def start(self):
+        self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.udp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.udp.bind((self.host, self.port))
+        self.tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.tcp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.tcp.bind((self.host, self.port))
+        self.port = self.tcp.getsockname()[1]
+        self.tcp.listen(2)
+        self.running = True
+        threading.Thread(target=self._discovery, daemon=True).start()
+        threading.Thread(target=self._accept, daemon=True).start()
+        self.log(f"Wi-Fi mode ready: PhonePad can find this computer as \"{self.name}\" (port {self.port}).")
+        return self
+
+    def stop(self):
+        self.running = False
+        for s in (self.udp, self.tcp):
+            try:
+                s.close()
+            except (OSError, AttributeError):
+                pass
+        self._drop_client()
+
+    @property
+    def connected(self):
+        return self.client is not None
+
+    # --- outgoing ---
+    def send_rumble(self, big, small):
+        self._send(bytes([ID_RUMBLE, max(0, min(255, int(big))), max(0, min(255, int(small)))]))
+
+    def _send(self, payload, sock=None):
+        s = sock or self.client
+        if s is None:
+            return
+        try:
+            with self.send_lock:
+                s.sendall(frame(payload))
+        except OSError:
+            pass
+
+    # --- discovery ---
+    def _discovery(self):
+        while self.running:
+            try:
+                data, addr = self.udp.recvfrom(256)
+            except OSError:
+                if not self.running:
+                    return
+                continue
+            if data.strip() == DISCOVER:
+                try:
+                    self.udp.sendto(bridge_reply(self.port, self.trust.bridge_id, self.name), addr)
+                except OSError:
+                    pass
+
+    # --- connections ---
+    def _accept(self):
+        while self.running:
+            try:
+                sock, addr = self.tcp.accept()
+            except OSError:
+                if not self.running:
+                    return
+                continue
+            threading.Thread(target=self._handle, args=(sock, addr), daemon=True).start()
+
+    def _drop_client(self, only=None):
+        with self.client_lock:
+            s = self.client
+            if s is None or (only is not None and s is not only):
+                return
+            self.client = None
+        try:
+            s.close()
+        except OSError:
+            pass
+
+    def _readline(self, sock, timeout):
+        sock.settimeout(timeout)
+        line = b""
+        while not line.endswith(b"\n") and len(line) < 256:
+            ch = sock.recv(1)
+            if not ch:
+                raise OSError("closed")
+            line += ch
+        return line.decode("utf-8", "replace")
+
+    def _handle(self, sock, addr):
+        decoder = InputDecoder()
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)    # no batching: lowest latency
+            hello = parse_hello(self._readline(sock, 10))
+            if hello is None:
+                sock.sendall(b"DENIED bad hello\n")
+                return
+            phone_id, phone_name = hello
+            if not self.trust.trusted(phone_id):
+                sock.sendall(b"WAIT\n")
+                self.log(f"New phone \"{phone_name}\" ({addr[0]}) wants to connect.")
+                if not self.approve(phone_id, phone_name):
+                    self.log(f"Refused \"{phone_name}\".")
+                    sock.sendall(b"DENIED not allowed\n")
+                    return
+                self.trust.trust(phone_id, phone_name)
+            sock.sendall(f"OK {self.name}\n".encode())
+            with self.client_lock:
+                old, self.client = self.client, sock
+            if old is not None:
+                try:
+                    old.close()                      # the phone reconnected (e.g. new IP): newest wins
+                except OSError:
+                    pass
+            self.log(f"Phone \"{phone_name}\" connected over Wi-Fi ({addr[0]}).")
+            self._serve(sock, decoder)
+        except OSError:
+            pass
+        finally:
+            rel = decoder.release_all()             # never leave a key or button held down
+            if rel:
+                self.on_events(rel)
+            was_current = self.client is sock
+            self._drop_client(only=sock)
+            try:
+                sock.close()
+            except OSError:
+                pass
+            if was_current:
+                self.log("Phone disconnected (Wi-Fi). Waiting for it to come back...")
+
+    def _serve(self, sock, decoder):
+        reader = FrameReader()
+        sock.settimeout(1.0)
+        last_rx = last_ping = time.monotonic()
+        while self.running and self.client is sock:
+            now = time.monotonic()
+            if now - last_ping >= 1.0:
+                self._send(bytes([ID_PING]), sock)
+                last_ping = now
+            try:
+                data = sock.recv(4096)
+            except socket.timeout:
+                if time.monotonic() - last_rx > IDLE_TIMEOUT:
+                    return                           # phone vanished (Wi-Fi dropped, app killed)
+                continue
+            if not data:
+                return
+            last_rx = time.monotonic()
+            for payload in reader.feed(data):
+                events = decoder.decode(payload)
+                if events:
+                    self.on_events(events)

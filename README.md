@@ -15,6 +15,26 @@ Nothing needs to be installed on the PC.
 
 Requires Android 9+ and a phone that supports "Bluetooth HID Device" mode (most Pixels and Samsungs do).
 
+## Connecting: Wi-Fi mode (recommended, works with every phone)
+Many phones, including some OnePlus models, block the Bluetooth keyboard/mouse feature.
+**Wi-Fi mode works on every phone.** PhonePad sends your input to the free **PhonePad Bridge** on the PC or Steam Deck,
+and the Bridge creates the keyboard, mouse and Xbox controller there (with rumble back to the phone).
+
+Use it anywhere, with no router or internet needed:
+- **Home Wi-Fi:** phone and PC on the same network.
+- **Phone hotspot:** turn on the phone's hotspot and connect the PC / Steam Deck to it.
+- **USB tethering:** plug the phone into the PC and turn on USB tethering. This has the lowest latency.
+
+PhonePad finds the Bridge by itself on any of these (menu → Connect to PC). The first time, approve the phone:
+Windows asks with a pop-up, and the Steam Deck accepts new phones during the first 10 minutes after it starts.
+Approved phones are remembered.
+
+**Mobile data:** PhonePad's own traffic never leaves the phone and PC, so it doesn't use data or hotspot allowance.
+But a PC on your hotspot may also use it for internet (updates, Steam downloads), and *that* counts.
+Turn off mobile data while playing, or mark the hotspot as a metered connection on Windows.
+
+Bluetooth mode (no PC software, on phones that allow it) is still available: menu → Connect to PC → Use Bluetooth instead.
+
 ## Download
 Get **PhonePad.apk** (phone) and, optionally, **PhonePadBridge.exe** (Windows) or **PhonePadBridge-SteamDeck.tar.gz** (Steam Deck / Linux) for in-game rumble, from this repo's
 **Releases** page. Every push also builds both: open the **Actions** tab → latest run → **Artifacts**.
@@ -236,5 +256,7 @@ For non-Steam games that only accept Xbox (XInput) controllers, add the game to 
 | `Rumble.kt` | Vibrates the controller connected to the phone |
 | `bridge/phonepad_bridge.py` | Windows helper: virtual Xbox controller + in-game rumble |
 | `bridge/linux/phonepad_bridge_linux.py` | Steam Deck / Linux helper: virtual Xbox 360 controller + rumble |
+| `NetLink.kt` | Wi-Fi mode: finds PhonePad Bridge, sends input, receives rumble |
+| `bridge/phonepad_net.py` | Wi-Fi protocol shared by both bridges (discovery, approval, input) |
 | `Share.kt` | Layout codes and QR codes for sharing |
 | `MainActivity.kt` | Screen layout, the slide-out drawer, menus |

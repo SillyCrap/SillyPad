@@ -1,0 +1,213 @@
+"""Tests for PhonePad Wi-Fi mode, over real local sockets (run: python3 bridge/test_net.py)."""
+import os
+import socket
+import struct
+import sys
+import tempfile
+import threading
+import time
+
+sys.path.insert(0, os.path.dirname(__file__))
+import phonepad_net as n  # noqa: E402
+
+
+# ---- tables ----
+
+def test_scan_codes_and_linux_keycodes():
+    assert n.HID_TO_SCAN[0x04] == (0x1E, False)                         # a
+    assert n.HID_TO_SCAN[0x1A] == (0x11, False)                         # w
+    assert n.HID_TO_SCAN[0x27] == (0x0B, False)                         # 0
+    assert n.HID_TO_SCAN[0x52] == (0x48, True)                          # Up (extended)
+    assert n.HID_TO_SCAN[0xE3] == (0x5B, True)                          # Win
+    assert n.HID_TO_SCAN[0x45] == (0x58, False)                         # F12
+    assert n.linux_keycode(0x04) == 30 and n.linux_keycode(0x1D) == 44  # KEY_A, KEY_Z
+    assert n.linux_keycode(0x2C) == 57 and n.linux_keycode(0x28) == 28  # space, enter
+    assert n.linux_keycode(0x52) == 103 and n.linux_keycode(0x50) == 105  # up, left
+    assert n.linux_keycode(0xE0) == 29 and n.linux_keycode(0xE3) == 125   # left ctrl, left meta
+    assert n.linux_keycode(0x44) == 87 and n.linux_keycode(0x68) == 183   # F11, F13
+    assert n.linux_keycode(0x48) == 119                                   # pause
+    # every key the phone app can send has a mapping on both systems
+    for usage in list(range(0x04, 0x53)) + [0x65] + list(range(0x68, 0x74)) + list(range(0xE0, 0xE8)):
+        if usage == 0x32:
+            continue
+        assert usage == n.HID_PAUSE or usage in n.HID_TO_SCAN, hex(usage)
+        assert n.linux_keycode(usage) is not None, hex(usage)
+
+
+# ---- decoding ----
+
+def kb(mods=0, *keys):
+    k = list(keys) + [0] * (6 - len(keys))
+    return bytes([1, mods, 0] + k)
+
+
+def test_keyboard_diffs_into_presses_and_releases():
+    d = n.InputDecoder()
+    assert d.decode(kb(0x02, 0x04)) == [("key", 0x04, True), ("key", 0xE1, True)]    # Shift+A down
+    assert d.decode(kb(0x02, 0x04, 0x05)) == [("key", 0x05, True)]                  # + B
+    assert d.decode(kb(0, 0x05)) == [("key", 0x04, False), ("key", 0xE1, False)]
+    assert d.release_all() == [("key", 0x05, False)]
+
+
+def test_mouse_buttons_move_wheel():
+    d = n.InputDecoder()
+    rep = lambda b, x, y, w, p: bytes([2, b]) + struct.pack("bbbb", x, y, w, p)
+    assert d.decode(rep(1, 5, -3, 0, 0)) == [("button", 0, True), ("move", 5, -3)]
+    assert d.decode(rep(1, 0, 0, -1, 2)) == [("wheel", -1, 2)]
+    assert d.decode(rep(0, 0, 0, 0, 0)) == [("button", 0, False)]
+
+
+def test_gamepad_and_bad_reports():
+    d = n.InputDecoder()
+    pad = bytes([3]) + bytes(13)
+    assert d.decode(pad) == [("pad", bytes(13))]
+    assert d.decode(bytes([3, 1, 2])) == []               # wrong length
+    assert d.decode(bytes([9, 1])) == []                  # unknown id
+    assert d.decode(b"") == []
+
+
+def test_frames_split_across_packets():
+    r = n.FrameReader()
+    data = n.frame(kb(0, 4)) + n.frame(bytes([0])) + n.frame(bytes([3]) + bytes(13))
+    assert r.feed(data[:5]) == []
+    out = r.feed(data[5:12]) + r.feed(data[12:])
+    assert out == [kb(0, 4), bytes([0]), bytes([3]) + bytes(13)]
+
+
+def test_parse_hello():
+    assert n.parse_hello("HELLO 1 abc123 OnePlus 12\n") == ("abc123", "OnePlus 12")
+    assert n.parse_hello("HELLO 2 abc x") is None
+    assert n.parse_hello("GET / HTTP/1.1") is None
+
+
+# ---- full round trip over real sockets ----
+
+class Phone:
+    """A fake PhonePad app."""
+    def __init__(self, port, phone_id="phone1", name="Test Phone"):
+        self.s = socket.create_connection(("127.0.0.1", port), timeout=5)
+        self.s.sendall(f"HELLO 1 {phone_id} {name}\n".encode())
+        self.buf = b""
+
+    def line(self):
+        while b"\n" not in self.buf:
+            self.buf += self.s.recv(64)
+        l, self.buf = self.buf.split(b"\n", 1)
+        return l.decode()
+
+    def send(self, payload):
+        self.s.sendall(n.frame(payload))
+
+    def frames(self, wait=1.5):
+        r = n.FrameReader()
+        out = r.feed(self.buf)
+        self.s.settimeout(wait)
+        end = time.time() + wait
+        while time.time() < end:
+            try:
+                data = self.s.recv(1024)
+            except socket.timeout:
+                break
+            if not data:
+                break
+            out += r.feed(data)
+        return out
+
+
+def make_server(approve=lambda pid, name: True):
+    events, logs = [], []
+    lock = threading.Lock()
+
+    def on_events(ev):
+        with lock:
+            events.extend(ev)
+    trust = n.TrustStore(os.path.join(tempfile.mkdtemp(), "trust.json"))
+    srv = n.NetServer("TestPC", trust, on_events, approve, log=logs.append, port=0, host="127.0.0.1").start()
+    return srv, events, logs, trust
+
+
+def wait_for(cond, timeout=3):
+    end = time.time() + timeout
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def test_discovery_reply():
+    srv, *_ = make_server()
+    try:
+        c = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        c.settimeout(2)
+        c.sendto(n.DISCOVER, ("127.0.0.1", srv.udp.getsockname()[1]))
+        reply = c.recv(256).decode().split(" ", 4)
+        assert reply[:2] == ["PHONEPAD_BRIDGE", "1"] and int(reply[2]) == srv.port
+        assert reply[3] == srv.trust.bridge_id and reply[4] == "TestPC"
+    finally:
+        srv.stop()
+
+
+def test_new_phone_approved_then_input_and_rumble_flow():
+    asked = []
+    srv, events, logs, trust = make_server(approve=lambda pid, name: asked.append((pid, name)) or True)
+    try:
+        p = Phone(srv.port)
+        assert p.line() == "WAIT" and p.line() == "OK TestPC"
+        assert asked == [("phone1", "Test Phone")] and trust.trusted("phone1")
+        p.send(kb(0, 0x1A))                                        # W down
+        p.send(bytes([2, 0]) + struct.pack("bbbb", 10, -4, 0, 0))   # mouse move
+        assert wait_for(lambda: ("move", 10, -4) in events)
+        assert ("key", 0x1A, True) in events
+        assert wait_for(lambda: srv.connected)
+        srv.send_rumble(200, 50)
+        got = p.frames(1.5)
+        assert bytes([4, 200, 50]) in got and bytes([0]) in got     # rumble + ping from bridge
+        p.s.close()                                                 # phone disappears while W is held
+        assert wait_for(lambda: ("key", 0x1A, False) in events)     # bridge lets go of W
+        assert wait_for(lambda: not srv.connected)
+    finally:
+        srv.stop()
+
+
+def test_trusted_phone_skips_approval_and_refused_phone_is_denied():
+    srv, events, logs, trust = make_server(approve=lambda pid, name: False)
+    try:
+        p = Phone(srv.port, phone_id="stranger")
+        assert p.line() == "WAIT" and p.line().startswith("DENIED")
+        assert not trust.trusted("stranger")
+        trust.trust("friend", "Friend's phone")
+        q = Phone(srv.port, phone_id="friend")
+        assert q.line() == "OK TestPC"                              # no WAIT: already trusted
+    finally:
+        srv.stop()
+
+
+def test_reconnecting_phone_replaces_old_connection():
+    srv, events, logs, trust = make_server()
+    try:
+        a = Phone(srv.port)
+        a.line(); a.line()
+        assert wait_for(lambda: srv.connected)
+        b = Phone(srv.port)
+        assert b.line() == "OK TestPC"                              # trusted now: straight OK
+        assert wait_for(lambda: srv.client is not None)
+        b.send(kb(0, 0x04))
+        assert wait_for(lambda: ("key", 0x04, True) in events)
+    finally:
+        srv.stop()
+
+
+def test_trust_store_persists():
+    path = os.path.join(tempfile.mkdtemp(), "t.json")
+    t1 = n.TrustStore(path)
+    t1.trust("p", "Phone")
+    t2 = n.TrustStore(path)
+    assert t2.bridge_id == t1.bridge_id and t2.trusted("p")
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            fn()
+            print("ok", name)

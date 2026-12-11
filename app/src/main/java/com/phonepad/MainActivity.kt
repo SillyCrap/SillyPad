@@ -40,11 +40,12 @@ import android.bluetooth.BluetoothDevice
 import com.google.zxing.integration.android.IntentIntegrator
 
 @SuppressLint("MissingPermission")
-class MainActivity : Activity(), HidController.Listener, InputManager.InputDeviceListener {
+class MainActivity : Activity(), HidController.Listener, InputManager.InputDeviceListener, NetLink.Listener {
 
     private lateinit var state: AppState
     private lateinit var hid: HidController
     private lateinit var router: InputRouter
+    private lateinit var net: NetLink
     private val reader = ControllerReader { p -> router.onController(p); flashPad() }
 
     private lateinit var root: RootFrame
@@ -78,12 +79,16 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
                 it.listener = this; it.keepAwake = state.keepAwake
                 it.autoHost = state.lastHost.ifEmpty { null }
             }
+            save()                                      // keeps this phone's id stable from the first launch
+            net = NetLink(applicationContext, state.phoneId, this)
+            hid.net = net                               // Wi-Fi mode: reports go over the network when connected
             router = InputRouter(hid).apply { profile = state.profile; sensitivity = state.sensitivity }
             applyControllerFilter()
             (getSystemService(Context.INPUT_SERVICE) as InputManager).registerInputDeviceListener(this, null)
             rebuild()
             ready = true
-            requestBtPermissions()
+            if (state.connectionMode == MODE_WIFI) net.begin(NetLink.Bridge.decode(state.lastBridge))
+            else requestBtPermissions()
             handleIncoming(intent)
         } catch (t: Throwable) {
             val report = CrashReport.describe(t, "startup")
@@ -527,13 +532,101 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
 
     // ============================================================ PC connection
 
+    // ============================================================ Wi-Fi mode
+
+    override fun onNetStatus(text: String, connected: Boolean) {
+        if (state.connectionMode == MODE_WIFI) onStatus(text, connected)
+    }
+
+    override fun onNetRumble(big: Float, small: Float) { doRumble(big, small) }
+
+    override fun onBridgeConnected(bridge: NetLink.Bridge) {
+        val enc = bridge.encode()
+        if (state.lastBridge != enc) { state.lastBridge = enc; save() }
+    }
+
+    private fun switchMode(mode: Int) {
+        state.connectionMode = mode; save()
+        recreate()                                  // restart cleanly in the new mode
+    }
+
+    /** Wi-Fi mode: find PhonePad Bridge on any network the phone is on and connect. */
+    private fun showWifiConnect() {
+        Toast.makeText(this, "Searching for PhonePad Bridge…", Toast.LENGTH_SHORT).show()
+        net.discover { found ->
+            if (isFinishing) return@discover
+            val current = net.target
+            val labels = found.map { b ->
+                "💻  ${b.name}  (${b.host})" + (if (net.connected && current?.id == b.id) "  ✓ connected" else "")
+            } + listOf("🔄  Search again", "📶  Use it anywhere (hotspot / USB)…", "⌨  Enter the PC's address…",
+                       "📖  How to set up the PC / Steam Deck", "🩺  Connection diagnostics…",
+                       "🔵  Use Bluetooth instead (phones that support it)", "⏏  Disconnect")
+            AlertDialog.Builder(this)
+                .setTitle(if (found.isEmpty()) "No PC found yet" else "Connect to a PC (Wi-Fi)")
+                .setItems(labels.toTypedArray()) { _, i ->
+                    when (i - found.size) {
+                        in Int.MIN_VALUE..-1 -> net.connectTo(found[i])
+                        0 -> showWifiConnect()
+                        1 -> showAnywhereHelp()
+                        2 -> Dialogs.askText(this, "PC address (shown in PhonePad Bridge's log)", "") { text ->
+                            val host = text.substringBefore(":").trim()
+                            val port = text.substringAfter(":", "").toIntOrNull() ?: NetLink.PORT
+                            if (host.isNotEmpty()) net.connectTo(NetLink.Bridge(host, port, "", host))
+                        }
+                        3 -> showBridgeSetup()
+                        4 -> showDiagnostics()
+                        5 -> switchMode(MODE_BLUETOOTH)
+                        else -> net.disconnect()
+                    }
+                }.show()
+        }
+    }
+
+    private fun openHotspotSettings() {
+        val tries = listOf(Intent("android.settings.TETHER_SETTINGS"),
+            Intent().setClassName("com.android.settings", "com.android.settings.TetherSettings"),
+            Intent(Settings.ACTION_WIRELESS_SETTINGS))
+        for (t in tries) if (runCatching { startActivity(t) }.isSuccess) return
+    }
+
+    private fun showAnywhereHelp() {
+        AlertDialog.Builder(this).setTitle("Use PhonePad anywhere")
+            .setMessage("No router or internet needed. Your input never leaves the phone and PC, so it uses no mobile data.\n\n" +
+                "Phone hotspot (wireless):\n" +
+                "1. Turn on this phone's hotspot.\n" +
+                "2. Connect the PC / Steam Deck to the hotspot's Wi-Fi.\n" +
+                "3. PhonePad finds it by itself.\n\n" +
+                "USB cable (lowest latency):\n" +
+                "1. Plug the phone into the PC.\n" +
+                "2. Turn on USB tethering (same settings page as the hotspot).\n" +
+                "3. PhonePad finds it by itself.\n\n" +
+                "Windows: if a firewall question appears for PhonePad Bridge, allow it on Public networks too " +
+                "(hotspots usually count as public).")
+            .setPositiveButton("Open hotspot settings") { _, _ -> openHotspotSettings() }
+            .setNegativeButton("Close", null).show()
+    }
+
+    private fun showBridgeSetup() {
+        AlertDialog.Builder(this).setTitle("Set up the PC side (once)")
+            .setMessage("Wi-Fi mode needs the free PhonePad Bridge on the computer. It's on the same GitHub Releases page as this app.\n\n" +
+                "Windows: double-click PhonePadBridge.exe once. It installs itself and starts with Windows from then on. " +
+                "Allow it in the firewall question. For the controller, also install the ViGEmBus driver.\n\n" +
+                "Steam Deck: in Desktop Mode, extract PhonePadBridge-SteamDeck and run: bash install.sh. " +
+                "After that it starts on every boot, straight into Gaming Mode.\n\n" +
+                "The first time this phone connects, approve it: Windows asks with a pop-up. " +
+                "The Steam Deck accepts new phones during the first 10 minutes after it starts.")
+            .setPositiveButton("OK", null).show()
+    }
+
     private fun showConnectDialog() {
+        if (state.connectionMode == MODE_WIFI) { showWifiConnect(); return }
         // Paired computers first, then everything else that's paired.
         val devices = hid.bondedDevices().sortedByDescending { PcFinder.isComputer(it) }
         val labels = devices.map { d ->
             (if (PcFinder.isComputer(d)) "💻  " else "📱  ") + hid.name(d) + (if (hid.host == d) "  ✓ connected" else "")
         } + listOf("🔍  Find PCs nearby…", "➕  Pair from the PC (make this phone visible)…",
-                   "🛠  PC shows this phone as a phone? Fix it…", "🩺  Connection diagnostics…", "⏏  Disconnect")
+                   "🛠  PC shows this phone as a phone? Fix it…", "🩺  Connection diagnostics…",
+                   "📶  Use Wi-Fi instead (works on every phone)", "⏏  Disconnect")
         AlertDialog.Builder(this).setTitle("Connect to a PC")
             .setItems(labels.toTypedArray()) { _, i ->
                 when (i - devices.size) {
@@ -542,6 +635,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
                     1 -> pairFromPc()
                     2 -> showPhoneNotControllerHelp(null)
                     3 -> showDiagnostics()
+                    4 -> switchMode(MODE_WIFI)
                     else -> hid.disconnect()
                 }
             }.show()
@@ -641,6 +735,15 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         return buildString {
             appendLine("PhonePad connection diagnostics")
             appendLine("Phone: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+            appendLine("Mode: ${if (state.connectionMode == MODE_WIFI) "Wi-Fi" else "Bluetooth"}")
+            if (state.connectionMode == MODE_WIFI) {
+                appendLine("Wi-Fi link: ${if (net.connected) "connected to ${net.target?.name}" else "not connected"}")
+                appendLine("Last PC: ${NetLink.Bridge.decode(state.lastBridge)?.let { "${it.name} (${it.host})" } ?: "none"}")
+                appendLine("This phone's networks: ${net.localAddresses().joinToString(", ").ifEmpty { "none" }}")
+                appendLine("Recent Wi-Fi events:")
+                appendLine(synchronized(net.history) { net.history.joinToString("\n") { "  $it" } }.ifEmpty { "  (none)" })
+                return@buildString
+            }
             appendLine("Bluetooth present: ${if (hid.hasBluetooth) "yes" else "NO"}, on: ${if (hid.bluetoothOn) "yes" else "NO"}")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 appendLine("Permission Nearby devices (connect): ${perm(Manifest.permission.BLUETOOTH_CONNECT)}, " +
@@ -676,6 +779,12 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         val w = waitingLabel ?: return
         w.visibility = if (lastConnected || editing) View.GONE else View.VISIBLE
         w.text = when {
+            state.connectionMode == MODE_WIFI -> when {
+                lastStatus.startsWith("Allow this phone") -> "⏳ Approve this phone on the PC"
+                lastStatus.contains("didn't allow") -> "⚠ The PC refused · tap to try again"
+                state.lastBridge.isNotEmpty() -> "⏳ Looking for your PC… (tap)"
+                else -> "⏳ Not connected · tap to find your PC"
+            }
             lastStatus.startsWith("This phone doesn't allow") -> "⚠ Bluetooth keyboard/mouse mode blocked"
             lastStatus.startsWith("Turn Bluetooth on") -> "⚠ Turn Bluetooth on"
             state.lastHost.isNotEmpty() -> "⏳ Waiting for PC… (tap to choose)"
@@ -792,6 +901,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     override fun onDestroy() {
         if (ready) {
             (getSystemService(Context.INPUT_SERVICE) as InputManager).unregisterInputDeviceListener(this)
+            net.stop()
             hid.stop()
         }
         super.onDestroy()

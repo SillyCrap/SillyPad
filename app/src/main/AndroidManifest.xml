@@ -12,6 +12,12 @@
         android:usesPermissionFlags="neverForLocation" />
     <!-- Android 11 and below can only search for Bluetooth devices with location permission -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
+    <!-- Wi-Fi mode: talk to PhonePad Bridge on the local network (no internet use) -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- Keeps Wi-Fi out of power saving while connected (lower latency) -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Lets PhonePad rumble the controller connected to the phone -->
     <uses-permission android:name="android.permission.VIBRATE" />
 

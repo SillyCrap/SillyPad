@@ -41,7 +41,9 @@ jobs:
         with:
           python-version: "3.12"
       - name: Test
-        run: python bridge/test_bridge.py
+        run: |
+          python bridge/test_bridge.py
+          python bridge/test_net.py
       - name: Test install-on-first-run and start-with-Windows
         run: python bridge/test_windows_startup.py
       - name: Build PhonePadBridge.exe
@@ -60,11 +62,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Test
-        run: python3 bridge/linux/test_bridge_linux.py
+        run: |
+          python3 bridge/linux/test_bridge_linux.py
+          python3 bridge/test_net.py
       - name: Package for Steam Deck / Linux
         run: |
           mkdir -p PhonePadBridge-SteamDeck
-          cp bridge/linux/phonepad_bridge_linux.py bridge/linux/install.sh bridge/linux/uninstall.sh PhonePadBridge-SteamDeck/
+          cp bridge/linux/phonepad_bridge_linux.py bridge/phonepad_net.py bridge/linux/install.sh bridge/linux/uninstall.sh PhonePadBridge-SteamDeck/
           tar czf PhonePadBridge-SteamDeck.tar.gz PhonePadBridge-SteamDeck
       - uses: actions/upload-artifact@v4
         with:

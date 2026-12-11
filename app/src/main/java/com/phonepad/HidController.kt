@@ -283,7 +283,14 @@ class HidController(private val context: Context) {
      *  power-saving "sniff" mode, which adds delay to the next input. */
     @Volatile var keepAwake = true
 
+    /** Wi-Fi mode link; when connected, reports go there instead of Bluetooth. */
+    @Volatile var net: NetLink? = null
+
     private fun raw(id: Int, data: ByteArray) {   // sender thread only
+        val n = net
+        if (n != null && n.connected) {
+            n.send(id, data); lastSendAt = android.os.SystemClock.uptimeMillis(); return
+        }
         val h = hid; val d = host
         if (h != null && d != null) {
             runCatching { h.sendReport(d, id, data) }   // a dropped report must never crash input
