@@ -82,7 +82,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             save()                                      // keeps this phone's id stable from the first launch
             net = NetLink(applicationContext, state.phoneId, this)
             hid.net = net                               // Wi-Fi mode: reports go over the network when connected
-            router = InputRouter(hid).apply { profile = state.profile; sensitivity = state.sensitivity }
+            router = InputRouter(hid).apply { profile = state.profile; sensitivity = state.stickSpeed }
             applyControllerFilter()
             (getSystemService(Context.INPUT_SERVICE) as InputManager).registerInputDeviceListener(this, null)
             rebuild()
@@ -162,7 +162,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         val middle = FrameLayout(this)
         val padRow = LinearLayout(this).apply { setPadding(dp(6), dp(6), dp(6), dp(6)) }
         padRow.addView(ClickBar(this, "Left\nclick", 0, hid, s), LinearLayout.LayoutParams(dp(78), MATCH_PARENT))
-        touchpad = TouchpadView(this, hid, s).also { it.sensitivity = state.sensitivity }
+        touchpad = TouchpadView(this, hid, s).also { applyMouseSettings(it) }
         padRow.addView(touchpad, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { setMargins(dp(6), 0, dp(6), 0) })
         padRow.addView(ClickBar(this, "Right\nclick", 1, hid, s), LinearLayout.LayoutParams(dp(78), MATCH_PARENT))
         middle.addView(padRow, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -207,7 +207,10 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         root.addView(handle, FrameLayout.LayoutParams(dp(26), dp(88)))
 
         // Effects on top of everything (tap bubbles, rumble glow). Touches pass straight through.
-        effects = EffectsView(this, s).also { it.emojis = EMOJI_SETS[state.emojiSet.coerceIn(0, EMOJI_SETS.lastIndex)].second }
+        effects = EffectsView(this, s).also {
+            it.emojis = EMOJI_SETS[state.emojiSet.coerceIn(0, EMOJI_SETS.lastIndex)].second
+            it.bubbleScale = state.bubbleScale
+        }
         root.addView(effects, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         root.onFingerDown = { x, y -> effects?.tap(x, y) }
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> handle?.place() }
@@ -297,7 +300,14 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             setOnClickListener { closeDrawer { action() } }
         })
 
-        col.addView(TextView(this).apply { text = "PhonePad"; setTextColor(s.text); textSize = 20f; typeface = Typeface.DEFAULT_BOLD })
+        col.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(ImageView(context).apply { setImageResource(R.mipmap.ic_launcher) }, LinearLayout.LayoutParams(dp(40), dp(40)))
+            addView(TextView(context).apply {
+                text = "PhonePad"; setTextColor(s.text); textSize = 20f; typeface = Typeface.DEFAULT_BOLD
+                setPadding(dp(10), 0, 0, 0)
+            })
+        })
         statusView = TextView(this).apply { textSize = 13f; setPadding(0, dp(4), 0, 0) }
         padView = TextView(this).apply { textSize = 13f }
         col.addView(statusView); col.addView(padView)
@@ -331,6 +341,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
 
         section("EFFECTS")
         item("🫧  Tap bubbles: ${EMOJI_SETS[state.emojiSet.coerceIn(0, EMOJI_SETS.lastIndex)].first}") { chooseEmojiSet() }
+        item("🔎  Bubble size: ${"%.1f".format(state.bubbleScale)}x…") { bubbleSizeDialog() }
         item("✨  Rumble glow border: ${if (state.rumbleGlow) "On" else "Off"}") {
             state.rumbleGlow = !state.rumbleGlow; save()
         }
@@ -345,11 +356,12 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         item("▶  Test rumble") { testRumble() }
 
         section("SETTINGS")
+        item("🖱  Mouse & touchpad: speed ${"%.1f".format(state.sensitivity)}x…") {
+            Dialogs.mouseSettings(this, state, apply = { applyMouseSettings(touchpad) }, onDone = { save() })
+        }
         item(if (lastConnected) "💻  PC: connected (change…)" else "💻  Connect to PC…") { showConnectDialog() }
         item("🎮  Which controller to use…") { chooseController() }
-        item("➶  Touchpad & stick speed…") {
-            Dialogs.speed(this, state) { save(); router.sensitivity = state.sensitivity; touchpad?.sensitivity = state.sensitivity }
-        }
+
         item("⚡  Low-latency mode: ${if (state.keepAwake) "On" else "Off (saves battery)"}") {
             state.keepAwake = !state.keepAwake; hid.keepAwake = state.keepAwake; save()
         }
@@ -485,6 +497,36 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     }
 
     // ============================================================ effects
+
+    private fun applyMouseSettings(t: TouchpadView?) {
+        t?.let {
+            it.sensitivity = state.sensitivity; it.accel = state.accel
+            it.scrollSpeed = state.scrollSpeed; it.naturalScroll = state.naturalScroll
+        }
+        if (::router.isInitialized) router.sensitivity = state.stickSpeed
+    }
+
+    /** Size slider that pops sample bubbles while you drag, so you see the size live. */
+    private fun bubbleSizeDialog() {
+        var lastSample = 0L
+        val pad = dp(20)
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, 0, pad, 0) }
+        box.addView(Dialogs.slider(this, "Bubble size", 0.4f, 3f, state.bubbleScale, { "%.1fx".format(it) }) { v ->
+            state.bubbleScale = v
+            effects?.bubbleScale = v
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - lastSample > 180) {                     // a sample bubble a few times a second
+                lastSample = now
+                val e = effects ?: return@slider
+                e.sample(e.width * (0.25f + Math.random().toFloat() * 0.3f), e.height * 0.75f, EMOJI_SETS[1].second)
+            }
+        })
+        if (state.emojiSet == 0) box.addView(TextView(this).apply {
+            text = "Tap bubbles are off: pick a set under Effects → Tap bubbles to see them when you tap."
+            textSize = 12f; alpha = 0.7f
+        })
+        Dialogs.showTryItDialog(this, "Bubble size", box) { save() }
+    }
 
     private fun chooseEmojiSet() {
         AlertDialog.Builder(this).setTitle("Tap bubbles")

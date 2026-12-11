@@ -25,10 +25,14 @@ import kotlin.math.pow
 class TouchpadView(ctx: Context, private val hid: HidController, private val scheme: Scheme) : View(ctx) {
 
     var sensitivity = 1.4f
+    /** Pointer acceleration: 0 off, 1 low, 2 medium, 3 high. */
+    var accel = 2
+    var scrollSpeed = 1f
+    var naturalScroll = true
 
     private val density = resources.displayMetrics.density
     private val tapSlop = 10 * density
-    private val scrollStep = 18 * density
+    private val scrollStep get() = 18 * density / scrollSpeed.coerceAtLeast(0.1f)
     private val tapMs = 220L
     private val holdMs = 450L
 
@@ -95,17 +99,20 @@ class TouchpadView(ctx: Context, private val hid: HidController, private val sch
                 travel += hypot(dx, dy)
                 if (travel >= tapSlop) removeCallbacks(longPress)
                 if (e.pointerCount >= 2) {
-                    scrollAccY += dy; scrollAccX += dx   // natural scrolling
-                    val v = (scrollAccY / scrollStep).toInt()
-                    val hz = (-scrollAccX / scrollStep).toInt()
-                    if (v != 0 || hz != 0) {
-                        hid.scroll(v, hz)
-                        scrollAccY -= v * scrollStep; scrollAccX += hz * scrollStep
+                    scrollAccY += dy; scrollAccX += dx
+                    val step = scrollStep
+                    val ty = (scrollAccY / step).toInt(); val tx = (scrollAccX / step).toInt()
+                    if (ty != 0 || tx != 0) {
+                        scrollAccY -= ty * step; scrollAccX -= tx * step
+                        // Natural: content follows the fingers (like a phone). Classic: the opposite (like a mouse wheel).
+                        val dir = if (naturalScroll) 1 else -1
+                        hid.scroll(ty * dir, -tx * dir)
                     }
                 } else if (!longPressFired) {
                     // Pointer acceleration: faster swipes travel further.
                     val speed = hypot(dx, dy) / density
-                    val gain = sensitivity * (1f + 0.06f * speed).pow(1.15f).coerceAtMost(4f)
+                    val k = floatArrayOf(0f, 0.03f, 0.06f, 0.11f)[accel.coerceIn(0, 3)]
+                    val gain = sensitivity * (1f + k * speed).pow(1.15f).coerceAtMost(4f)
                     remX += dx / density * gain; remY += dy / density * gain
                     val ix = remX.toInt(); val iy = remY.toInt()
                     if (ix != 0 || iy != 0) { hid.mouseMove(ix, iy); remX -= ix; remY -= iy }

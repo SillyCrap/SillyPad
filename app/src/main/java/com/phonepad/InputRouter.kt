@@ -13,6 +13,7 @@ class InputRouter(private val hid: HidController) {
     var profile: Profile = Profile("Default")
         set(v) { releaseAll(); field = v; update() }
 
+    /** Speed of a controller stick used as a mouse. */
     var sensitivity = 1.4f
 
     private var phys = PhysState()

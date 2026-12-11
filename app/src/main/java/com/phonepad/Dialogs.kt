@@ -11,6 +11,9 @@ import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.ScrollView
+import android.widget.Toast
+import android.view.View
 
 /** All the pop-up menus: picking actions, editing buttons, remapping the controller, profiles. */
 object Dialogs {
@@ -163,22 +166,85 @@ object Dialogs {
         }
     }
 
-    fun speed(ctx: Context, s: AppState, onChanged: () -> Unit) {
-        val pad = (20 * ctx.resources.displayMetrics.density).toInt()
-        val label = TextView(ctx)
+    // ---------------- sliders & "try it while adjusting" dialogs ----------------
+
+    /** A labelled slider from [min] to [max]; [onChange] runs live while dragging. */
+    fun slider(ctx: Context, title: String, min: Float, max: Float, value: Float,
+               format: (Float) -> String, onChange: (Float) -> Unit): LinearLayout {
+        val d = ctx.resources.displayMetrics.density
+        val label = TextView(ctx).apply { textSize = 14f; setPadding(0, (10 * d).toInt(), 0, 0) }
+        val steps = 100
+        fun valueAt(p: Int) = min + (max - min) * p / steps
+        label.text = "$title: ${format(value)}"
         val bar = SeekBar(ctx).apply {
-            max = 30; progress = (s.sensitivity * 10).toInt() - 3
+            this.max = steps
+            progress = (((value - min) / (max - min)) * steps).toInt().coerceIn(0, steps)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: SeekBar, v: Int, user: Boolean) {
-                    s.sensitivity = (v + 3) / 10f; label.text = "Pointer speed: %.1fx".format(s.sensitivity)
+                override fun onProgressChanged(sb: SeekBar, p: Int, user: Boolean) {
+                    val v = valueAt(p); label.text = "$title: ${format(v)}"; if (user) onChange(v)
                 }
                 override fun onStartTrackingTouch(sb: SeekBar) {}
                 override fun onStopTrackingTouch(sb: SeekBar) {}
             })
         }
-        label.text = "Pointer speed: %.1fx".format(s.sensitivity)
-        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, 0); addView(label); addView(bar) }
-        AlertDialog.Builder(ctx).setTitle("Touchpad & stick speed").setView(box)
-            .setPositiveButton("Done") { _, _ -> onChanged() }.setOnCancelListener { onChanged() }.show()
+        return LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; addView(label); addView(bar) }
+    }
+
+    /** Shows a dialog that doesn't block the screen behind it, so you can try the touchpad
+     *  (or watch the bubbles) while adjusting. It sits at the top-right, without dimming. */
+    fun showTryItDialog(ctx: Context, title: String, content: View, onDone: () -> Unit) {
+        val d = ctx.resources.displayMetrics
+        val dialog = AlertDialog.Builder(ctx).setTitle(title)
+            .setView(ScrollView(ctx).apply { addView(content) })
+            .setPositiveButton("Done", null)
+            .setOnDismissListener { onDone() }
+            .create()
+        dialog.setCanceledOnTouchOutside(false)
+        dialog.show()
+        dialog.window?.let { w ->
+            w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            w.addFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL)   // touches outside reach the app
+            w.setGravity(android.view.Gravity.TOP or android.view.Gravity.END)
+            w.setLayout((d.widthPixels * 0.42f).toInt(), android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+    }
+
+    // ---------------- mouse & touchpad ----------------
+
+    private val ACCEL_NAMES = listOf("Off", "Low", "Medium", "High")
+
+    /** All pointer settings, applied live. [apply] pushes them to the touchpad/router. */
+    fun mouseSettings(ctx: Context, s: AppState, apply: () -> Unit, onDone: () -> Unit) {
+        val d = ctx.resources.displayMetrics.density
+        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding((20 * d).toInt(), 0, (20 * d).toInt(), 0) }
+        box.addView(TextView(ctx).apply {
+            text = "Changes apply right away: try the touchpad while this is open."
+            textSize = 12f; alpha = 0.75f
+        })
+        box.addView(slider(ctx, "Pointer speed", 0.2f, 4f, s.sensitivity, { "%.1fx".format(it) }) { s.sensitivity = it; apply() })
+        box.addView(slider(ctx, "Acceleration", 0f, 3f, s.accel.toFloat(), { ACCEL_NAMES[Math.round(it).coerceIn(0, 3)] }) {
+            s.accel = Math.round(it).coerceIn(0, 3); apply()
+        })
+        box.addView(TextView(ctx).apply {
+            text = "Acceleration: quick swipes travel further, slow moves stay precise. Off = always the same."
+            textSize = 11f; alpha = 0.6f
+        })
+        box.addView(slider(ctx, "Scroll speed", 0.3f, 3f, s.scrollSpeed, { "%.1fx".format(it) }) { s.scrollSpeed = it; apply() })
+        box.addView(CheckBox(ctx).apply {
+            text = "Natural scrolling (content follows your fingers, like a phone)"
+            isChecked = s.naturalScroll
+            setOnCheckedChangeListener { _, on -> s.naturalScroll = on; apply() }
+        })
+        box.addView(slider(ctx, "Controller stick as mouse: speed", 0.2f, 4f, s.stickSpeed, { "%.1fx".format(it) }) {
+            s.stickSpeed = it; apply()
+        })
+        box.addView(Button(ctx).apply {
+            text = "Reset to defaults"; isAllCaps = false
+            setOnClickListener {
+                s.sensitivity = 1.4f; s.accel = 2; s.scrollSpeed = 1f; s.naturalScroll = true; s.stickSpeed = 1.4f
+                apply(); Toast.makeText(ctx, "Reset. Reopen to see the defaults.", Toast.LENGTH_SHORT).show()
+            }
+        })
+        showTryItDialog(ctx, "Mouse & touchpad", box, onDone)
     }
 }

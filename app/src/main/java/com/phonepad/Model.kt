@@ -222,6 +222,11 @@ class AppState(
     var connectionMode: Int = MODE_WIFI,     // Wi-Fi (works on every phone) or Bluetooth
     var lastBridge: String = "",             // last PhonePad Bridge used in Wi-Fi mode (NetLink.Bridge.encode)
     var phoneId: String = java.util.UUID.randomUUID().toString().replace("-", "").take(16),
+    var accel: Int = 2,                      // pointer acceleration: 0 off, 1 low, 2 medium, 3 high
+    var scrollSpeed: Float = 1f,             // two-finger scroll speed multiplier
+    var naturalScroll: Boolean = true,       // true = content follows fingers (like a phone)
+    var stickSpeed: Float = 1.4f,            // controller stick as mouse
+    var bubbleScale: Float = 1f,             // tap-bubble emoji size
 ) {
     private val base = Profile.keyboardMouse()
     /** Keyboard & Mouse first, then the user's layouts. */
@@ -245,7 +250,10 @@ class AppState(
                     o.optBoolean("keepAwake", true), o.optString("lastHost", ""), o.optInt("starters", 1),
                     o.optInt("rumbleTarget", Rumble.BOTH), o.optInt("connectionMode", MODE_WIFI),
                     o.optString("lastBridge", ""),
-                    o.optString("phoneId", "").ifEmpty { java.util.UUID.randomUUID().toString().replace("-", "").take(16) })
+                    o.optString("phoneId", "").ifEmpty { java.util.UUID.randomUUID().toString().replace("-", "").take(16) },
+                    o.optInt("accel", 2).coerceIn(0, 3), o.optDouble("scrollSpeed", 1.0).toFloat().coerceIn(0.2f, 4f),
+                    o.optBoolean("naturalScroll", true), o.optDouble("stickSpeed", 1.4).toFloat().coerceIn(0.2f, 4f),
+                    o.optDouble("bubbleScale", 1.0).toFloat().coerceIn(0.4f, 3f))
                     .also { st ->
                         // Layouts added in later versions show up once for people who already use the app.
                         if (st.starters < 2) { st.profiles.add(Profile.steamDeck()); st.starters = 2 }
@@ -260,6 +268,8 @@ class AppState(
             .put("handleSide", handleSide).put("handleY", handleY.toDouble())
             .put("emojiSet", emojiSet).put("rumbleGlow", rumbleGlow).put("rumbleVibrate", rumbleVibrate).put("keepAwake", keepAwake).put("lastHost", lastHost).put("starters", starters).put("rumbleTarget", rumbleTarget)
             .put("connectionMode", connectionMode).put("lastBridge", lastBridge).put("phoneId", phoneId)
+            .put("accel", accel).put("scrollSpeed", scrollSpeed.toDouble()).put("naturalScroll", naturalScroll)
+            .put("stickSpeed", stickSpeed.toDouble()).put("bubbleScale", bubbleScale.toDouble())
             .put("profiles", JSONArray().apply { profiles.forEach { put(it.toJson()) } })
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, o.toString()).apply()
     }

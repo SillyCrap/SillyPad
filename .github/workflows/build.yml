@@ -54,7 +54,7 @@ jobs:
       - name: Build PhonePadBridge.exe
         run: |
           pip install -r bridge/requirements.txt pyinstaller
-          pyinstaller --onefile --noconsole --name PhonePadBridge --collect-all vgamepad --hidden-import pystray._win32 --paths bridge bridge/phonepad_bridge.py
+          pyinstaller --onefile --noconsole --name PhonePadBridge --icon bridge/phonepad.ico --collect-all vgamepad --hidden-import pystray._win32 --paths bridge bridge/phonepad_bridge.py
       - uses: actions/upload-artifact@v4
         with:
           name: PhonePadBridge-windows

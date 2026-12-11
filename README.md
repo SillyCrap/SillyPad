@@ -71,6 +71,15 @@ The drawer holds everything: layout quick-swap, this layout's options, sharing, 
 - On the pad: **tap = left click**, **press and hold still = right click** (the phone buzzes).
 - Two-finger drag = scroll. Two-finger tap = right click. Three-finger tap = middle click.
 
+### Mouse & touchpad settings
+Menu → Settings → **Mouse & touchpad**. Every change applies **immediately**, and the settings window doesn't block the screen,
+so you can try the touchpad while you adjust:
+- **Pointer speed** (0.2x–4x)
+- **Acceleration** (Off / Low / Medium / High): quick swipes travel further while slow moves stay precise. Off = always the same speed.
+- **Scroll speed**, and **natural scrolling** on/off (content follows your fingers, or classic mouse-wheel direction)
+- **Controller stick as mouse** speed (for layouts where a stick moves the pointer)
+- **Reset to defaults**
+
 ### Keyboard
 - Keys are real press-and-hold keys, so holding W walks in a game. Multi-touch works (Shift+key, W+Space).
 - **Shift / Ctrl / Alt / Win / Fn**: hold one while pressing a key, or tap it once to make it stick for the next key.
@@ -124,6 +133,7 @@ In the drawer, under **EFFECTS**:
 - **Tap bubbles**: each tap pops out an emoji inside a little bubble that drifts up, wobbles, and pops.
   Sets: Party, Hearts, Gaming, Cute, Nature, Food, Everything, or Off (the default).
   It's purely on the phone, so nothing is sent to the PC.
+- **Bubble size**: a slider from 0.4x to 3x. Sample bubbles pop up while you drag it, so you see the size live.
 - **Rumble glow border**: when the controller is told to rumble, the screen edges glow and throw sparks.
   The left edge shows the big (left) motor and the right edge shows the small (right) motor. It shimmers with the strength.
 - **Vibrate controller on rumble**: passes the rumble on to the motors of the controller connected to the phone.

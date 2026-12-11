@@ -29,6 +29,9 @@ class EffectsView(ctx: Context, private val scheme: Scheme) : View(ctx) {
     var emojis: List<String> = emptyList()
         set(v) { field = v; v.forEach { emojiBitmap(it) } }
 
+    /** Bubble size multiplier (0.4x – 3x), from the Bubble size slider. */
+    var bubbleScale = 1f
+
     private val d = resources.displayMetrics.density
     private val rnd = Random(SystemClock.uptimeMillis())
 
@@ -71,7 +74,7 @@ class EffectsView(ctx: Context, private val scheme: Scheme) : View(ctx) {
     }
 
     private fun emojiBitmap(e: String): Bitmap = emojiCache.getOrPut(e) {
-        val px = (44 * d).toInt()
+        val px = (96 * d).toInt()          // drawn large once, so big bubbles stay sharp
         val b = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = px * 0.78f; textAlign = Paint.Align.CENTER }
         Canvas(b).drawText(e, px / 2f, px / 2f - (p.descent() + p.ascent()) / 2, p)
@@ -81,9 +84,16 @@ class EffectsView(ctx: Context, private val scheme: Scheme) : View(ctx) {
     /** A finger touched down at (x, y). */
     fun tap(x: Float, y: Float) {
         if (emojis.isEmpty()) return
+        spawn(x, y, emojis)
+    }
+
+    /** A sample bubble (for the size slider), even when tap bubbles are off. */
+    fun sample(x: Float, y: Float, from: List<String>) = spawn(x, y, emojis.ifEmpty { from })
+
+    private fun spawn(x: Float, y: Float, from: List<String>) {
         if (bubbles.size >= 30) bubbles.removeAt(0)
-        val size = (30 + rnd.nextFloat() * 18) * d
-        bubbles += Bubble(emojiBitmap(emojis.random(rnd)), x, y, SystemClock.uptimeMillis(),
+        val size = (30 + rnd.nextFloat() * 18) * d * bubbleScale
+        bubbles += Bubble(emojiBitmap(from.random(rnd)), x, y, SystemClock.uptimeMillis(),
             (1500 + rnd.nextInt(900)).toLong(), (45 + rnd.nextFloat() * 45) * d, rnd.nextFloat() * 6.28f, size)
         kick()
     }
