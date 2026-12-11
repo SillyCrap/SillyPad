@@ -7,6 +7,11 @@
     <!-- Android 12+ -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
+    <!-- "Find PCs nearby": searching for Bluetooth devices (never used to find your location) -->
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation" />
+    <!-- Android 11 and below can only search for Bluetooth devices with location permission -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
     <!-- Lets PhonePad rumble the controller connected to the phone -->
     <uses-permission android:name="android.permission.VIBRATE" />
 

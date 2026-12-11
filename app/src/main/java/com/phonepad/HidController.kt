@@ -25,6 +25,8 @@ class HidController(private val context: Context) {
         fun onStatus(text: String, connected: Boolean)
         /** A PC connected; remember it so we can reconnect to it automatically. */
         fun onHostConnected(address: String) {}
+        /** A connection the user asked for never came up (the PC likely sees the phone as a phone). */
+        fun onConnectFailed(pcName: String) {}
         /** Rumble from the PC, 0..1 per motor (big/left, small/right). Called on the main thread. */
         fun onRumble(big: Float, small: Float) {}
     }
@@ -141,12 +143,14 @@ class HidController(private val context: Context) {
         override fun onConnectionStateChanged(device: BluetoothDevice, state: Int) {
             when (state) {
                 BluetoothProfile.STATE_CONNECTED -> {
+                    if (trying == device.address) trying = null
                     host = device; status("Connected to ${name(device)}", true)
                     main.post { listener?.onHostConnected(device.address) }
                 }
                 BluetoothProfile.STATE_CONNECTING -> status("Connecting to ${name(device)}…", false)
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     if (host == device) host = null
+                    if (trying == device.address) connectFailed(device)
                     status(if (autoHost != null) "Waiting for your PC…" else "Disconnected", false)
                 }
             }
@@ -207,12 +211,26 @@ class HidController(private val context: Context) {
 
     fun bondedDevices(): List<BluetoothDevice> = runCatching { adapter?.bondedDevices?.toList() }.getOrNull().orEmpty()
 
+    /** Address of a connection the user asked for that hasn't come up yet. */
+    @Volatile private var trying: String? = null
+
+    private fun connectFailed(device: BluetoothDevice) {
+        trying = null
+        val n = name(device)
+        status("Couldn't connect to $n as a keyboard/mouse/controller", false)
+        main.post { listener?.onConnectFailed(n) }
+    }
+
     fun connect(device: BluetoothDevice) {
         val h = hid ?: return status("Bluetooth keyboard/mouse mode isn't ready (see message above)", false)
         if (!registered) return status("Still starting Bluetooth keyboard/mouse mode, try again in a moment", false)
         bt("connect") {
             host?.let { if (it != device) h.disconnect(it) }
-            h.connect(device)
+            trying = device.address
+            if (!h.connect(device)) { connectFailed(device); return@bt }
+            status("Connecting to ${name(device)}…", false)
+            // If the PC neither accepts nor refuses within 12 s, treat it as failed.
+            main.postDelayed({ if (trying == device.address && host == null) connectFailed(device) }, 12000)
         }
     }
 
@@ -220,8 +238,21 @@ class HidController(private val context: Context) {
 
     fun name(d: BluetoothDevice): String = runCatching { d.name }.getOrNull() ?: d.address
 
+    // ---------------- diagnostics ----------------
+
+    /** Recent status messages, newest last (for the Connection diagnostics screen). */
+    val history = java.util.ArrayDeque<String>()
+    val bluetoothOn: Boolean get() = runCatching { adapter?.isEnabled == true }.getOrDefault(false)
+    val hasBluetooth: Boolean get() = adapter != null
+    val serviceReady: Boolean get() = hid != null
+    val isRegistered: Boolean get() = registered
+
     private fun status(s: String, connected: Boolean) {
         Log.i("PhonePad", s)
+        synchronized(history) {
+            history.addLast(java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date()) + "  " + s)
+            while (history.size > 12) history.removeFirst()
+        }
         main.post { listener?.onStatus(s, connected) }
     }
 

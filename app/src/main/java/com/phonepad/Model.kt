@@ -215,6 +215,7 @@ class AppState(
     var keepAwake: Boolean = true,           // low-latency mode: keep the Bluetooth link out of sniff
     var lastHost: String = "",               // Bluetooth address of the last PC, for auto-reconnect
     var starters: Int = STARTERS,            // which starter layouts this install has been given
+    var rumbleTarget: Int = Rumble.BOTH,     // where rumble goes: controller, phone, or both
 ) {
     private val base = Profile.keyboardMouse()
     /** Keyboard & Mouse first, then the user's layouts. */
@@ -235,7 +236,8 @@ class AppState(
                     o.optString("controller", ""), o.optInt("current"), list,
                     o.optInt("handleSide", 1), o.optDouble("handleY", 0.4).toFloat(),
                     o.optInt("emojiSet", 0), o.optBoolean("rumbleGlow", true), o.optBoolean("rumbleVibrate", true),
-                    o.optBoolean("keepAwake", true), o.optString("lastHost", ""), o.optInt("starters", 1))
+                    o.optBoolean("keepAwake", true), o.optString("lastHost", ""), o.optInt("starters", 1),
+                    o.optInt("rumbleTarget", Rumble.BOTH))
                     .also { st ->
                         // Layouts added in later versions show up once for people who already use the app.
                         if (st.starters < 2) { st.profiles.add(Profile.steamDeck()); st.starters = 2 }
@@ -248,7 +250,7 @@ class AppState(
         val o = JSONObject().put("scheme", schemeIndex).put("sensitivity", sensitivity.toDouble())
             .put("controller", controllerDescriptor).put("current", current)
             .put("handleSide", handleSide).put("handleY", handleY.toDouble())
-            .put("emojiSet", emojiSet).put("rumbleGlow", rumbleGlow).put("rumbleVibrate", rumbleVibrate).put("keepAwake", keepAwake).put("lastHost", lastHost).put("starters", starters)
+            .put("emojiSet", emojiSet).put("rumbleGlow", rumbleGlow).put("rumbleVibrate", rumbleVibrate).put("keepAwake", keepAwake).put("lastHost", lastHost).put("starters", starters).put("rumbleTarget", rumbleTarget)
             .put("profiles", JSONArray().apply { profiles.forEach { put(it.toJson()) } })
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, o.toString()).apply()
     }

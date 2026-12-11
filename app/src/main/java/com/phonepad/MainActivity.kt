@@ -33,6 +33,10 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import android.widget.ArrayAdapter
+import android.widget.ListView
+import android.provider.Settings
+import android.bluetooth.BluetoothDevice
 import com.google.zxing.integration.android.IntentIntegrator
 
 @SuppressLint("MissingPermission")
@@ -119,9 +123,13 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     }
 
     override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, results: IntArray) {
-        if (code != 1 || !ready) return
-        if (results.isNotEmpty() && results.all { it == PackageManager.PERMISSION_GRANTED }) hid.start()
-        else onStatus("Bluetooth permission is required", false)
+        if (!ready) return
+        val granted = results.isNotEmpty() && results.all { it == PackageManager.PERMISSION_GRANTED }
+        when (code) {
+            1 -> if (granted) hid.start() else onStatus("Bluetooth permission is required", false)
+            2 -> if (granted) showFindPcs()
+                 else Toast.makeText(this, "PhonePad needs the Nearby devices permission to search for PCs", Toast.LENGTH_LONG).show()
+        }
     }
 
     // ============================================================ main screen
@@ -318,8 +326,13 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         item("✨  Rumble glow border: ${if (state.rumbleGlow) "On" else "Off"}") {
             state.rumbleGlow = !state.rumbleGlow; save()
         }
-        item("📳  Vibrate controller on rumble: ${if (state.rumbleVibrate) "On" else "Off"}") {
-            state.rumbleVibrate = !state.rumbleVibrate; save()
+        item("📳  Rumble vibrates: ${if (!state.rumbleVibrate) "Off" else Rumble.TARGET_NAMES[state.rumbleTarget.coerceIn(0, 2)]}") {
+            AlertDialog.Builder(this).setTitle("When a game rumbles, vibrate…")
+                .setSingleChoiceItems((Rumble.TARGET_NAMES + "Nothing (glow only)").toTypedArray(),
+                    if (!state.rumbleVibrate) 3 else state.rumbleTarget.coerceIn(0, 2)) { d, i ->
+                    if (i == 3) state.rumbleVibrate = false else { state.rumbleVibrate = true; state.rumbleTarget = i }
+                    save(); d.dismiss()
+                }.show()
         }
         item("▶  Test rumble") { testRumble() }
 
@@ -475,19 +488,31 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     }
 
     /** Rumble from the PC (via the rumble report) or from the test button. */
-    override fun onRumble(big: Float, small: Float) {
+    private fun rumbleControllers() = gamepads()
+        .filter { state.controllerDescriptor.isEmpty() || it.descriptor == state.controllerDescriptor }
+
+    /** Rumble from the PC (via the bridge) or from the test. Returns what vibrated. */
+    private fun doRumble(big: Float, small: Float): String {
         if (state.rumbleGlow) effects?.rumble(big, small)
-        if (state.rumbleVibrate) {
-            val pads = gamepads()
-            val targets = pads.filter { state.controllerDescriptor.isEmpty() || it.descriptor == state.controllerDescriptor }
-            Rumble.apply(targets, big, small)
-        }
+        return if (state.rumbleVibrate) Rumble.apply(this, state.rumbleTarget, rumbleControllers(), big, small) else "nothing"
     }
 
-    /** Big motor, then small motor, then both, then stop: shows the left/right glow. */
+    override fun onRumble(big: Float, small: Float) { doRumble(big, small) }
+
+    /** Big motor, then small motor, then both, then stop: shows the left/right glow. Says what vibrated. */
     private fun testRumble() {
-        val steps = listOf(0L to (1f to 0f), 700L to (0f to 1f), 1400L to (1f to 1f), 2100L to (0f to 0f))
-        steps.forEach { (at, lv) -> root.postDelayed({ onRumble(lv.first, lv.second) }, at) }
+        val what = doRumble(1f, 0f)
+        val pads = rumbleControllers()
+        val note = when {
+            !state.rumbleVibrate -> "Vibration is off (glow only)."
+            pads.isNotEmpty() && pads.none { Rumble.controllerCanRumble(it) } && state.rumbleTarget != Rumble.PHONE ->
+                "Vibrating: $what. Your controller (${pads.first().name}) doesn't let Android use its rumble motors, " +
+                    "so it can't vibrate from the phone."
+            else -> "Vibrating: $what."
+        }
+        Toast.makeText(this, note, Toast.LENGTH_LONG).show()
+        val steps = listOf(700L to (0f to 1f), 1400L to (1f to 1f), 2100L to (0f to 0f))
+        steps.forEach { (at, lv) -> root.postDelayed({ doRumble(lv.first, lv.second) }, at) }
     }
 
     // ============================================================ custom buttons
@@ -503,17 +528,146 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     // ============================================================ PC connection
 
     private fun showConnectDialog() {
-        val devices = hid.bondedDevices()
-        val labels = devices.map { hid.name(it) } + listOf("➕ Pair a new PC (make phone discoverable)", "Disconnect")
-        AlertDialog.Builder(this).setTitle("Choose your PC")
+        // Paired computers first, then everything else that's paired.
+        val devices = hid.bondedDevices().sortedByDescending { PcFinder.isComputer(it) }
+        val labels = devices.map { d ->
+            (if (PcFinder.isComputer(d)) "💻  " else "📱  ") + hid.name(d) + (if (hid.host == d) "  ✓ connected" else "")
+        } + listOf("🔍  Find PCs nearby…", "➕  Pair from the PC (make this phone visible)…",
+                   "🛠  PC shows this phone as a phone? Fix it…", "🩺  Connection diagnostics…", "⏏  Disconnect")
+        AlertDialog.Builder(this).setTitle("Connect to a PC")
             .setItems(labels.toTypedArray()) { _, i ->
-                when {
-                    i < devices.size -> hid.connect(devices[i])
-                    i == devices.size -> startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
-                        .putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 120))
+                when (i - devices.size) {
+                    in Int.MIN_VALUE..-1 -> hid.connect(devices[i])
+                    0 -> findPcs()
+                    1 -> pairFromPc()
+                    2 -> showPhoneNotControllerHelp(null)
+                    3 -> showDiagnostics()
                     else -> hid.disconnect()
                 }
             }.show()
+    }
+
+    /** Makes the phone visible and explains what to do on the PC. */
+    private fun pairFromPc() {
+        startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
+            .putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300))
+        AlertDialog.Builder(this).setTitle("Pair from the PC")
+            .setMessage("Keep PhonePad open while you pair. That's how the PC learns the phone is a keyboard, mouse and controller.\n\n" +
+                "Windows: Settings → Bluetooth & devices → Add device → Bluetooth → pick this phone, then confirm the code on both.\n" +
+                "Steam Deck: Settings → Bluetooth → pick this phone.\n\n" +
+                "Was this phone paired with the PC before? Remove it on the PC first, or the PC will keep treating it as a phone.")
+            .setPositiveButton("OK", null).show()
+    }
+
+    /** The usual reason a connection fails: the PC paired with the phone as a phone. */
+    private fun showPhoneNotControllerHelp(pcName: String?) {
+        if (isFinishing) return
+        val pc = pcName ?: "your PC"
+        AlertDialog.Builder(this).setTitle(if (pcName != null) "Couldn't connect to $pc" else "PC sees the phone as a phone")
+            .setMessage("The PC remembers this phone as a phone, not as a keyboard, mouse and controller. " +
+                "That happens when they were paired while PhonePad wasn't open. Pair them again:\n\n" +
+                "1. On the PC: Settings → Bluetooth & devices → this phone → ⋯ → Remove device.\n" +
+                "2. On this phone: Bluetooth settings → $pc → Forget / Unpair.\n" +
+                "3. With PhonePad open: menu → Connect to PC → Find PCs nearby → tap $pc " +
+                "(or pair from the PC). Accept the code on both.\n\n" +
+                "Still only a phone on Windows? Control Panel → Devices and Printers → right-click the phone → " +
+                "Properties → Services → tick \"Drivers for keyboard, mice, etc. (HID)\".")
+            .setPositiveButton("Phone's Bluetooth settings") { _, _ ->
+                runCatching { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
+            }
+            .setNegativeButton("Close", null).show()
+    }
+
+    override fun onConnectFailed(pcName: String) = showPhoneNotControllerHelp(pcName)
+
+    // ---------- Find PCs nearby ----------
+
+    private var finder: PcFinder? = null
+
+    private fun findPcs() {
+        val needed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) arrayOf(Manifest.permission.BLUETOOTH_SCAN)
+            else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        val missing = needed.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 2) else showFindPcs()
+    }
+
+    private fun showFindPcs() {
+        val shown = mutableListOf<BluetoothDevice>()
+        val adapter = ArrayAdapter<String>(this, android.R.layout.simple_list_item_1)
+        var dialog: AlertDialog? = null
+        val f = PcFinder(this, hid,
+            onUpdate = {
+                val list = finder?.found?.values?.sortedByDescending { PcFinder.isComputer(it) }.orEmpty()
+                shown.clear(); shown.addAll(list)
+                adapter.clear()
+                adapter.addAll(list.map { (if (PcFinder.isComputer(it)) "💻  " else "•  ") + hid.name(it) })
+                dialog?.setTitle(if (finder?.scanning == true) "Searching for PCs…" else "PCs nearby (tap to pair)")
+            },
+            onMessage = { Toast.makeText(this, it, Toast.LENGTH_LONG).show() })
+        finder = f
+        val list = ListView(this).apply {
+            this.adapter = adapter
+            setOnItemClickListener { _, _, pos, _ -> shown.getOrNull(pos)?.let { f.pair(it) }; dialog?.dismiss() }
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(4), dp(20), 0)
+            addView(TextView(context).apply {
+                text = "Keep PhonePad open. On Windows, open Settings → Bluetooth & devices so the PC can be found."
+                textSize = 13f
+            })
+            addView(list, LinearLayout.LayoutParams(MATCH_PARENT, dp(220)))
+        }
+        val d = AlertDialog.Builder(this).setTitle("Searching for PCs…").setView(box)
+            .setNeutralButton("Search again", null)
+            .setNegativeButton("Close", null)
+            .setOnDismissListener { f.stop() }
+            .create()
+        d.setOnShowListener {
+            d.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { f.start() }   // keeps the dialog open
+        }
+        dialog = d
+        d.show()
+        f.start()
+    }
+
+    // ---------- Diagnostics ----------
+
+    private fun diagnosticsText(): String {
+        fun perm(p: String) = if (checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED) "yes" else "NO"
+        val paired = hid.bondedDevices().joinToString("\n") {
+            "  " + (if (PcFinder.isComputer(it)) "[computer] " else "[other] ") + hid.name(it) + (if (hid.host == it) "  (connected)" else "")
+        }.ifEmpty { "  (none)" }
+        val history = synchronized(hid.history) { hid.history.joinToString("\n") { "  $it" } }.ifEmpty { "  (none)" }
+        return buildString {
+            appendLine("PhonePad connection diagnostics")
+            appendLine("Phone: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+            appendLine("Bluetooth present: ${if (hid.hasBluetooth) "yes" else "NO"}, on: ${if (hid.bluetoothOn) "yes" else "NO"}")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                appendLine("Permission Nearby devices (connect): ${perm(Manifest.permission.BLUETOOTH_CONNECT)}, " +
+                    "(visible): ${perm(Manifest.permission.BLUETOOTH_ADVERTISE)}, (search): ${perm(Manifest.permission.BLUETOOTH_SCAN)}")
+            }
+            appendLine("Keyboard/mouse/controller service available: ${if (hid.serviceReady) "yes" else "NO (phone may block HID Device mode)"}")
+            appendLine("Registered with Bluetooth: ${if (hid.isRegistered) "yes" else "NO"}")
+            appendLine("Connected PC: ${hid.host?.let { hid.name(it) } ?: "none"}")
+            appendLine("Paired devices:"); appendLine(paired)
+            appendLine("Recent events:"); append(history)
+        }
+    }
+
+    private fun showDiagnostics() {
+        val text = diagnosticsText()
+        val tv = TextView(this).apply {
+            this.text = text; textSize = 12f; typeface = Typeface.MONOSPACE; setTextIsSelectable(true)
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+        }
+        AlertDialog.Builder(this).setTitle("Connection diagnostics")
+            .setView(ScrollView(this).apply { addView(tv) })
+            .setPositiveButton("Copy") { _, _ ->
+                (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("PhonePad diagnostics", text))
+                Toast.makeText(this, "Copied: paste it to Claude", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Close", null).show()
     }
 
     private var warnedUnsupported = false
@@ -632,7 +786,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         super.onWindowFocusChanged(hasFocus)
         if (!ready) return
         if (hasFocus) runCatching { hideSystemBars() }
-        else { router.releaseAll(); reader.reset(); keyboard?.reset(); Rumble.apply(gamepads(), 0f, 0f) }  // nothing stuck
+        else { router.releaseAll(); reader.reset(); keyboard?.reset(); Rumble.stopAll(this, gamepads()) }  // nothing stuck
     }
 
     override fun onDestroy() {

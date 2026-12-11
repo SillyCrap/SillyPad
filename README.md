@@ -192,6 +192,23 @@ It also works on any Linux PC: `sudo python3 bridge/linux/phonepad_bridge_linux.
 - **Phone app:** open this folder in [Android Studio](https://developer.android.com/studio) and press **Run ▶**, or run `./gradlew assembleDebug`.
 - **Bridge:** `pip install -r bridge/requirements.txt`, then `python bridge/phonepad_bridge.py`. Tests: `python bridge/test_bridge.py`.
 
+## Troubleshooting the connection
+**The PC treats the phone as a phone, not a keyboard/mouse/controller.**
+The PC learns what a device is when they pair, and only while PhonePad is open does the phone advertise itself as a keyboard, mouse and controller.
+If they were paired before, or while PhonePad was closed, the PC keeps treating it as a phone. Pair them again:
+1. PC: Settings → Bluetooth & devices → the phone → ⋯ → **Remove device**.
+2. Phone: Bluetooth settings → the PC → **Forget**.
+3. With PhonePad open: menu → **Connect to PC → Find PCs nearby** → tap the PC (or pair from the PC). Accept the code on both.
+
+Still only a phone on Windows? Control Panel → **Devices and Printers** → right-click the phone → Properties → **Services** → tick **Drivers for keyboard, mice, etc. (HID)**.
+The phone icon may stay; what matters is that keyboard, mouse and game controller devices appear for it.
+PhonePad shows these steps by itself when a connection fails.
+
+**Still stuck?** Menu → Connect to PC → **Connection diagnostics** → Copy, and share the text.
+
+**Rumble doesn't vibrate the controller.** Many Bluetooth controllers don't let Android use their motors.
+Menu → Effects → **Rumble vibrates** lets you choose controller, phone, or both. The test tells you what actually vibrated.
+
 ## First-time PC pairing
 1. If the phone was ever paired with the PC, **remove it on the PC first**.
 2. In PhonePad, open the drawer → **Connect to PC… → "Pair a new PC"**. Then on the PC, go to **Add device → Bluetooth** and pick the phone.
