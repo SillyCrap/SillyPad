@@ -11,7 +11,9 @@ Protocol (port 47800, UDP for discovery and TCP for input)
              bridge -> phone      "OK <bridge name>\\n" | "WAIT\\n" (asking the user) | "DENIED <why>\\n"
   frames     [length][report id][report bytes]   both directions, after OK
              phone -> bridge: 1 keyboard (8), 2 mouse (5), 3 gamepad (13), 0 ping
-             bridge -> phone: 4 rumble [big, small], 0 ping
+             bridge -> phone: 4 rumble [big, small], 0 ping,
+                              5 switch layout: utf-8 "<layout name>\n<program>" ("" name = back to before)
+             phone -> bridge: 7 layout list starts, 6 one layout name (utf-8) - sent on connect/changes
   Either side drops the connection after 6 s of silence (both ping every second).
 
 Security: a phone must be approved once (Windows asks; Steam Deck accepts new phones only
@@ -29,6 +31,7 @@ PORT = 47800
 PROTO = "1"
 DISCOVER = b"PHONEPAD_DISCOVER 1"
 ID_PING, ID_KEYBOARD, ID_MOUSE, ID_GAMEPAD, ID_RUMBLE = 0, 1, 2, 3, 4
+ID_SWITCH_LAYOUT, ID_LAYOUT_NAME, ID_LAYOUTS_CLEAR = 5, 6, 7
 REPORT_SIZES = {ID_KEYBOARD: 8, ID_MOUSE: 5, ID_GAMEPAD: 13}
 IDLE_TIMEOUT = 6.0
 
@@ -85,7 +88,8 @@ def linux_keycode(usage):
 class InputDecoder:
     """Turns PhonePad reports into simple events (diffing against the previous report):
       ("key", usage, down)   ("button", index 0-4, down)   ("move", dx, dy)
-      ("wheel", vertical, horizontal)   ("pad", 13-byte gamepad report)"""
+      ("wheel", vertical, horizontal)   ("pad", 13-byte gamepad report)
+      ("layouts_clear",)   ("layout_name", name)   (the phone's layout list, for game rules)"""
 
     def __init__(self):
         self.keys = set()
@@ -95,6 +99,10 @@ class InputDecoder:
         if not payload:
             return []
         rid, body = payload[0], bytes(payload[1:])
+        if rid == ID_LAYOUTS_CLEAR:
+            return [("layouts_clear",)]
+        if rid == ID_LAYOUT_NAME:
+            return [("layout_name", body.decode("utf-8", "replace")[:60])] if body else []
         if REPORT_SIZES.get(rid) != len(body):
             return []
         if rid == ID_KEYBOARD:
@@ -213,6 +221,7 @@ class NetServer:
         self.trust, self.on_events, self.approve, self.log = trust, on_events, approve, log
         self.port, self.host = port, host
         self.client = None
+        self.client_name = ""
         self.client_lock = threading.Lock()
         self.send_lock = threading.Lock()
         self.running = False
@@ -250,6 +259,11 @@ class NetServer:
     # --- outgoing ---
     def send_rumble(self, big, small):
         self._send(bytes([ID_RUMBLE, max(0, min(255, int(big))), max(0, min(255, int(small)))]))
+
+    def send_switch_layout(self, layout, program=""):
+        """Ask the phone to switch to a layout ("" = back to the one it had before)."""
+        data = (layout + "\n" + program).encode("utf-8")[:250]
+        self._send(bytes([ID_SWITCH_LAYOUT]) + data)
 
     def _send(self, payload, sock=None):
         s = sock or self.client
@@ -328,6 +342,7 @@ class NetServer:
             sock.sendall(f"OK {self.name}\n".encode())
             with self.client_lock:
                 old, self.client = self.client, sock
+                self.client_name = phone_name
             if old is not None:
                 try:
                     old.close()                      # the phone reconnected (e.g. new IP): newest wins

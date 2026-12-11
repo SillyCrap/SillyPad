@@ -320,6 +320,11 @@ class Bridge:
         self.lock = threading.Lock()
         self.last_rumble = None
         self.warned_no_vigem = False
+        self.pad_type = "x360"        # "x360" or "ds4" (see phonepad_tray.PAD_TYPES)
+        self.bt_connected = False
+        self.awaiting_approval = None # name of a phone waiting for the user's OK
+        self.phone_layouts = []       # the phone's layout names (Wi-Fi mode), for game rules
+        self.trust = None
 
     def _on_rumble(self, client, target, large_motor, small_motor, led_number, user_data):
         # Called by ViGEm on its own thread whenever a game changes the rumble.
@@ -346,9 +351,9 @@ class Bridge:
                         "Install it from github.com/nefarius/ViGEmBus/releases, then restart your PC.", error=True)
             return False
         if self.pad is None:
-            self.pad = self.vg.VX360Gamepad()
+            self.pad = self.vg.VDS4Gamepad() if self.pad_type == "ds4" else self.vg.VX360Gamepad()
             self.pad.register_notification(callback_function=self._on_rumble)
-            log("Virtual Xbox 360 controller created.")
+            log("Virtual " + ("DualShock 4" if self.pad_type == "ds4" else "Xbox 360") + " controller created.")
         return True
 
     def apply(self, s):
@@ -356,10 +361,51 @@ class Bridge:
             if not self.ensure_pad():
                 return
             r = self.pad.report
-            r.wButtons = s["buttons"]
-            r.bLeftTrigger, r.bRightTrigger = s["lt"], s["rt"]
-            r.sThumbLX, r.sThumbLY, r.sThumbRX, r.sThumbRY = s["lx"], s["ly"], s["rx"], s["ry"]
+            if self.pad_type == "ds4":
+                from phonepad_tray import xinput_to_ds4
+                d = xinput_to_ds4(s)
+                to_c = lambda v: v - 256 if v > 127 else v     # report fields are signed bytes
+                r.wButtons, r.bSpecial = d["buttons"], d["special"]
+                r.bThumbLX, r.bThumbLY, r.bThumbRX, r.bThumbRY = (to_c(d[k]) for k in ("lx", "ly", "rx", "ry"))
+                r.bTriggerL, r.bTriggerR = to_c(d["lt"]), to_c(d["rt"])
+            else:
+                r.wButtons = s["buttons"]
+                r.bLeftTrigger, r.bRightTrigger = s["lt"], s["rt"]
+                r.sThumbLX, r.sThumbLY, r.sThumbRX, r.sThumbRY = s["lx"], s["ly"], s["rx"], s["ry"]
             self.pad.update()
+
+    def set_pad_type(self, pad_type):
+        """Switch between Xbox 360 and DualShock 4: games see one controller unplug and the other plug in."""
+        if pad_type not in ("x360", "ds4") or pad_type == self.pad_type:
+            return
+        with self.pad_lock:
+            old, self.pad, self.pad_type = self.pad, None, pad_type
+            if old is not None:
+                try:
+                    old.reset(); old.update()
+                    old.unregister_notification()        # its rumble callback goes with it
+                except Exception:
+                    pass
+                del old                                   # vgamepad unplugs the virtual pad when it's freed
+                import gc
+                gc.collect()
+                self.ensure_pad()                         # plug in the new type right away
+        log("Controller type: " + ("PlayStation DualShock 4" if pad_type == "ds4" else "Xbox 360"))
+
+    def switch_phone_layout(self, layout, program=""):
+        if self.server is not None and self.server.connected:
+            self.server.send_switch_layout(layout, program)
+
+    def status(self):
+        """(state, text) for the tray: state is 'waiting', 'approve' or 'connected'."""
+        if self.awaiting_approval:
+            return "approve", f"\"{self.awaiting_approval}\" is waiting for your OK"
+        ctl = "DualShock 4" if self.pad_type == "ds4" else "Xbox 360"
+        if self.server is not None and self.server.connected:
+            return "connected", f"Connected: {self.server.client_name or 'phone'} (Wi-Fi) · {ctl}"
+        if self.bt_connected:
+            return "connected", f"Connected: phone (Bluetooth) · {ctl}"
+        return "waiting", "Waiting for the phone…"
 
     def neutral(self):
         with self.pad_lock:
@@ -373,7 +419,11 @@ class Bridge:
         """Input from the phone over Wi-Fi: applied the moment it arrives."""
         for ev in events:
             kind = ev[0]
-            if kind == "pad":
+            if kind == "layouts_clear":
+                self.phone_layouts = []
+            elif kind == "layout_name":
+                self.phone_layouts = self.phone_layouts + [ev[1]]
+            elif kind == "pad":
                 s = parse_gamepad(ev[1])
                 if s is not None:
                     self.apply(s)
@@ -388,10 +438,17 @@ class Bridge:
                     self.inject.wheel(ev[1], ev[2])
 
     def start_wifi(self, approve):
-        trust = net.TrustStore(os.path.join(app_dir(), "phones.json"))
+        trust = self.trust = net.TrustStore(os.path.join(app_dir(), "phones.json"))
         name = os.environ.get("COMPUTERNAME") or __import__("socket").gethostname()
+
+        def tracked_approve(phone_id, phone_name):
+            self.awaiting_approval = phone_name            # tray turns amber while we wait
+            try:
+                return approve(phone_id, phone_name)
+            finally:
+                self.awaiting_approval = None
         try:
-            self.server = net.NetServer(name, trust, self.on_net_events, approve, log=log).start()
+            self.server = net.NetServer(name, trust, self.on_net_events, tracked_approve, log=log).start()
         except OSError as e:
             log(f"Wi-Fi mode couldn't start ({e}). Is another bridge already running?")
             self.server = None
@@ -419,6 +476,7 @@ class Bridge:
                 self.rumble_dev = rdev
             with self.pad_lock:
                 self.ensure_pad()
+            self.bt_connected = True
             log("Connected to PhonePad. Games now see an Xbox controller."
                   + ("" if self.rumble_on else " (rumble off)"))
             try:
@@ -433,6 +491,7 @@ class Bridge:
             except OSError:
                 log("Phone disconnected. Waiting for it to come back...")
             finally:
+                self.bt_connected = False
                 self.neutral()
                 with self.lock:
                     self.rumble_dev = None
@@ -457,6 +516,16 @@ def approve_phone(phone_id, phone_name):
     return answer == 6                               # IDYES
 
 
+def _keep_running(bridge):
+    """Bluetooth loop for the tray version: restarts on any unexpected error."""
+    while True:
+        try:
+            bridge.run()
+        except Exception as e:
+            log(f"Unexpected error, restarting in 3 s: {e!r}")
+            time.sleep(3)
+
+
 def run_bridge(rumble):
     try:
         import hid  # pip package "hidapi": Bluetooth mode
@@ -469,6 +538,23 @@ def run_bridge(rumble):
         log(f"ViGEmBus not available ({e}); the Xbox controller is off until it's installed.")
         vg = None
     inject = WinInput() if sys.platform == "win32" else None
+
+    if sys.platform == "win32" and not _console:
+        # Taskbar icon on the main thread; the bridge runs in the background.
+        try:
+            import phonepad_tray as tray
+            settings = tray.Settings(os.path.join(app_dir(), "settings.json"))
+            b = Bridge(hid, vg, rumble=settings["rumble"] and rumble, inject=inject)
+            b.pad_type = settings["pad_type"]
+            b.start_wifi(approve_phone)
+            threading.Thread(target=_keep_running, args=(b,), daemon=True).start()
+            helpers = dict(log=log, log_path=lambda: os.path.join(app_dir(), "bridge.log"),
+                           startup_entry=startup_entry, set_startup=set_startup)
+            tray.TrayApp(b, settings, helpers).run()
+            return
+        except ImportError as e:
+            log(f"Taskbar icon unavailable ({e}); running without it.")
+
     while True:   # never give up: any unexpected error just restarts the loop
         try:
             b = Bridge(hid, vg, rumble=rumble, inject=inject)

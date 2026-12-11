@@ -1,0 +1,76 @@
+"""Tests for the Windows tray's logic: settings, game rules, DualShock 4 conversion, foreground watcher.
+(run: python3 bridge/test_tray.py; the tray UI itself needs Windows)"""
+import os
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(__file__))
+import phonepad_tray as t  # noqa: E402
+from phonepad_bridge import parse_gamepad  # noqa: E402
+import struct  # noqa: E402
+
+
+def settings():
+    return t.Settings(os.path.join(tempfile.mkdtemp(), "settings.json"))
+
+
+def test_settings_defaults_persist_and_bad_values():
+    s = settings()
+    assert s["pad_type"] == "x360" and s["rumble"] is True and s["rules"] == {}
+    s.set("pad_type", "ds4"); s.set_rule("EldenRing.exe", "ds4", "Souls")
+    s2 = t.Settings(s.path)
+    assert s2["pad_type"] == "ds4" and s2["rules"]["eldenring.exe"] == {"pad": "ds4", "layout": "Souls"}
+    with open(s.path, "w") as f:
+        f.write('{"pad_type": "n64", "rules": [1, 2]}')
+    s3 = t.Settings(s.path)
+    assert s3["pad_type"] == "x360" and s3["rules"] == {}
+
+
+def test_rules_switch_in_and_back_out():
+    s = settings()
+    s.set_rule("forza.exe", "", "Racing")             # keep default controller, switch phone layout
+    s.set_rule("eldenring.exe", "ds4", "")            # act as DualShock 4, keep the phone's layout
+    r = t.RuleEngine(s)
+    assert r.on_foreground("chrome.exe") is None                       # no rule active: nothing happens
+    assert r.on_foreground("Forza.exe") == ("x360", "Racing")          # case-insensitive
+    assert r.on_foreground("forza.exe") is None                        # still the same game
+    assert r.on_foreground("explorer.exe") is None                     # taskbar/tray click: not "leaving"
+    assert r.on_foreground("eldenring.exe") == ("ds4", "")
+    assert r.on_foreground("chrome.exe") == ("x360", "")               # left the game: back to defaults
+    assert r.on_foreground("chrome.exe") is None
+
+
+def gp(buttons=0, hat=8, lx=0, ly=0, rx=0, ry=0, lt=0, rt=0):
+    return parse_gamepad(struct.pack("<HB", buttons, hat) + struct.pack("<hhhh", lx, ly, rx, ry) + bytes([lt, rt]))
+
+
+def test_ds4_buttons_dpad_sticks_triggers():
+    d = t.xinput_to_ds4(gp(buttons=(1 << 0) | (1 << 3) | (1 << 7) | (1 << 10)))      # A, Y, Start, Guide
+    assert d["buttons"] & (1 << 5) and d["buttons"] & (1 << 7) and d["buttons"] & (1 << 13)   # ✕ △ Options
+    assert d["special"] == 1                                                         # PS button
+    assert d["buttons"] & 0xF == 8                                                   # d-pad centred
+    assert t.xinput_to_ds4(gp(hat=3))["buttons"] & 0xF == 3                          # down-right
+    c = t.xinput_to_ds4(gp())
+    assert (c["lx"], c["ly"], c["rx"], c["ry"]) == (128, 127, 128, 127)              # centred sticks
+    up = t.xinput_to_ds4(gp(ly=-32767))           # phone: stick pushed up (Android Y up = negative)
+    assert up["ly"] == 0                           # DS4: up = 0
+    down = t.xinput_to_ds4(gp(ly=32767))
+    assert down["ly"] == 255
+    tr = t.xinput_to_ds4(gp(lt=200, rt=10))
+    assert tr["lt"] == 200 and tr["buttons"] & (1 << 10) and not tr["buttons"] & (1 << 11)
+
+
+def test_foreground_watcher_reports_changes_and_last_game():
+    seen, seq = [], iter(["game.exe", "game.exe", "explorer.exe", "PhonePadBridge.exe"])
+    w = t.ForegroundWatcher(seen.append, get_exe=lambda: next(seq))
+    for _ in range(4):
+        w.poll()
+    assert seen == ["game.exe", "explorer.exe", "PhonePadBridge.exe"]
+    assert w.last_game == "game.exe"               # Windows' own UI and the bridge don't count
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            fn()
+            print("ok", name)

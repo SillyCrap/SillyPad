@@ -131,6 +131,31 @@ In the drawer, under **EFFECTS**:
 
 > For **real in-game rumble**, run the optional **PhonePad Bridge** on the PC (see below).
 
+## PhonePad Bridge on Windows: taskbar icon and game rules
+The Bridge lives in the **taskbar** (next to the clock). Its icon colour shows the state:
+**grey** = waiting for the phone, **amber** = a new phone is waiting for your OK, **green** = connected.
+You also get a small notification when the phone connects.
+
+Right-click it for:
+- **Status:** which phone is connected, over Wi-Fi or Bluetooth, and the controller type.
+- **Controller type:** **Xbox 360** (recommended, the default, best supported by PC games and Steam),
+  or DualShock 4 (only for the rare game that needs PlayStation buttons).
+- **Game rules…:** "when *game.exe* is in front, switch the phone to my *Racing* layout"
+  (optionally also change the controller type). Leaving the game switches everything back.
+  The phone's layouts are offered in a list while it's connected over Wi-Fi.
+- **Approved phones…:** see or remove the phones that may control this PC.
+- **Rumble to phone**, **Start with Windows**, **Open log**, **Quit**.
+
+**Keyboard and mouse always keep working,** on the desktop and in every game. Rules only change the controller type and which layout the phone shows.
+
+**What Device Manager shows:** in Wi-Fi mode Windows never sees the phone itself, only the virtual controller the Bridge creates:
+"Xbox 360 Controller for Windows" (or a Sony "Wireless Controller" when set to DualShock 4).
+Keyboard and mouse input are typed directly, so they don't add devices.
+The Bluetooth pairing entry for the phone can't be changed, because Windows decides it at pairing and changing it would need a kernel driver.
+That's one more reason Wi-Fi mode is the recommended way.
+
+Game rules are Windows-only for now. On the Steam Deck the bridge always presents an Xbox 360 controller.
+
 ## PhonePad Bridge (optional, Windows): in-game rumble + Xbox controller
 Games send rumble only to Xbox-style controllers, so the bridge gives them one:
 
@@ -258,5 +283,6 @@ For non-Steam games that only accept Xbox (XInput) controllers, add the game to 
 | `bridge/linux/phonepad_bridge_linux.py` | Steam Deck / Linux helper: virtual Xbox 360 controller + rumble |
 | `NetLink.kt` | Wi-Fi mode: finds PhonePad Bridge, sends input, receives rumble |
 | `bridge/phonepad_net.py` | Wi-Fi protocol shared by both bridges (discovery, approval, input) |
+| `bridge/phonepad_tray.py` | Windows taskbar icon, settings, game rules, DualShock 4 option |
 | `Share.kt` | Layout codes and QR codes for sharing |
 | `MainActivity.kt` | Screen layout, the slide-out drawer, menus |

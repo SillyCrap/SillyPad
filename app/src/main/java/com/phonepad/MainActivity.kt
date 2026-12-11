@@ -142,7 +142,10 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
 
     private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
 
-    private fun save() = state.save(this)
+    private fun save() {
+        state.save(this)
+        if (ready) shareLayoutNames()                  // layout added/renamed/removed: tell the PC
+    }
 
     private fun rebuild() {
         val s = state.scheme
@@ -543,6 +546,37 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     override fun onBridgeConnected(bridge: NetLink.Bridge) {
         val enc = bridge.encode()
         if (state.lastBridge != enc) { state.lastBridge = enc; save() }
+        sentLayoutNames = null; shareLayoutNames()
+    }
+
+    // ---------- game rules from the PC: switch layout while a game is in front ----------
+
+    private var sentLayoutNames: List<String>? = null
+    private var layoutBeforeGame: String? = null      // what to go back to when the game closes
+
+    /** Keeps the PC's list of our layouts up to date (it offers them in its game rules). */
+    private fun shareLayoutNames() {
+        if (!::net.isInitialized || !net.connected) return
+        val names = state.all.map { it.name }
+        if (names == sentLayoutNames) return
+        sentLayoutNames = names
+        net.sendLayoutNames(names)
+    }
+
+    override fun onNetSwitchLayout(layout: String, program: String) {
+        if (layout.isEmpty()) {                        // the game closed: back to what you had
+            val back = layoutBeforeGame ?: return
+            layoutBeforeGame = null
+            val i = state.all.indexOfFirst { it.name == back }
+            if (i >= 0 && i != state.current) switchProfile(i)
+            return
+        }
+        val i = state.all.indexOfFirst { it.name.equals(layout, ignoreCase = true) }
+        if (i < 0 || i == state.current) return
+        if (layoutBeforeGame == null) layoutBeforeGame = state.profile.name
+        switchProfile(i)
+        Toast.makeText(this, (if (program.isNotEmpty()) "$program: " else "") + "switched to ${state.profile.name}",
+            Toast.LENGTH_SHORT).show()
     }
 
     private fun switchMode(mode: Int) {

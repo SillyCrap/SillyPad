@@ -34,6 +34,8 @@ class NetLink(
         fun onNetStatus(text: String, connected: Boolean)
         fun onNetRumble(big: Float, small: Float)
         fun onBridgeConnected(bridge: Bridge)
+        /** The PC asks for a layout because a game came to the front ("" = back to the previous one). */
+        fun onNetSwitchLayout(layout: String, program: String) {}
     }
 
     data class Bridge(val host: String, val port: Int, val id: String, val name: String) {
@@ -243,6 +245,10 @@ class NetLink(
                     val big = (payload[1].toInt() and 0xFF) / 255f
                     val small = (payload[2].toInt() and 0xFF) / 255f
                     main.post { listener.onNetRumble(big, small) }
+                } else if (n >= 1 && payload[0].toInt() == 5) {
+                    val text = String(payload, 1, n - 1, Charsets.UTF_8)
+                    val layout = text.substringBefore("\n"); val program = text.substringAfter("\n", "")
+                    main.post { listener.onNetSwitchLayout(layout, program) }
                 }
             }
         } catch (_: Exception) {}
@@ -256,6 +262,15 @@ class NetLink(
         releaseWifiLock()
         main.post { listener.onNetRumble(0f, 0f) }                 // stop any rumble in progress
         if (message != null) status(message, false)
+    }
+
+    /** Tells the PC our layout names (for its game rules). Safe to call from any thread. */
+    fun sendLayoutNames(names: List<String>) {
+        net.post {
+            if (!connected) return@post
+            send(7, ByteArray(0))
+            for (name in names) send(6, name.take(60).toByteArray(Charsets.UTF_8).let { if (it.size > 240) it.copyOf(240) else it })
+        }
     }
 
     /** Sends one report (called from the HID sender thread). Returns false if not connected. */

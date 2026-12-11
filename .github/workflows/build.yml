@@ -35,6 +35,8 @@ jobs:
 
   bridge:
     runs-on: windows-latest
+    env:
+      VGAMEPAD_SKIP_VIGEMBUS_INSTALL: "true"   # never launch the ViGEmBus installer on the build machine
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -44,14 +46,15 @@ jobs:
         run: |
           python bridge/test_bridge.py
           python bridge/test_net.py
-      - name: Test install-on-first-run and start-with-Windows
-        run: python bridge/test_windows_startup.py
+      - name: Test install-on-first-run, start-with-Windows and the tray
+        run: |
+          pip install -r bridge/requirements.txt
+          python bridge/test_windows_startup.py
+          python bridge/test_tray.py
       - name: Build PhonePadBridge.exe
-        env:
-          VGAMEPAD_SKIP_VIGEMBUS_INSTALL: "true"   # don't launch the driver installer on the build machine
         run: |
           pip install -r bridge/requirements.txt pyinstaller
-          pyinstaller --onefile --noconsole --name PhonePadBridge --collect-all vgamepad bridge/phonepad_bridge.py
+          pyinstaller --onefile --noconsole --name PhonePadBridge --collect-all vgamepad --hidden-import pystray._win32 --paths bridge bridge/phonepad_bridge.py
       - uses: actions/upload-artifact@v4
         with:
           name: PhonePadBridge-windows

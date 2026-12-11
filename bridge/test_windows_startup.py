@@ -38,3 +38,10 @@ inj = b.WinInput()
 import ctypes
 assert ctypes.sizeof(inj.INPUT) == (40 if ctypes.sizeof(ctypes.c_void_p) == 8 else 28), ctypes.sizeof(inj.INPUT)
 print("ok SendInput structure size", ctypes.sizeof(inj.INPUT))
+
+import pystray  # noqa: E402,F401  (tray library loads on Windows)
+import phonepad_tray as t  # noqa: E402
+assert t.make_icon(t.COLORS["connected"]).size == (64, 64)
+print("ok tray icon")
+exe = t.foreground_exe()
+print("ok foreground program:", repr(exe))

@@ -66,6 +66,13 @@ def test_gamepad_and_bad_reports():
     assert d.decode(b"") == []
 
 
+def test_layout_list_and_switch_frames():
+    d = n.InputDecoder()
+    assert d.decode(bytes([7])) == [("layouts_clear",)]
+    assert d.decode(bytes([6]) + "Racing 🏎".encode()) == [("layout_name", "Racing 🏎")]
+    assert d.decode(bytes([6])) == []
+
+
 def test_frames_split_across_packets():
     r = n.FrameReader()
     data = n.frame(kb(0, 4)) + n.frame(bytes([0])) + n.frame(bytes([3]) + bytes(13))
@@ -161,8 +168,10 @@ def test_new_phone_approved_then_input_and_rumble_flow():
         assert ("key", 0x1A, True) in events
         assert wait_for(lambda: srv.connected)
         srv.send_rumble(200, 50)
+        srv.send_switch_layout("Racing", "forza.exe")
         got = p.frames(1.5)
         assert bytes([4, 200, 50]) in got and bytes([0]) in got     # rumble + ping from bridge
+        assert bytes([5]) + b"Racing\nforza.exe" in got             # layout switch request
         p.s.close()                                                 # phone disappears while W is held
         assert wait_for(lambda: ("key", 0x1A, False) in events)     # bridge lets go of W
         assert wait_for(lambda: not srv.connected)
