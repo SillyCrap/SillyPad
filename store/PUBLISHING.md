@@ -13,13 +13,13 @@ Text and graphics to paste in are in `store/listing.md`, `store/icon-512.png` an
 
 ## 2. Make the downloads public (one time)
 The app's **Set up your PC** screen downloads SillyPad Bridge from this repo's **GitHub Releases**, so:
-1. On GitHub: **SillyCrap/Gamepad → Settings → General → Change visibility → Public**.
+1. On GitHub: **SillyCrap/SillyPad → Settings → General → Change visibility → Public**.
 2. Publish a release: create and push a tag such as `v1.2.0`. The Build workflow then attaches
    `SillyPad.apk`, `SillyPadBridge.exe` and `SillyPadBridge-SteamDeck.tar.gz` to the release.
-3. Check that https://github.com/SillyCrap/Gamepad/releases/latest shows those three files.
+3. Check that https://github.com/SillyCrap/SillyPad/releases/latest shows those three files.
 
 The privacy policy also needs a public web address. Once the repo is public, use
-`https://github.com/SillyCrap/Gamepad/blob/main/store/privacy-policy.md`.
+`https://github.com/SillyCrap/SillyPad/blob/main/store/privacy-policy.md`.
 Before publishing, replace **[your contact email]** in `store/privacy-policy.md` with a real address.
 
 ## 3. Create your upload key (one time; keep it safe)
