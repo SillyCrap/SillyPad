@@ -94,7 +94,11 @@ jobs:
             SillyPadBridge-SteamDeck.tar.gz
           append_body: true        # keep the notes written on GitHub; add the download guide below them
           body: |
-            **SillyPad.apk**: install on your Android phone (allow "install unknown apps" when asked).
-            **SillyPadBridge.exe**: optional Windows helper for in-game rumble and Xbox-controller support.
-            It needs the free [ViGEmBus driver](https://github.com/nefarius/ViGEmBus/releases).
-            **SillyPadBridge-SteamDeck.tar.gz**: the same for Steam Deck / Linux. Extract it and run `bash install.sh`.
+
+            ## Downloads
+            - **SillyPad.apk**: the phone app. Install it on your Android phone (allow "install unknown apps" when asked).
+            - **SillyPadBridge.exe**: for Windows. Open it once: it installs itself, lives in the taskbar and starts with Windows.
+              For the controller, also install the free [ViGEmBus driver](https://github.com/nefarius/ViGEmBus/releases).
+            - **SillyPadBridge-SteamDeck.tar.gz**: for Steam Deck / Linux. Extract it and run `bash install.sh` in Desktop Mode, once.
+
+            Tip: the app can hand the Bridge to your computer directly. In SillyPad, open the menu → **Set up your PC**.
