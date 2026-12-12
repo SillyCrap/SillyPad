@@ -1,0 +1,101 @@
+# Publishing PhonePad on Google Play
+
+Everything here is done by you, in your own Google accounts. Steps 1–3 are one-time setup.
+Text and graphics to paste in are in `store/listing.md`, `store/icon-512.png` and `store/feature-graphic.png`.
+
+---
+
+## 1. Google Play developer account (one time)
+1. Go to https://play.google.com/console/signup and create a **personal** account.
+   It costs a one-time US$25, and Google verifies your identity (ID, and sometimes a phone check).
+2. **New personal accounts must run a closed test first:** at least **12 testers**, opted in for **14 days in a row**,
+   before you can publish to everyone (step 9). Start recruiting friends now. Aim for 15 or more, in case someone drops out.
+
+## 2. Make the downloads public (one time)
+The app's **Set up your PC** screen downloads PhonePad Bridge from this repo's **GitHub Releases**, so:
+1. On GitHub: **SillyCrap/Gamepad → Settings → General → Change visibility → Public**.
+2. Publish a release: create and push a tag such as `v1.2.0`. The Build workflow then attaches
+   `PhonePad.apk`, `PhonePadBridge.exe` and `PhonePadBridge-SteamDeck.tar.gz` to the release.
+3. Check that https://github.com/SillyCrap/Gamepad/releases/latest shows those three files.
+
+The privacy policy also needs a public web address. Once the repo is public, use
+`https://github.com/SillyCrap/Gamepad/blob/main/store/privacy-policy.md`.
+Before publishing, replace **[your contact email]** in `store/privacy-policy.md` with a real address.
+
+## 3. Create your upload key (one time; keep it safe)
+Google signs the app for users; you sign uploads with your own **upload key**. In the project folder:
+```
+keytool -genkeypair -v -keystore phonepad-upload.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload
+```
+Choose a strong password. Then create `keystore.properties` next to `settings.gradle.kts`:
+```
+storeFile=phonepad-upload.jks
+storePassword=YOUR_PASSWORD
+keyAlias=upload
+keyPassword=YOUR_PASSWORD
+```
+Both files are git-ignored and never uploaded. **Back up `phonepad-upload.jks` and the password**
+(for example in a password manager). If you lose them, Google can reset the upload key, but it takes a few days.
+
+## 4. Build the app bundle
+```
+./gradlew bundleRelease
+```
+Result: `app/build/outputs/bundle/release/app-release.aab`. That's the file Google Play wants (not the APK).
+For every update, raise `versionCode` (and `versionName`) in `app/build.gradle.kts` first.
+
+## 5. Create the app in Play Console
+**Create app** → name `PhonePad – Touchpad & Gamepad`, default language English, **App**, **Free**, accept the declarations.
+Leave **Play App Signing** on (the default).
+
+## 6. Store listing
+**Grow users → Store presence → Main store listing:** paste the texts from `store/listing.md`, then upload:
+- App icon: `store/icon-512.png`
+- Feature graphic: `store/feature-graphic.png`
+- **Phone screenshots (at least 2):** on your phone, open PhonePad and take screenshots (power + volume down) of
+  1. the touchpad and keyboard, 2. the menu open, 3. a layout with on-screen buttons, 4. the Mouse & touchpad settings.
+  Landscape is fine. Close any personal notifications first.
+
+## 7. App content (Policy → App content)
+| Section | Answer |
+|---|---|
+| Privacy policy | the GitHub link from step 2 |
+| Ads | No ads |
+| App access | **All functionality is available without special access.** Add instructions for reviewers: *"PhonePad controls a computer running the free PhonePad Bridge (Windows/Steam Deck). Without a computer, reviewers can still use every screen: touchpad, keyboard, layouts, button editor, settings and effects. Setup: in the app, menu → Set up your PC."* |
+| Content rating | Fill in the questionnaire: category **Utility, Productivity, Communication, or Other**; answer **No** to violence, sexual content, language, controlled substances, gambling, and user-to-user communication or sharing within the app. Expected rating: Everyone / PEGI 3. |
+| Target audience | **13 and over** (it's not designed for children, which keeps it out of the stricter Families program) |
+| News app / COVID / Government / Financial / Health | No |
+| **Data safety** | see below |
+
+### Data safety answers
+- **Does your app collect or share any of the required user data types?** → **No.**
+  - Reasoning: input goes only from the phone to the user's own computer, on the user's own network, at the user's request.
+    Layouts and settings stay on the phone. There are no accounts, analytics, ads or crash reporting sent anywhere.
+    The camera image for QR scanning is processed on the device and never stored or sent.
+- Is all user data encrypted in transit? → Not applicable when no data is collected.
+- Do you provide a way for users to request deletion? → Not applicable (nothing is collected). Uninstalling removes everything.
+
+Read Google's definitions in the form as you go. If anything you add later sends data anywhere (crash reporting, analytics), these answers must change.
+
+## 8. Closed test (required for new personal accounts)
+1. **Test and release → Testing → Closed testing → Create track** (or use "Alpha").
+2. **Testers:** create an email list with your testers' Google account emails (or use a Google Group).
+3. **Create release** → upload `app-release.aab` → release notes (e.g. "First test release") → **Review and roll out**.
+4. Share the **opt-in link** from the Testers tab. Each tester opens it, taps **Become a tester**, then installs from Play.
+5. Keep at least 12 opted in for 14 days. Ask them to really use it, because Google asks about the test when you apply for production.
+
+## 9. Go live
+After 14 days: **Dashboard → Apply for production access**, answer the questions about your test, and wait for approval
+(often a few days). Then **Production → Create release**, using the same `.aab` or a newer one → roll out.
+New apps go through review, which can take a few days.
+
+---
+
+### Things worth knowing
+- **App ID:** the app is `io.github.sillycrap.phonepad`. It can't change after the first upload. The PhonePad you
+  installed earlier (`com.phonepad`) is treated as a different app; uninstall it once you install the Play version.
+- **Windows SmartScreen:** PhonePadBridge.exe isn't code-signed, so Windows may say "Windows protected your PC" the
+  first time (More info → Run anyway). A code-signing certificate removes that, but it costs money and is optional.
+- **Name check:** search Google Play for "PhonePad" before publishing. If another app already uses the name,
+  a different title avoids confusion (and possible trademark problems).
+- **Android 16:** the app targets API level 36, as Google Play requires for new apps and updates since 31 August 2026.

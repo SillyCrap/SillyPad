@@ -1,20 +1,40 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
 
+// Release signing: put your upload key's details in keystore.properties (never committed).
+// See store/PUBLISHING.md. Without the file, release builds are simply unsigned.
+val keystoreProps = Properties().apply {
+    rootProject.file("keystore.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+}
+
 android {
     namespace = "com.phonepad"
-    compileSdk = 35
+    compileSdk = 36
     defaultConfig {
-        applicationId = "com.phonepad"
+        // Unique ID on Google Play (can't change after the first upload).
+        applicationId = "io.github.sillycrap.phonepad"
         minSdk = 28          // BluetoothHidDevice requires Android 9+
-        targetSdk = 35
-        versionCode = 2
-        versionName = "1.1"
+        targetSdk = 36       // Google Play requires Android 16 (API 36) for new apps and updates
+        versionCode = 3
+        versionName = "1.2"
+    }
+    signingConfigs {
+        if (keystoreProps.isNotEmpty()) create("release") {
+            storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))
+            storePassword = keystoreProps.getProperty("storePassword")
+            keyAlias = keystoreProps.getProperty("keyAlias")
+            keyPassword = keystoreProps.getProperty("keyPassword")
+        }
     }
     buildTypes {
-        release { isMinifyEnabled = false }
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

@@ -7,3 +7,7 @@ local.properties
 __pycache__/
 *.pyc
 dist/
+# release signing secrets: never commit
+keystore.properties
+*.jks
+*.keystore

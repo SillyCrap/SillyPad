@@ -49,8 +49,8 @@ class EdgeHandle(
     fun place() {
         val p = parent as? View ?: return
         if (p.width == 0) return
-        x = if (side == 0) 0f else (p.width - width).toFloat()
-        y = yFrac.coerceIn(0f, 1f) * (p.height - height)
+        x = if (side == 0) p.paddingLeft.toFloat() else (p.width - p.paddingRight - width).toFloat()
+        y = p.paddingTop + yFrac.coerceIn(0f, 1f) * (p.height - p.paddingTop - p.paddingBottom - height)
     }
 
     override fun onDraw(canvas: Canvas) {

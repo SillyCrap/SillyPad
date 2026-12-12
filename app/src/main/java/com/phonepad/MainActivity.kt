@@ -87,7 +87,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             (getSystemService(Context.INPUT_SERVICE) as InputManager).registerInputDeviceListener(this, null)
             rebuild()
             ready = true
-            if (state.connectionMode == MODE_WIFI) net.begin(NetLink.Bridge.decode(state.lastBridge))
+            if (state.connectionMode == MODE_WIFI) { net.begin(NetLink.Bridge.decode(state.lastBridge)); maybeOfferSetup() }
             else requestBtPermissions()
             handleIncoming(intent)
         } catch (t: Throwable) {
@@ -220,8 +220,16 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         root.requestFocus()
         // Low latency: hand touch and controller events to us the instant they arrive,
         // instead of batching them until the next screen refresh.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             root.requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_JOYSTICK or InputDevice.SOURCE_CLASS_POINTER)
+            // Apps draw edge to edge (Android 15+): keep the click bars and keyboard clear of the camera cutout.
+            root.setOnApplyWindowInsetsListener { v, insets ->
+                val c = insets.getInsets(WindowInsets.Type.displayCutout())
+                v.setPadding(c.left, c.top, c.right, c.bottom)
+                insets
+            }
+        }
+        updateBackHandling()
     }
 
     /** Ask for the display's fastest refresh rate: most phones sample touch at the refresh rate. */
@@ -270,12 +278,14 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         panel.animate().translationX(0f).setDuration(160).start()
         scrim?.apply { alpha = 0f; visibility = View.VISIBLE; animate().alpha(1f).setDuration(160).start() }
         drawer = panel
+        updateBackHandling()
     }
 
     /** Close the drawer, then (optionally) run [then] once it's gone. */
     private fun closeDrawer(then: (() -> Unit)? = null) {
         val panel = drawer ?: run { then?.invoke(); return }
         drawer = null; statusView = null; padView = null
+        updateBackHandling()
         val w = panel.width.toFloat()
         scrim?.visibility = View.GONE
         panel.animate().translationX(if (state.handleSide == 0) -w else w).setDuration(140)
@@ -356,6 +366,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         item("▶  Test rumble") { testRumble() }
 
         section("SETTINGS")
+        item("📥  Set up your PC / Steam Deck (get PhonePad Bridge)…") { showPcSetup() }
         item("🖱  Mouse & touchpad: speed ${"%.1f".format(state.sensitivity)}x…") {
             Dialogs.mouseSettings(this, state, apply = { applyMouseSettings(touchpad) }, onDone = { save() })
         }
@@ -381,11 +392,38 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         return col
     }
 
+    // ---------- Back: closes the menu / leaves edit mode; otherwise leaves the app as usual ----------
+    // Android 13+ (and always on Android 16) uses OnBackInvokedCallback; it's registered only while
+    // there is something for Back to close, so Back keeps its normal meaning the rest of the time.
+
+    private var backCallback: android.window.OnBackInvokedCallback? = null
+
+    private fun handleBack(): Boolean {
+        when {
+            drawer != null -> closeDrawer()
+            editing -> { editing = false; rebuild() }
+            else -> return false
+        }
+        return true
+    }
+
+    private fun updateBackHandling() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val needed = drawer != null || editing
+        val d = onBackInvokedDispatcher
+        if (needed && backCallback == null) {
+            val cb = android.window.OnBackInvokedCallback { handleBack(); updateBackHandling() }
+            d.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb)
+            backCallback = cb
+        } else if (!needed) {
+            backCallback?.let { d.unregisterOnBackInvokedCallback(it) }
+            backCallback = null
+        }
+    }
+
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
-    override fun onBackPressed() {
-        if (drawer != null) closeDrawer()
-        else if (editing) { editing = false; rebuild() }
-        else super.onBackPressed()
+    override fun onBackPressed() {            // Android 12 and older
+        if (!handleBack()) super.onBackPressed()
     }
 
     // ============================================================ layouts
@@ -635,7 +673,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             val labels = found.map { b ->
                 "💻  ${b.name}  (${b.host})" + (if (net.connected && current?.id == b.id) "  ✓ connected" else "")
             } + listOf("🔄  Search again", "📶  Use it anywhere (hotspot / USB)…", "⌨  Enter the PC's address…",
-                       "📖  How to set up the PC / Steam Deck", "🩺  Connection diagnostics…",
+                       "📥  Set up your PC / Steam Deck (get PhonePad Bridge)…", "🩺  Connection diagnostics…",
                        "🔵  Use Bluetooth instead (phones that support it)", "⏏  Disconnect")
             AlertDialog.Builder(this)
                 .setTitle(if (found.isEmpty()) "No PC found yet" else "Connect to a PC (Wi-Fi)")
@@ -649,7 +687,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
                             val port = text.substringAfter(":", "").toIntOrNull() ?: NetLink.PORT
                             if (host.isNotEmpty()) net.connectTo(NetLink.Bridge(host, port, "", host))
                         }
-                        3 -> showBridgeSetup()
+                        3 -> showPcSetup()
                         4 -> showDiagnostics()
                         5 -> switchMode(MODE_BLUETOOTH)
                         else -> net.disconnect()
@@ -682,16 +720,77 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             .setNegativeButton("Close", null).show()
     }
 
-    private fun showBridgeSetup() {
-        AlertDialog.Builder(this).setTitle("Set up the PC side (once)")
-            .setMessage("Wi-Fi mode needs the free PhonePad Bridge on the computer. It's on the same GitHub Releases page as this app.\n\n" +
-                "Windows: double-click PhonePadBridge.exe once. It installs itself and starts with Windows from then on. " +
-                "Allow it in the firewall question. For the controller, also install the ViGEmBus driver.\n\n" +
-                "Steam Deck: in Desktop Mode, extract PhonePadBridge-SteamDeck and run: bash install.sh. " +
-                "After that it starts on every boot, straight into Gaming Mode.\n\n" +
-                "The first time this phone connects, approve it: Windows asks with a pop-up. " +
-                "The Steam Deck accepts new phones during the first 10 minutes after it starts.")
-            .setPositiveButton("OK", null).show()
+    // ---------- Set up your PC: hand PhonePad Bridge to the computer straight from the phone ----------
+
+    private var shareServer: BridgeShare.Server? = null
+
+    private fun showPcSetup() {
+        val pad = dp(20)
+        val status = TextView(this).apply { textSize = 13f; setPadding(0, dp(10), 0, 0) }
+        val addrs = TextView(this).apply {
+            textSize = 18f; typeface = Typeface.MONOSPACE; setTextIsSelectable(true); setPadding(0, dp(8), 0, 0)
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(pad, dp(4), pad, 0)
+            addView(TextView(context).apply {
+                text = "PhonePad needs the free PhonePad Bridge on your PC or Steam Deck. No cable needed:\n" +
+                    "1. Put the computer on the same network as this phone (Wi-Fi, this phone's hotspot, or USB tethering).\n" +
+                    "2. In the computer's web browser, type this address:"
+                textSize = 14f
+            })
+            addView(addrs)
+            addView(status)
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("Set up your PC / Steam Deck")
+            .setView(ScrollView(this).apply { addView(box) })
+            .setNeutralButton("Send link instead") { _, _ -> shareReleaseLink() }
+            .setNegativeButton("Close", null)
+            .setOnDismissListener { shareServer?.stop(); shareServer = null }
+            .create()
+        dialog.show()
+
+        fun serve(note: String?) {
+            val srv = shareServer ?: BridgeShare.Server(applicationContext).also { shareServer = it }
+            if (!srv.running && !srv.start()) { status.text = "Couldn't start sharing on this phone. Use \"Send link instead\"."; return }
+            val list = BridgeShare.addresses(srv.port)
+            addrs.text = if (list.isEmpty())
+                "(no network yet)"
+            else list.joinToString("\n") { (url, kind) -> "$url\n   ↳ $kind" }
+            status.text = if (list.isEmpty())
+                "This phone isn't on a network the computer can reach. Join the same Wi-Fi, or turn on the hotspot or USB tethering, then open this again."
+            else "Keep this screen open while the computer downloads. The page has the Windows download " +
+                "and a one-line install command for Steam Deck." + (note?.let { "\n($it)" } ?: "")
+        }
+
+        if (BridgeShare.haveFiles(this)) serve(null)          // show the address right away...
+        status.text = "Checking for the latest PhonePad Bridge…"
+        BridgeShare.fetch(this, force = false, progress = { status.text = it }) { ok, err ->   // ...and refresh in the background
+            if (!dialog.isShowing) return@fetch
+            if (ok) serve(if (err != null) "Couldn't check for updates, so sharing the copy saved earlier" else null)
+            else status.text = "Couldn't download PhonePad Bridge ($err). This phone needs internet once for this step, " +
+                "or tap \"Send link instead\" and download it on the computer."
+        }
+    }
+
+    private fun shareReleaseLink() {
+        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_SUBJECT, "PhonePad Bridge download")
+            .putExtra(Intent.EXTRA_TEXT, "PhonePad Bridge for Windows and Steam Deck (open this on the computer):\n" +
+                BridgeShare.RELEASES_PAGE), "Send the download link"))
+    }
+
+    /** First launch: offer to set up the computer side once. */
+    private fun maybeOfferSetup() {
+        if (state.setupOffered || state.lastBridge.isNotEmpty()) return
+        state.setupOffered = true; save()
+        root.postDelayed({
+            if (isFinishing || lastConnected) return@postDelayed
+            AlertDialog.Builder(this).setTitle("Welcome to PhonePad 🎮")
+                .setMessage("Your phone becomes a touchpad, keyboard and controller for your PC or Steam Deck.\n\n" +
+                    "The computer needs the free PhonePad Bridge. Set it up now? It takes about a minute, and PhonePad can hand it to the computer directly.")
+                .setPositiveButton("Set up my PC") { _, _ -> showPcSetup() }
+                .setNegativeButton("Later", null).show()
+        }, 1200)
     }
 
     private fun showConnectDialog() {
@@ -977,6 +1076,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     override fun onDestroy() {
         if (ready) {
             (getSystemService(Context.INPUT_SERVICE) as InputManager).unregisterInputDeviceListener(this)
+            shareServer?.stop()
             net.stop()
             hid.stop()
         }

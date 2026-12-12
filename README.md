@@ -243,6 +243,19 @@ It also works on any Linux PC: `sudo python3 bridge/linux/phonepad_bridge_linux.
 ## Color schemes
 **Drawer → Color scheme**: Midnight, Ocean, Ember, Forest, Neon, Light.
 
+## Publishing on Google Play
+Everything for the Play Store is in `store/`: the step-by-step guide (`PUBLISHING.md`), listing texts, privacy policy,
+Data safety answers, the 512×512 icon and the feature graphic.
+
+## Getting the Bridge onto a computer
+In PhonePad: menu → **Set up your PC / Steam Deck**. The phone downloads the latest PhonePad Bridge from this repo's
+GitHub Releases once, then shares it on your local network (Wi-Fi, hotspot or USB tethering). On the computer, type the
+address PhonePad shows into the browser:
+- **Windows:** download and run PhonePadBridge.exe.
+- **Steam Deck:** copy the one-line command from the page into Konsole.
+
+There's also **Send link instead**, to download from GitHub on the computer. This needs the repository to be public, with a release published.
+
 ## Build it yourself
 - **Phone app:** open this folder in [Android Studio](https://developer.android.com/studio) and press **Run ▶**, or run `./gradlew assembleDebug`.
 - **Bridge:** `pip install -r bridge/requirements.txt`, then `python bridge/phonepad_bridge.py`. Tests: `python bridge/test_bridge.py`.
@@ -294,5 +307,6 @@ For non-Steam games that only accept Xbox (XInput) controllers, add the game to 
 | `NetLink.kt` | Wi-Fi mode: finds PhonePad Bridge, sends input, receives rumble |
 | `bridge/phonepad_net.py` | Wi-Fi protocol shared by both bridges (discovery, approval, input) |
 | `bridge/phonepad_tray.py` | Windows taskbar icon, settings, game rules, DualShock 4 option |
+| `BridgeShare.kt` | Set up your PC: downloads the Bridge once and serves it to the computer's browser |
 | `Share.kt` | Layout codes and QR codes for sharing |
 | `MainActivity.kt` | Screen layout, the slide-out drawer, menus |
