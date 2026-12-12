@@ -92,6 +92,7 @@ jobs:
             SillyPad.apk
             SillyPadBridge.exe
             SillyPadBridge-SteamDeck.tar.gz
+          append_body: true        # keep the notes written on GitHub; add the download guide below them
           body: |
             **SillyPad.apk**: install on your Android phone (allow "install unknown apps" when asked).
             **SillyPadBridge.exe**: optional Windows helper for in-game rumble and Xbox-controller support.
