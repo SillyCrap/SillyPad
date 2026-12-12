@@ -359,17 +359,35 @@ class Bridge:
         if self.server is not None:
             self.server.send_rumble(large_motor, small_motor)        # Wi-Fi mode
 
+    def _warn_no_controller(self, detail=""):
+        """Tell the user once, without stopping input: the pop-up runs on its own thread."""
+        if self.warned_no_vigem:
+            return
+        self.warned_no_vigem = True
+        text = ("Keyboard and mouse work, but the controller needs the free ViGEmBus driver.\n\n"
+                "Install it from github.com/nefarius/ViGEmBus/releases, then restart your PC."
+                + (f"\n\n(details: {detail})" if detail else ""))
+        threading.Thread(target=message, args=(text,), kwargs={"error": True}, daemon=True).start()
+
     def ensure_pad(self):
-        if self.pad is None and self.vg is None:
-            if not self.warned_no_vigem:
-                self.warned_no_vigem = True
-                message("Keyboard and mouse work, but the controller needs the free ViGEmBus driver.\n\n"
-                        "Install it from github.com/nefarius/ViGEmBus/releases, then restart your PC.", error=True)
+        """Create the virtual controller if needed. Never raises: input keeps flowing even if
+        the controller driver is missing or broken."""
+        if self.pad is not None:
+            return True
+        if self.vg is None:
+            self._warn_no_controller()
             return False
-        if self.pad is None:
+        if self.warned_no_vigem:
+            return False                           # creating it already failed; don't retry per report
+        try:
             self.pad = self.vg.VDS4Gamepad() if self.pad_type == "ds4" else self.vg.VX360Gamepad()
             self.pad.register_notification(callback_function=self._on_rumble)
-            log("Virtual " + ("DualShock 4" if self.pad_type == "ds4" else "Xbox 360") + " controller created.")
+        except Exception as e:  # noqa: BLE001  (e.g. VIGEM_ERROR_BUS_NOT_FOUND)
+            self.pad = None
+            log(f"Couldn't create the virtual controller: {e!r}")
+            self._warn_no_controller(repr(e))
+            return False
+        log("Virtual " + ("DualShock 4" if self.pad_type == "ds4" else "Xbox 360") + " controller created.")
         return True
 
     def apply(self, s):
@@ -463,11 +481,22 @@ class Bridge:
                 return approve(phone_id, phone_name)
             finally:
                 self.awaiting_approval = None
-        try:
-            self.server = net.NetServer(name, trust, self.on_net_events, tracked_approve, log=log).start()
-        except OSError as e:
-            log(f"Wi-Fi mode couldn't start ({e}). Is another bridge already running?")
-            self.server = None
+        for attempt in (1, 2):
+            try:
+                self.server = net.NetServer(name, trust, self.on_net_events, tracked_approve, log=log).start()
+                return
+            except OSError as e:
+                self.server = None
+                if attempt == 1:
+                    log(f"Wi-Fi port busy ({e}); stopping any older bridge and retrying...")
+                    remove_legacy_bridge()          # the previously named bridge is the usual culprit
+                    time.sleep(1.5)
+                else:
+                    log(f"Wi-Fi mode couldn't start ({e}).")
+                    threading.Thread(target=message, daemon=True, kwargs={"error": True}, args=(
+                        f"Another program is using SillyPad's network port ({net.PORT}), so Wi-Fi mode is off.\n\n"
+                        "It's usually an older copy of the bridge. Restart your PC, or end it in Task Manager, "
+                        "then start SillyPad Bridge again.",)).start()
 
     def run(self):
         log("SillyPad Bridge - waiting for the phone (open SillyPad and connect it to this PC)...")

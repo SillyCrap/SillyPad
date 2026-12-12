@@ -30,6 +30,17 @@ class EdgeHandle(
     var connected = false
         set(v) { field = v; invalidate() }
 
+    /** Pulse gently to get noticed (until the menu has been opened once). */
+    var hint = false
+        set(v) { field = v; invalidate() }
+
+    /** Space kept free at each screen edge (e.g. for the scroll wheel). */
+    var insetLeft = 0
+    var insetRight = 0
+
+    /** Called after the handle moves, so a hint bubble can follow it. */
+    var onPlaced: (() -> Unit)? = null
+
     private val density = resources.displayMetrics.density
     private val slop = 8 * density
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -49,21 +60,37 @@ class EdgeHandle(
     fun place() {
         val p = parent as? View ?: return
         if (p.width == 0) return
-        x = if (side == 0) p.paddingLeft.toFloat() else (p.width - p.paddingRight - width).toFloat()
+        x = if (side == 0) (p.paddingLeft + insetLeft).toFloat() else (p.width - p.paddingRight - insetRight - width).toFloat()
         y = p.paddingTop + yFrac.coerceIn(0f, 1f) * (p.height - p.paddingTop - p.paddingBottom - height)
+        onPlaced?.invoke()
     }
 
     override fun onDraw(canvas: Canvas) {
-        val w = 6 * density
-        val inset = 10 * density
-        val left = if (side == 0) 3 * density else width - 3 * density - w
-        pill.set(left, inset, left + w, height - inset)
-        paint.color = when {
-            freeMove -> scheme.keyDown
-            connected -> scheme.accent
-            else -> (scheme.text and 0x00FFFFFF) or 0x66000000
+        val d = density
+        // A tab attached to the screen edge: rounded only on the side facing the screen.
+        val r = 12 * d
+        pill.set(if (side == 0) -r else 0f, 0f, if (side == 0) width.toFloat() else width + r, height.toFloat())
+        val pulse = if (hint) (0.5f + 0.5f * kotlin.math.sin(android.os.SystemClock.uptimeMillis() / 260.0).toFloat()) else 0f
+        paint.color = if (freeMove) scheme.keyDown else scheme.surface
+        paint.alpha = 235
+        canvas.drawRoundRect(pill, r, r, paint)
+        if (hint) {                                          // soft accent glow while it wants attention
+            paint.color = scheme.accent; paint.alpha = (60 + 120 * pulse).toInt()
+            canvas.drawRoundRect(pill, r, r, paint)
         }
-        canvas.drawRoundRect(pill, w / 2, w / 2, paint)
+        // ☰ glyph
+        paint.alpha = 255
+        paint.color = if (hint) scheme.text else scheme.accent
+        val cx = width / 2f + (if (side == 0) -1.5f * d else 1.5f * d)
+        val lw = 12 * d; val lh = 2.4f * d
+        for (i in -1..1) {
+            val cy = height / 2f - 4 * d + i * 5.5f * d
+            canvas.drawRoundRect(cx - lw / 2, cy - lh / 2, cx + lw / 2, cy + lh / 2, lh / 2, lh / 2, paint)
+        }
+        // Connection dot: green when a PC is connected
+        paint.color = if (connected) android.graphics.Color.rgb(70, 200, 110) else (scheme.text and 0x00FFFFFF) or 0x55000000
+        canvas.drawCircle(cx, height / 2f + 14 * d, 3.2f * d, paint)
+        if (hint) postInvalidateOnAnimation()
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {

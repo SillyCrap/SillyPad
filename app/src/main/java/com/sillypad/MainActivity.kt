@@ -53,6 +53,11 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     private var touchpad: TouchpadView? = null
     private var handle: EdgeHandle? = null
     private var effects: EffectsView? = null
+    private var wheel: ScrollWheelView? = null
+    private var menuHint: TextView? = null
+    // Camera cutout (from window insets): the scroll wheel lives in that strip.
+    private var cutout = android.graphics.Rect()
+    private var cutoutHoles: List<android.graphics.Rect> = emptyList()
     private var waitingLabel: TextView? = null
     private var scrim: View? = null
     private var drawer: View? = null
@@ -153,7 +158,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         window.decorView.setBackgroundColor(s.bg)
         statusView = null; padView = null; drawer = null
 
-        root = RootFrame(this).apply { setBackgroundColor(s.bg) }
+        root = RootFrame(this).apply { setBackgroundColor(s.bg); setPadding(0, cutout.top, 0, cutout.bottom) }
         root.preIme = { e -> reader.onKey(e) }
 
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -169,11 +174,26 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         val layer = ButtonLayer(this, router, s, p, onMoved = { save() }, onEditRequest = { editButton(it, false) })
         layer.editing = editing
         middle.addView(layer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply { setMargins(dp(90), 0, dp(90), 0) })
-        content.addView(middle, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        // Scroll wheel in the strip beside the camera cutout (left edge if there's no cutout).
+        val wheelLeft = !(cutout.right > 0 && cutout.left == 0)
+        val wheelW = maxOf(if (wheelLeft) cutout.left else cutout.right, dp(40))
+        val sw = ScrollWheelView(this, hid, s).also { it.scrollSpeed = state.scrollSpeed }
+        wheel = sw
+        val middleRow = LinearLayout(this).apply {
+            // A cutout on the other side too (rare): keep content clear of it.
+            setPadding(if (wheelLeft) 0 else cutout.left, 0, if (wheelLeft) cutout.right else 0, 0)
+        }
+        if (wheelLeft) middleRow.addView(sw, LinearLayout.LayoutParams(wheelW, MATCH_PARENT))
+        middleRow.addView(middle, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+        if (!wheelLeft) middleRow.addView(sw, LinearLayout.LayoutParams(wheelW, MATCH_PARENT))
+        content.addView(middleRow, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        sw.post { sw.hole = holeIn(sw) }
 
         keyboard = if (p.keyboard) KeyboardView(this, hid, s).also {
             val h = (resources.displayMetrics.heightPixels * 0.48f).toInt()
-            content.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, h).apply { setMargins(dp(4), 0, dp(4), dp(4)) })
+            content.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, h).apply {
+                setMargins(dp(4) + cutout.left, 0, dp(4) + cutout.right, dp(4))
+            })
         } else null
         root.addView(content, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
@@ -203,8 +223,22 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         handle = EdgeHandle(this, s, state.handleSide, state.handleY,
             onOpen = { openDrawer() },
             onMoved = { side, y -> state.handleSide = side; state.handleY = y; save() }
-        ).also { it.connected = lastConnected }
-        root.addView(handle, FrameLayout.LayoutParams(dp(26), dp(88)))
+        ).also {
+            it.connected = lastConnected
+            it.insetLeft = if (wheelLeft) wheelW else 0
+            it.insetRight = if (wheelLeft) 0 else wheelW
+            it.hint = !state.menuDiscovered
+        }
+        root.addView(handle, FrameLayout.LayoutParams(dp(32), dp(76)))
+        menuHint = if (state.menuDiscovered) null else TextView(this).apply {
+            text = "☰  Menu: tap here"
+            textSize = 13f; setTextColor(s.bg); typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            background = GradientDrawable().apply { setColor(s.accent); cornerRadius = dp(14).toFloat() }
+            elevation = dp(4).toFloat()
+            setOnClickListener { openDrawer() }
+        }.also { b -> root.addView(b, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT)) }
+        handle?.onPlaced = { placeMenuHint() }
 
         // Effects on top of everything (tap bubbles, rumble glow). Touches pass straight through.
         effects = EffectsView(this, s).also {
@@ -223,9 +257,14 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             root.requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_JOYSTICK or InputDevice.SOURCE_CLASS_POINTER)
             // Apps draw edge to edge (Android 15+): keep the click bars and keyboard clear of the camera cutout.
-            root.setOnApplyWindowInsetsListener { v, insets ->
+            root.setOnApplyWindowInsetsListener { _, insets ->
                 val c = insets.getInsets(WindowInsets.Type.displayCutout())
-                v.setPadding(c.left, c.top, c.right, c.bottom)
+                val rect = android.graphics.Rect(c.left, c.top, c.right, c.bottom)
+                val holes = insets.displayCutout?.boundingRects.orEmpty()
+                if (rect != cutout || holes != cutoutHoles) {       // e.g. the phone was flipped around
+                    cutout = rect; cutoutHoles = holes
+                    root.post { if (!isFinishing) rebuild() }
+                }
                 insets
             }
         }
@@ -279,6 +318,11 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         scrim?.apply { alpha = 0f; visibility = View.VISIBLE; animate().alpha(1f).setDuration(160).start() }
         drawer = panel
         updateBackHandling()
+        if (!state.menuDiscovered) {                     // they found the menu: stop hinting
+            state.menuDiscovered = true; save()
+            handle?.hint = false
+            menuHint?.let { (it.parent as? ViewGroup)?.removeView(it) }; menuHint = null
+        }
     }
 
     /** Close the drawer, then (optionally) run [then] once it's gone. */
@@ -536,11 +580,32 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
 
     // ============================================================ effects
 
+    /** The camera hole in [v]'s own coordinates, if it overlaps the view. */
+    private fun holeIn(v: View): android.graphics.RectF? {
+        val loc = IntArray(2); v.getLocationInWindow(loc)
+        for (h in cutoutHoles) {
+            val r = android.graphics.RectF(h); r.offset(-loc[0].toFloat(), -loc[1].toFloat())
+            if (r.right > 0 && r.left < v.width && r.bottom > 0 && r.top < v.height) return r
+        }
+        return null
+    }
+
+    /** Keeps the "Menu: tap here" bubble beside the handle. */
+    private fun placeMenuHint() {
+        val b = menuHint ?: return
+        val h = handle ?: return
+        b.post {
+            b.x = if (h.side == 1) h.x - b.width - dp(8) else h.x + h.width + dp(8)
+            b.y = h.y + (h.height - b.height) / 2f
+        }
+    }
+
     private fun applyMouseSettings(t: TouchpadView?) {
         t?.let {
             it.sensitivity = state.sensitivity; it.accel = state.accel
             it.scrollSpeed = state.scrollSpeed; it.naturalScroll = state.naturalScroll
         }
+        wheel?.scrollSpeed = state.scrollSpeed
         if (::router.isInitialized) router.sensitivity = state.stickSpeed
     }
 

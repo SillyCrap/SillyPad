@@ -33,7 +33,7 @@ DISCOVER = b"SILLYPAD_DISCOVER 1"
 ID_PING, ID_KEYBOARD, ID_MOUSE, ID_GAMEPAD, ID_RUMBLE = 0, 1, 2, 3, 4
 ID_SWITCH_LAYOUT, ID_LAYOUT_NAME, ID_LAYOUTS_CLEAR = 5, 6, 7
 REPORT_SIZES = {ID_KEYBOARD: 8, ID_MOUSE: 5, ID_GAMEPAD: 13}
-IDLE_TIMEOUT = 6.0
+IDLE_TIMEOUT = 10.0     # seconds of silence before giving up on a phone (Wi-Fi hiccups are shorter)
 
 # ----------------------------------------------------------------------------- keyboard tables
 
@@ -222,6 +222,8 @@ class NetServer:
         self.port, self.host = port, host
         self.client = None
         self.client_name = ""
+        self.drop_reason = ""
+        self.reported_errors = set()
         self.client_lock = threading.Lock()
         self.send_lock = threading.Lock()
         self.running = False
@@ -229,14 +231,24 @@ class NetServer:
 
     # --- lifecycle ---
     def start(self):
-        self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.udp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self.udp.bind((self.host, self.port))
+        """Binds the port exclusively: if another bridge already runs, this raises instead of
+        silently sharing the port (Windows' SO_REUSEADDR would let two bridges split the phone's traffic)."""
         self.tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self.tcp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self.tcp.bind((self.host, self.port))
-        self.port = self.tcp.getsockname()[1]
-        self.tcp.listen(2)
+        self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):                       # Windows
+                self.tcp.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                self.udp.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            else:                                                          # Linux: quick restarts only
+                self.tcp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            self.tcp.bind((self.host, self.port))
+            self.port = self.tcp.getsockname()[1]
+            self.udp.bind((self.host, self.port))
+            self.tcp.listen(2)
+        except OSError:
+            for sk in (self.tcp, self.udp):
+                sk.close()
+            raise
         self.running = True
         threading.Thread(target=self._discovery, daemon=True).start()
         threading.Thread(target=self._accept, daemon=True).start()
@@ -355,7 +367,7 @@ class NetServer:
         finally:
             rel = decoder.release_all()             # never leave a key or button held down
             if rel:
-                self.on_events(rel)
+                self._deliver(rel)
             was_current = self.client is sock
             self._drop_client(only=sock)
             try:
@@ -363,7 +375,9 @@ class NetServer:
             except OSError:
                 pass
             if was_current:
-                self.log("Phone disconnected (Wi-Fi). Waiting for it to come back...")
+                why = getattr(self, "drop_reason", "") or "connection lost"
+                self.log(f"Phone disconnected (Wi-Fi): {why}. Waiting for it to come back...")
+                self.drop_reason = ""
 
     def _serve(self, sock, decoder):
         reader = FrameReader()
@@ -378,12 +392,25 @@ class NetServer:
                 data = sock.recv(4096)
             except socket.timeout:
                 if time.monotonic() - last_rx > IDLE_TIMEOUT:
-                    return                           # phone vanished (Wi-Fi dropped, app killed)
+                    self.drop_reason = f"no signal from the phone for {IDLE_TIMEOUT:.0f} s (Wi-Fi dropped, or the app closed)"
+                    return
                 continue
             if not data:
+                self.drop_reason = "the phone closed the connection"
                 return
             last_rx = time.monotonic()
             for payload in reader.feed(data):
                 events = decoder.decode(payload)
                 if events:
-                    self.on_events(events)
+                    self._deliver(events)
+
+    def _deliver(self, events):
+        """Hand input to the bridge. A problem applying it (e.g. the controller driver missing)
+        must never cost the connection: log it once and keep going."""
+        try:
+            self.on_events(events)
+        except Exception as e:  # noqa: BLE001
+            key = type(e).__name__ + str(e)[:80]
+            if key not in self.reported_errors:
+                self.reported_errors.add(key)
+                self.log(f"Couldn't apply some input ({e!r}); the connection stays up.")

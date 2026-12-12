@@ -50,7 +50,7 @@ class NetLink(
     companion object {
         const val PORT = 47800
         private const val DISCOVER = "SILLYPAD_DISCOVER 1"
-        private const val IDLE_MS = 6000L
+        private const val IDLE_MS = 10_000L      // matches the bridge; short Wi-Fi hiccups don't disconnect
     }
 
     @Volatile var connected = false
@@ -92,13 +92,18 @@ class NetLink(
         net.post(loop)
     }
 
+    /** True after the user taps Disconnect: no automatic reconnecting until they pick a PC again. */
+    @Volatile private var userDisconnected = false
+
     fun connectTo(b: Bridge) {
+        userDisconnected = false
         target = b; failures = 0
         sock?.let { drop(it, null) }
         net.post { if (!connected) attempt() }
     }
 
     fun disconnect() {
+        userDisconnected = true
         target = null
         sock?.let { drop(it, "Disconnected") }
     }
@@ -128,6 +133,7 @@ class NetLink(
     }
 
     private fun attempt() {
+        if (connected || !running || userDisconnected) return
         val t = target
         if (t == null) {
             val found = discoverBlocking(1500)
@@ -262,6 +268,7 @@ class NetLink(
         releaseWifiLock()
         main.post { listener.onNetRumble(0f, 0f) }                 // stop any rumble in progress
         if (message != null) status(message, false)
+        if (running) net.postDelayed({ attempt() }, 400)           // reconnect right away, not in 3 s
     }
 
     /** Tells the PC our layout names (for its game rules). Safe to call from any thread. */

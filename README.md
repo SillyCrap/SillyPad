@@ -58,6 +58,8 @@ No menu bar takes up space. The whole screen is touchpad and keyboard, plus a sl
 ```
 
 ### The menu handle
+The **☰ tab** on the screen edge opens the menu. Its dot turns green while a PC is connected.
+Until you've opened the menu once, the tab pulses and shows a "Menu: tap here" bubble.
 - **Tap it, or swipe inward from it**, to slide out the menu drawer. Tap outside the drawer (or press Back) to close it.
 - **Drag it up or down** to move it along the edge.
 - **Long-press, then drag** to move it anywhere. It snaps to the nearest side.
@@ -70,6 +72,8 @@ The drawer holds everything: layout quick-swap, this layout's options, sharing, 
   Hold one and move on the pad to drag.
 - On the pad: **tap = left click**, **press and hold still = right click** (the phone buzzes).
 - Two-finger drag = scroll. Two-finger tap = right click. Three-finger tap = middle click.
+- **Scroll wheel** (the strip by the camera cutout, or the left edge on phones without one): drag to scroll,
+  **tap = wheel click** (middle click), **press and hold** = hold the wheel button for panning.
 
 ### Mouse & touchpad settings
 Menu → Settings → **Mouse & touchpad**. Every change applies **immediately**, and the settings window doesn't block the screen,

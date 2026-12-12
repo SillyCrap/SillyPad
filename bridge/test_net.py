@@ -207,6 +207,51 @@ def test_reconnecting_phone_replaces_old_connection():
         srv.stop()
 
 
+def test_input_errors_never_drop_the_connection():
+    """Regression: an exception while applying input (e.g. controller driver missing) used to
+    end the connection, so the phone kept disconnecting and reconnecting."""
+    calls = []
+
+    def flaky(ev):
+        calls.append(ev)
+        if any(e[0] == "pad" for e in ev):
+            raise RuntimeError("VIGEM_ERROR_BUS_NOT_FOUND")
+    trust = n.TrustStore(os.path.join(tempfile.mkdtemp(), "trust.json"))
+    trust.trust("phone1", "Test Phone")
+    logs = []
+    srv = n.NetServer("TestPC", trust, flaky, lambda *a: True, log=logs.append, port=0, host="127.0.0.1").start()
+    try:
+        p = Phone(srv.port)
+        assert p.line() == "OK TestPC"
+        for _ in range(5):
+            p.send(bytes([3]) + bytes(13))                        # gamepad reports that fail to apply
+        p.send(kb(0, 0x04))                                        # then a key press
+        assert wait_for(lambda: [("key", 0x04, True)] in calls)    # still delivered: connection survived
+        assert srv.connected
+        assert sum("Couldn't apply" in l for l in logs) == 1       # reported once, not per report
+    finally:
+        srv.stop()
+
+
+def test_second_bridge_cannot_share_the_port():
+    srv, *_ = make_server()
+    try:
+        port = srv.port
+        second = n.NetServer("Other", srv.trust, lambda e: None, lambda *a: True, log=lambda m: None,
+                             port=port, host="127.0.0.1")
+        try:
+            second.start()
+            raise AssertionError("a second bridge started on the same port")
+        except OSError:
+            pass
+        c = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)        # the first one still answers discovery
+        c.settimeout(2)
+        c.sendto(n.DISCOVER, ("127.0.0.1", port))
+        assert c.recv(256).split()[3].decode() == srv.trust.bridge_id
+    finally:
+        srv.stop()
+
+
 def test_trust_store_persists():
     path = os.path.join(tempfile.mkdtemp(), "t.json")
     t1 = n.TrustStore(path)
