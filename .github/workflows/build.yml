@@ -21,7 +21,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - uses: android-actions/setup-android@v3
+      # GitHub's Ubuntu runners include the Android SDK; Gradle fetches the Android 16 platform it needs.
       - uses: gradle/actions/setup-gradle@v4
       - name: Build APK
         run: |
