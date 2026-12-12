@@ -246,13 +246,13 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     private fun pill(label: String, onClick: () -> Unit) = TextView(this).apply {
         text = label; setTextColor(state.scheme.text); textSize = 14f; gravity = Gravity.CENTER
         setPadding(dp(14), dp(6), dp(14), dp(6))
-        background = GradientDrawable().apply { setColor(state.scheme.key); cornerRadius = dp(16).toFloat() }
+        background = GradientDrawable().apply { setColor(this@MainActivity.state.scheme.key); cornerRadius = dp(16).toFloat() }
         setOnClickListener { onClick() }
     }
 
     private fun editToolbar(p: Profile) = LinearLayout(this).apply {
         gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), dp(6), dp(6), dp(6))
-        background = GradientDrawable().apply { setColor(state.scheme.surface); cornerRadius = dp(20).toFloat() }
+        background = GradientDrawable().apply { setColor(this@MainActivity.state.scheme.surface); cornerRadius = dp(20).toFloat() }
         elevation = dp(6).toFloat()
         addView(TextView(context).apply {
             text = "Editing \"${p.name}\": drag to move · tap to change"; setTextColor(state.scheme.accent); textSize = 13f
