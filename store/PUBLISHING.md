@@ -22,27 +22,27 @@ The privacy policy also needs a public web address. Once the repo is public, use
 `https://github.com/SillyCrap/SillyPad/blob/main/store/privacy-policy.md`.
 Before publishing, replace **[your contact email]** in `store/privacy-policy.md` with a real address.
 
-## 3. Create your upload key (one time; keep it safe)
-Google signs the app for users; you sign uploads with your own **upload key**. In the project folder:
-```
-keytool -genkeypair -v -keystore sillypad-upload.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload
-```
-Choose a strong password. Then create `keystore.properties` next to `settings.gradle.kts`:
-```
-storeFile=sillypad-upload.jks
-storePassword=YOUR_PASSWORD
-keyAlias=upload
-keyPassword=YOUR_PASSWORD
-```
-Both files are git-ignored and never uploaded. **Back up `sillypad-upload.jks` and the password**
-(for example in a password manager). If you lose them, Google can reset the upload key, but it takes a few days.
+## 3. Upload key → GitHub secrets (one time)
+Google signs the app for users; you sign uploads with your own **upload key** (`sillypad-upload.jks`).
+Keep the key file and its password safe (password manager or private cloud folder). Every update needs the same key.
+If it's ever lost, Google can reset the upload key from Play Console (it takes a few days).
 
-## 4. Build the app bundle
-```
-./gradlew bundleRelease
-```
-Result: `app/build/outputs/bundle/release/app-release.aab`. That's the file Google Play wants (not the APK).
-For every update, raise `versionCode` (and `versionName`) in `app/build.gradle.kts` first.
+Let GitHub build with it:
+**github.com/SillyCrap/SillyPad → Settings → Secrets and variables → Actions → New repository secret**, twice:
+- `UPLOAD_KEYSTORE_PASSWORD`: the key's password
+- `UPLOAD_KEYSTORE_BASE64`: the key file as one line of base64 text
+  (to make it yourself: `base64 -w0 sillypad-upload.jks` on Linux/macOS, or
+  `[Convert]::ToBase64String([IO.File]::ReadAllBytes("sillypad-upload.jks"))` in PowerShell)
+
+## 4. Get the signed app bundle (.aab)
+**Actions → Build → Run workflow → Run workflow.** When it finishes, open the run → **Artifacts** →
+download **SillyPad-play-bundle** (a zip with `SillyPad-play.aab` inside). That's the file Google Play wants (not the APK).
+Every release tag (`v…`) builds one too.
+For every update, raise `versionCode` (and `versionName`) in `app/build.gradle.kts` first. Play rejects a repeated `versionCode`.
+
+To build it on your own computer instead: put the key next to `settings.gradle.kts`, create `keystore.properties`
+(`storeFile=sillypad-upload.jks`, `storePassword=…`, `keyAlias=upload`, `keyPassword=…`), and run `./gradlew bundleRelease`.
+Both files are git-ignored.
 
 ## 5. Create the app in Play Console
 **Create app** → name `SillyPad – Touchpad & Gamepad`, default language English, **App**, **Free**, accept the declarations.
