@@ -1,4 +1,4 @@
-package com.phonepad
+package com.sillypad
 
 import android.app.Activity
 import android.app.Application
@@ -20,7 +20,7 @@ import java.io.PrintWriter
 import java.io.StringWriter
 
 /**
- * If PhonePad ever crashes, the error is saved and shown on the next launch
+ * If SillyPad ever crashes, the error is saved and shown on the next launch
  * (with a Copy button) instead of the app just closing with no explanation.
  */
 object CrashReport {
@@ -29,7 +29,7 @@ object CrashReport {
     fun describe(t: Throwable, where: String): String {
         val sw = StringWriter()
         t.printStackTrace(PrintWriter(sw))
-        return "PhonePad crash ($where)\n" +
+        return "SillyPad crash ($where)\n" +
             "Phone: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n\n" +
             sw.toString()
     }
@@ -48,7 +48,7 @@ object CrashReport {
 }
 
 /** Catches crashes on any thread and saves them before the app closes. */
-class PhonePadApp : Application() {
+class SillyPadApp : Application() {
     override fun onCreate() {
         super.onCreate()
         val previous = Thread.getDefaultUncaughtExceptionHandler()
@@ -68,7 +68,7 @@ class CrashActivity : Activity() {
 
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad) }
         col.addView(TextView(this).apply {
-            this.text = "PhonePad hit an error"
+            this.text = "SillyPad hit an error"
             textSize = 20f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
         })
         col.addView(TextView(this).apply {
@@ -80,7 +80,7 @@ class CrashActivity : Activity() {
             this.text = "Copy"
             setOnClickListener {
                 (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
-                    .setPrimaryClip(ClipData.newPlainText("PhonePad crash", text))
+                    .setPrimaryClip(ClipData.newPlainText("SillyPad crash", text))
                 Toast.makeText(this@CrashActivity, "Copied", Toast.LENGTH_SHORT).show()
             }
         })

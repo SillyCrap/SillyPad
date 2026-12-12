@@ -5,8 +5,8 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(__file__))
-import phonepad_tray as t  # noqa: E402
-from phonepad_bridge import parse_gamepad  # noqa: E402
+import sillypad_tray as t  # noqa: E402
+from sillypad_bridge import parse_gamepad  # noqa: E402
 import struct  # noqa: E402
 
 
@@ -61,11 +61,11 @@ def test_ds4_buttons_dpad_sticks_triggers():
 
 
 def test_foreground_watcher_reports_changes_and_last_game():
-    seen, seq = [], iter(["game.exe", "game.exe", "explorer.exe", "PhonePadBridge.exe"])
+    seen, seq = [], iter(["game.exe", "game.exe", "explorer.exe", "SillyPadBridge.exe"])
     w = t.ForegroundWatcher(seen.append, get_exe=lambda: next(seq))
     for _ in range(4):
         w.poll()
-    assert seen == ["game.exe", "explorer.exe", "PhonePadBridge.exe"]
+    assert seen == ["game.exe", "explorer.exe", "SillyPadBridge.exe"]
     assert w.last_game == "game.exe"               # Windows' own UI and the bridge don't count
 
 

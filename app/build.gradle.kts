@@ -12,11 +12,11 @@ val keystoreProps = Properties().apply {
 }
 
 android {
-    namespace = "com.phonepad"
+    namespace = "com.sillypad"
     compileSdk = 36
     defaultConfig {
         // Unique ID on Google Play (can't change after the first upload).
-        applicationId = "io.github.sillycrap.phonepad"
+        applicationId = "io.github.sillycrap.sillypad"
         minSdk = 28          // BluetoothHidDevice requires Android 9+
         targetSdk = 36       // Google Play requires Android 16 (API 36) for new apps and updates
         versionCode = 3

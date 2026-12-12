@@ -1,4 +1,4 @@
-package com.phonepad
+package com.sillypad
 
 import android.view.InputDevice
 import android.view.KeyEvent

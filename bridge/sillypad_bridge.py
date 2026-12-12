@@ -1,14 +1,14 @@
 r"""
-PhonePad Bridge (Windows) - optional helper for real in-game rumble.
+SillyPad Bridge (Windows) - optional helper for real in-game rumble.
 
 Two ways the phone can connect
-  Wi-Fi mode (works with every phone): PhonePad finds this PC on your network; the bridge
+  Wi-Fi mode (works with every phone): SillyPad finds this PC on your network; the bridge
   creates the keyboard, mouse and Xbox controller. A new phone is approved once (pop-up).
   Bluetooth mode (phones that support it): the phone is a Bluetooth keyboard/mouse/gamepad
   and the bridge adds the Xbox controller + rumble on top.
 
 What it does
-  1. Finds the phone (PhonePad) over Wi-Fi or among your Bluetooth HID devices.
+  1. Finds the phone (SillyPad) over Wi-Fi or among your Bluetooth HID devices.
   2. Creates a virtual Xbox 360 controller (needs the free ViGEmBus driver) and
      mirrors the phone's gamepad into it, so every game sees a normal Xbox pad.
   3. When a game rumbles that Xbox pad, sends the rumble back to the phone,
@@ -20,16 +20,16 @@ Latency: the read loop blocks on the phone's input and forwards each report the
 moment it arrives (no polling interval, no batching).
 
 Starting with Windows
-  Double-click PhonePadBridge.exe once: it installs itself for your user, adds itself to
+  Double-click SillyPadBridge.exe once: it installs itself for your user, adds itself to
   Windows startup and runs silently in the background from then on (every sign-in).
   Nothing to configure, no console window, only one copy ever runs.
 
-Usage:  PhonePadBridge.exe              first run: install + start; afterwards: start (background)
-        PhonePadBridge.exe --uninstall  remove from startup and stop it
-        PhonePadBridge.exe --console    run in a console window with live output (troubleshooting)
-        PhonePadBridge.exe --list       write all HID devices to the log (troubleshooting)
-        PhonePadBridge.exe --no-rumble  don't send rumble to the phone
-Log file: %LOCALAPPDATA%\PhonePad\bridge.log
+Usage:  SillyPadBridge.exe              first run: install + start; afterwards: start (background)
+        SillyPadBridge.exe --uninstall  remove from startup and stop it
+        SillyPadBridge.exe --console    run in a console window with live output (troubleshooting)
+        SillyPadBridge.exe --list       write all HID devices to the log (troubleshooting)
+        SillyPadBridge.exe --no-rumble  don't send rumble to the phone
+Log file: %LOCALAPPDATA%\SillyPad\bridge.log
 """
 import argparse
 import os
@@ -41,17 +41,17 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import phonepad_net as net  # noqa: E402  (shared Wi-Fi protocol)
+import sillypad_net as net  # noqa: E402  (shared Wi-Fi protocol)
 
-VENDOR_PAGE, VENDOR_USAGE = 0xFF00, 0x0001     # PhonePad's rumble collection
-DESKTOP_PAGE, GAMEPAD_USAGE = 0x0001, 0x0005   # PhonePad's gamepad collection
+VENDOR_PAGE, VENDOR_USAGE = 0xFF00, 0x0001     # SillyPad's rumble collection
+DESKTOP_PAGE, GAMEPAD_USAGE = 0x0001, 0x0005   # SillyPad's gamepad collection
 ID_GAMEPAD, ID_RUMBLE = 3, 4
 
 # XInput (XUSB) button bits
 XB = dict(UP=0x0001, DOWN=0x0002, LEFT=0x0004, RIGHT=0x0008, START=0x0010, BACK=0x0020,
           L3=0x0040, R3=0x0080, LB=0x0100, RB=0x0200, GUIDE=0x0400, A=0x1000, B=0x2000, X=0x4000, Y=0x8000)
 
-# PhonePad HID button bit -> XInput bit (see HidDescriptor.kt / Pad.BIT in the app)
+# SillyPad HID button bit -> XInput bit (see HidDescriptor.kt / Pad.BIT in the app)
 HID_TO_XB = [XB["A"], XB["B"], XB["X"], XB["Y"], XB["LB"], XB["RB"], XB["BACK"], XB["START"],
              XB["L3"], XB["R3"], XB["GUIDE"]]
 
@@ -61,7 +61,7 @@ HAT_TO_XB = [XB["UP"], XB["UP"] | XB["RIGHT"], XB["RIGHT"], XB["DOWN"] | XB["RIG
 
 
 def parse_gamepad(report):
-    """PhonePad gamepad input report (with or without leading report ID) -> XInput state dict.
+    """SillyPad gamepad input report (with or without leading report ID) -> XInput state dict.
     Returns None if this isn't a gamepad report."""
     data = bytes(report)
     if len(data) == 14 and data[0] == ID_GAMEPAD:
@@ -89,14 +89,14 @@ def rumble_report(large, small):
 
 # ---------------------------------------------------------------------------------- logging & Windows integration
 
-APP_NAME = "PhonePadBridge"
+APP_NAME = "SillyPadBridge"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
 
 def app_dir():
     """Where the bridge installs itself (per user, no admin needed)."""
-    base = os.environ.get("PHONEPAD_HOME") or os.path.join(
-        os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "PhonePad")
+    base = os.environ.get("SILLYPAD_HOME") or os.path.join(
+        os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "SillyPad")
     os.makedirs(base, exist_ok=True)
     return base
 
@@ -105,7 +105,7 @@ _console = False
 
 
 def log(msg):
-    """Log to %LOCALAPPDATA%\\PhonePad\\bridge.log (and the console with --console). Keeps the file small."""
+    """Log to %LOCALAPPDATA%\\SillyPad\\bridge.log (and the console with --console). Keeps the file small."""
     line = time.strftime("%Y-%m-%d %H:%M:%S ") + msg
     if _console:
         print(line, flush=True)
@@ -119,7 +119,7 @@ def log(msg):
         pass
 
 
-def message(text, title="PhonePad Bridge", error=False):
+def message(text, title="SillyPad Bridge", error=False):
     """A Windows message box (the background exe has no console to print to)."""
     log(text)
     if sys.platform == "win32" and not _console:
@@ -166,8 +166,24 @@ def startup_entry(run_name=APP_NAME):
         return None
 
 
+# The app was called PhonePad before; remove that older bridge so it can't hold the network port.
+LEGACY_NAME = "PhonePadBridge"
+
+
+def remove_legacy_bridge():
+    if sys.platform != "win32":
+        return
+    try:
+        set_startup(False, run_name=LEGACY_NAME)
+    except OSError:
+        pass
+    subprocess.run(["taskkill", "/F", "/IM", LEGACY_NAME + ".exe"],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+
+
 def install_self():
     """Copy this exe into the app folder and register it to start with Windows."""
+    remove_legacy_bridge()
     src, dst = exe_path(), installed_path()
     if os.path.normcase(os.path.abspath(src)) != os.path.normcase(os.path.abspath(dst)):
         try:
@@ -189,7 +205,7 @@ def already_running(hold=True):
         return False
     import ctypes
     k32 = ctypes.windll.kernel32
-    h = k32.CreateMutexW(None, False, "Local\\PhonePadBridgeSingleInstance")
+    h = k32.CreateMutexW(None, False, "Local\\SillyPadBridgeSingleInstance")
     exists = k32.GetLastError() == 183   # ERROR_ALREADY_EXISTS
     if hold and not exists:
         _mutex = h
@@ -206,9 +222,9 @@ def stop_other_copies():
 
 # ---------------------------------------------------------------------------------- device discovery
 
-def find_phonepad(hid):
+def find_sillypad(hid):
     """Return (gamepad_path, rumble_path) for the connected phone, or (None, None).
-    Matches on PhonePad's unique vendor collection, then picks the gamepad collection
+    Matches on SillyPad's unique vendor collection, then picks the gamepad collection
     of the same Bluetooth device (same VID/PID/serial)."""
     devs = hid.enumerate()
     for v in devs:
@@ -320,7 +336,7 @@ class Bridge:
         self.lock = threading.Lock()
         self.last_rumble = None
         self.warned_no_vigem = False
-        self.pad_type = "x360"        # "x360" or "ds4" (see phonepad_tray.PAD_TYPES)
+        self.pad_type = "x360"        # "x360" or "ds4" (see sillypad_tray.PAD_TYPES)
         self.bt_connected = False
         self.awaiting_approval = None # name of a phone waiting for the user's OK
         self.phone_layouts = []       # the phone's layout names (Wi-Fi mode), for game rules
@@ -362,7 +378,7 @@ class Bridge:
                 return
             r = self.pad.report
             if self.pad_type == "ds4":
-                from phonepad_tray import xinput_to_ds4
+                from sillypad_tray import xinput_to_ds4
                 d = xinput_to_ds4(s)
                 to_c = lambda v: v - 256 if v > 127 else v     # report fields are signed bytes
                 r.wButtons, r.bSpecial = d["buttons"], d["special"]
@@ -454,12 +470,12 @@ class Bridge:
             self.server = None
 
     def run(self):
-        log("PhonePad Bridge - waiting for the phone (open PhonePad and connect it to this PC)...")
+        log("SillyPad Bridge - waiting for the phone (open SillyPad and connect it to this PC)...")
         while True:
             if self.hid is None:                 # no Bluetooth support library: Wi-Fi only
                 time.sleep(3600)
                 continue
-            gpath, rpath = find_phonepad(self.hid)
+            gpath, rpath = find_sillypad(self.hid)
             if not gpath:
                 time.sleep(2)
                 continue
@@ -469,7 +485,7 @@ class Bridge:
                 rdev = self.hid.device()
                 rdev.open_path(rpath)
             except OSError as e:
-                log(f"Found PhonePad but couldn't open it ({e}); retrying...")
+                log(f"Found SillyPad but couldn't open it ({e}); retrying...")
                 time.sleep(2)
                 continue
             with self.lock:
@@ -477,7 +493,7 @@ class Bridge:
             with self.pad_lock:
                 self.ensure_pad()
             self.bt_connected = True
-            log("Connected to PhonePad. Games now see an Xbox controller."
+            log("Connected to SillyPad. Games now see an Xbox controller."
                   + ("" if self.rumble_on else " (rumble off)"))
             try:
                 gdev.set_nonblocking(False)
@@ -511,8 +527,8 @@ def approve_phone(phone_id, phone_name):
     import ctypes
     flags = 0x4 | 0x20 | 0x40000 | 0x10000          # Yes/No, question icon, topmost, foreground
     answer = ctypes.windll.user32.MessageBoxW(
-        None, f"\"{phone_name}\" wants to control this PC with PhonePad (keyboard, mouse and controller).\n\n"
-              "Allow it? You'll only be asked once for this phone.", "PhonePad Bridge", flags)
+        None, f"\"{phone_name}\" wants to control this PC with SillyPad (keyboard, mouse and controller).\n\n"
+              "Allow it? You'll only be asked once for this phone.", "SillyPad Bridge", flags)
     return answer == 6                               # IDYES
 
 
@@ -542,7 +558,7 @@ def run_bridge(rumble):
     if sys.platform == "win32" and not _console:
         # Taskbar icon on the main thread; the bridge runs in the background.
         try:
-            import phonepad_tray as tray
+            import sillypad_tray as tray
             settings = tray.Settings(os.path.join(app_dir(), "settings.json"))
             b = Bridge(hid, vg, rumble=settings["rumble"] and rumble, inject=inject)
             b.pad_type = settings["pad_type"]
@@ -569,7 +585,7 @@ def run_bridge(rumble):
 
 def main():
     global _console
-    ap = argparse.ArgumentParser(description="PhonePad Bridge: Xbox controller + in-game rumble for PhonePad")
+    ap = argparse.ArgumentParser(description="SillyPad Bridge: Xbox controller + in-game rumble for SillyPad")
     ap.add_argument("--list", action="store_true", help="write HID devices to the log and exit")
     ap.add_argument("--no-rumble", action="store_true", help="don't send rumble to the phone")
     ap.add_argument("--console", action="store_true", help="show live output in a console window")
@@ -593,7 +609,7 @@ def main():
         if sys.platform == "win32":
             set_startup(False)
         stop_other_copies()
-        message("PhonePad Bridge was removed from startup and stopped.\n"
+        message("SillyPad Bridge was removed from startup and stopped.\n"
                 f"You can delete the folder {app_dir()} if you like.")
         return
 
@@ -607,19 +623,19 @@ def main():
             dst = install_self()
             subprocess.Popen(startup_command(dst), shell=False, close_fds=True,
                              creationflags=0x00000008 | 0x00000200)   # detached, own process group
-            message("PhonePad Bridge is installed and running in the background.\n\n"
+            message("SillyPad Bridge is installed and running in the background.\n\n"
                     "It now starts automatically whenever you sign in to Windows; there's nothing else to do.\n"
-                    "Connect PhonePad to this PC and games will see an Xbox controller.\n\n"
-                    "To remove it later: run PhonePadBridge.exe --uninstall")
+                    "Connect SillyPad to this PC and games will see an Xbox controller.\n\n"
+                    "To remove it later: run SillyPadBridge.exe --uninstall")
             return
 
     if already_running():
         if args.background:
-            log("Another PhonePad Bridge is already running; exiting.")
+            log("Another SillyPad Bridge is already running; exiting.")
         else:
-            message("PhonePad Bridge is already running in the background.")
+            message("SillyPad Bridge is already running in the background.")
         return
-    log("PhonePad Bridge started.")
+    log("SillyPad Bridge started.")
     run_bridge(rumble=not args.no_rumble)
 
 

@@ -1,4 +1,4 @@
-"""Tests for PhonePad Wi-Fi mode, over real local sockets (run: python3 bridge/test_net.py)."""
+"""Tests for SillyPad Wi-Fi mode, over real local sockets (run: python3 bridge/test_net.py)."""
 import os
 import socket
 import struct
@@ -8,7 +8,7 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(__file__))
-import phonepad_net as n  # noqa: E402
+import sillypad_net as n  # noqa: E402
 
 
 # ---- tables ----
@@ -90,7 +90,7 @@ def test_parse_hello():
 # ---- full round trip over real sockets ----
 
 class Phone:
-    """A fake PhonePad app."""
+    """A fake SillyPad app."""
     def __init__(self, port, phone_id="phone1", name="Test Phone"):
         self.s = socket.create_connection(("127.0.0.1", port), timeout=5)
         self.s.sendall(f"HELLO 1 {phone_id} {name}\n".encode())
@@ -149,7 +149,7 @@ def test_discovery_reply():
         c.settimeout(2)
         c.sendto(n.DISCOVER, ("127.0.0.1", srv.udp.getsockname()[1]))
         reply = c.recv(256).decode().split(" ", 4)
-        assert reply[:2] == ["PHONEPAD_BRIDGE", "1"] and int(reply[2]) == srv.port
+        assert reply[:2] == ["SILLYPAD_BRIDGE", "1"] and int(reply[2]) == srv.port
         assert reply[3] == srv.trust.bridge_id and reply[4] == "TestPC"
     finally:
         srv.stop()

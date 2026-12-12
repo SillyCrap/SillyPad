@@ -1,4 +1,4 @@
-package com.phonepad
+package com.sillypad
 
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -13,12 +13,12 @@ import java.util.zip.Deflater
 import java.util.zip.Inflater
 
 /**
- * Layout sharing. A layout becomes a short code:  PHONEPAD1:<compressed, base64url JSON>
+ * Layout sharing. A layout becomes a short code:  SILLYPAD1:<compressed, base64url JSON>
  * The same code is shown as a QR code, or sent as text (messages, email, Discord…).
  */
 object Share {
-    private const val PREFIX = "PHONEPAD1:"
-    private val FIND = Regex("PHONEPAD1:([A-Za-z0-9_-]+)")
+    private const val PREFIX = "SILLYPAD1:"
+    private val FIND = Regex("SILLYPAD1:([A-Za-z0-9_-]+)")
     private const val MAX_BYTES = 64 * 1024
 
     fun encode(p: Profile): String {

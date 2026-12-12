@@ -1,4 +1,4 @@
-package com.phonepad
+package com.sillypad
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -133,7 +133,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         when (code) {
             1 -> if (granted) hid.start() else onStatus("Bluetooth permission is required", false)
             2 -> if (granted) showFindPcs()
-                 else Toast.makeText(this, "PhonePad needs the Nearby devices permission to search for PCs", Toast.LENGTH_LONG).show()
+                 else Toast.makeText(this, "SillyPad needs the Nearby devices permission to search for PCs", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -314,7 +314,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             gravity = Gravity.CENTER_VERTICAL
             addView(ImageView(context).apply { setImageResource(R.mipmap.ic_launcher) }, LinearLayout.LayoutParams(dp(40), dp(40)))
             addView(TextView(context).apply {
-                text = "PhonePad"; setTextColor(s.text); textSize = 20f; typeface = Typeface.DEFAULT_BOLD
+                text = "SillyPad"; setTextColor(s.text); textSize = 20f; typeface = Typeface.DEFAULT_BOLD
                 setPadding(dp(10), 0, 0, 0)
             })
         })
@@ -366,7 +366,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         item("▶  Test rumble") { testRumble() }
 
         section("SETTINGS")
-        item("📥  Set up your PC / Steam Deck (get PhonePad Bridge)…") { showPcSetup() }
+        item("📥  Set up your PC / Steam Deck (get SillyPad Bridge)…") { showPcSetup() }
         item("🖱  Mouse & touchpad: speed ${"%.1f".format(state.sensitivity)}x…") {
             Dialogs.mouseSettings(this, state, apply = { applyMouseSettings(touchpad) }, onDone = { save() })
         }
@@ -475,7 +475,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             addView(img, FrameLayout.LayoutParams(size, size, Gravity.CENTER)); setPadding(0, dp(8), 0, 0)
         }
         AlertDialog.Builder(this).setTitle("Share \"${p.name}\"")
-            .setMessage("On the other phone, open PhonePad's menu → \"Scan a QR code to import\".")
+            .setMessage("On the other phone, open SillyPad's menu → \"Scan a QR code to import\".")
             .setView(box)
             .setPositiveButton("Close", null)
             .setNeutralButton("Send as text") { _, _ -> shareText(p) }
@@ -483,17 +483,17 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     }
 
     private fun shareText(p: Profile) {
-        val text = "PhonePad layout \"${p.name}\". Copy this whole message, then in PhonePad choose " +
-            "\"Import a pasted layout code\" (or share it straight to PhonePad):\n\n${Share.encode(p)}"
+        val text = "SillyPad layout \"${p.name}\". Copy this whole message, then in SillyPad choose " +
+            "\"Import a pasted layout code\" (or share it straight to SillyPad):\n\n${Share.encode(p)}"
         startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
-            .putExtra(Intent.EXTRA_SUBJECT, "PhonePad layout: ${p.name}")
+            .putExtra(Intent.EXTRA_SUBJECT, "SillyPad layout: ${p.name}")
             .putExtra(Intent.EXTRA_TEXT, text), "Send layout"))
     }
 
     private fun scanQr() {
         IntentIntegrator(this)
             .setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
-            .setPrompt("Point at a PhonePad layout QR code")
+            .setPrompt("Point at a SillyPad layout QR code")
             .setBeepEnabled(false)
             .initiateScan()
     }
@@ -508,10 +508,10 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     private fun pasteCode() {
         val clip = (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
         val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
-        Dialogs.askText(this, "Paste a layout code", if (text.contains("PHONEPAD1:")) text else "") { importCode(it) }
+        Dialogs.askText(this, "Paste a layout code", if (text.contains("SILLYPAD1:")) text else "") { importCode(it) }
     }
 
-    /** Text shared to PhonePad from another app (Messages, email, Discord…). */
+    /** Text shared to SillyPad from another app (Messages, email, Discord…). */
     private fun handleIncoming(intent: Intent?) {
         if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
             intent.getStringExtra(Intent.EXTRA_TEXT)?.let { root.post { importCode(it) } }
@@ -522,7 +522,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     private fun importCode(text: String) {
         val p = Share.decode(text)
         if (p == null) {
-            Toast.makeText(this, "That isn't a PhonePad layout code", Toast.LENGTH_LONG).show(); return
+            Toast.makeText(this, "That isn't a SillyPad layout code", Toast.LENGTH_LONG).show(); return
         }
         p.name = uniqueName(p.name)
         val remaps = (0 until Pad.COUNT).count { p.mapping[it] != Action.pad(it) }
@@ -664,16 +664,16 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         recreate()                                  // restart cleanly in the new mode
     }
 
-    /** Wi-Fi mode: find PhonePad Bridge on any network the phone is on and connect. */
+    /** Wi-Fi mode: find SillyPad Bridge on any network the phone is on and connect. */
     private fun showWifiConnect() {
-        Toast.makeText(this, "Searching for PhonePad Bridge…", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Searching for SillyPad Bridge…", Toast.LENGTH_SHORT).show()
         net.discover { found ->
             if (isFinishing) return@discover
             val current = net.target
             val labels = found.map { b ->
                 "💻  ${b.name}  (${b.host})" + (if (net.connected && current?.id == b.id) "  ✓ connected" else "")
             } + listOf("🔄  Search again", "📶  Use it anywhere (hotspot / USB)…", "⌨  Enter the PC's address…",
-                       "📥  Set up your PC / Steam Deck (get PhonePad Bridge)…", "🩺  Connection diagnostics…",
+                       "📥  Set up your PC / Steam Deck (get SillyPad Bridge)…", "🩺  Connection diagnostics…",
                        "🔵  Use Bluetooth instead (phones that support it)", "⏏  Disconnect")
             AlertDialog.Builder(this)
                 .setTitle(if (found.isEmpty()) "No PC found yet" else "Connect to a PC (Wi-Fi)")
@@ -682,7 +682,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
                         in Int.MIN_VALUE..-1 -> net.connectTo(found[i])
                         0 -> showWifiConnect()
                         1 -> showAnywhereHelp()
-                        2 -> Dialogs.askText(this, "PC address (shown in PhonePad Bridge's log)", "") { text ->
+                        2 -> Dialogs.askText(this, "PC address (shown in SillyPad Bridge's log)", "") { text ->
                             val host = text.substringBefore(":").trim()
                             val port = text.substringAfter(":", "").toIntOrNull() ?: NetLink.PORT
                             if (host.isNotEmpty()) net.connectTo(NetLink.Bridge(host, port, "", host))
@@ -704,23 +704,23 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     }
 
     private fun showAnywhereHelp() {
-        AlertDialog.Builder(this).setTitle("Use PhonePad anywhere")
+        AlertDialog.Builder(this).setTitle("Use SillyPad anywhere")
             .setMessage("No router or internet needed. Your input never leaves the phone and PC, so it uses no mobile data.\n\n" +
                 "Phone hotspot (wireless):\n" +
                 "1. Turn on this phone's hotspot.\n" +
                 "2. Connect the PC / Steam Deck to the hotspot's Wi-Fi.\n" +
-                "3. PhonePad finds it by itself.\n\n" +
+                "3. SillyPad finds it by itself.\n\n" +
                 "USB cable (lowest latency):\n" +
                 "1. Plug the phone into the PC.\n" +
                 "2. Turn on USB tethering (same settings page as the hotspot).\n" +
-                "3. PhonePad finds it by itself.\n\n" +
-                "Windows: if a firewall question appears for PhonePad Bridge, allow it on Public networks too " +
+                "3. SillyPad finds it by itself.\n\n" +
+                "Windows: if a firewall question appears for SillyPad Bridge, allow it on Public networks too " +
                 "(hotspots usually count as public).")
             .setPositiveButton("Open hotspot settings") { _, _ -> openHotspotSettings() }
             .setNegativeButton("Close", null).show()
     }
 
-    // ---------- Set up your PC: hand PhonePad Bridge to the computer straight from the phone ----------
+    // ---------- Set up your PC: hand SillyPad Bridge to the computer straight from the phone ----------
 
     private var shareServer: BridgeShare.Server? = null
 
@@ -733,7 +733,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(pad, dp(4), pad, 0)
             addView(TextView(context).apply {
-                text = "PhonePad needs the free PhonePad Bridge on your PC or Steam Deck. No cable needed:\n" +
+                text = "SillyPad needs the free SillyPad Bridge on your PC or Steam Deck. No cable needed:\n" +
                     "1. Put the computer on the same network as this phone (Wi-Fi, this phone's hotspot, or USB tethering).\n" +
                     "2. In the computer's web browser, type this address:"
                 textSize = 14f
@@ -763,19 +763,19 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         }
 
         if (BridgeShare.haveFiles(this)) serve(null)          // show the address right away...
-        status.text = "Checking for the latest PhonePad Bridge…"
+        status.text = "Checking for the latest SillyPad Bridge…"
         BridgeShare.fetch(this, force = false, progress = { status.text = it }) { ok, err ->   // ...and refresh in the background
             if (!dialog.isShowing) return@fetch
             if (ok) serve(if (err != null) "Couldn't check for updates, so sharing the copy saved earlier" else null)
-            else status.text = "Couldn't download PhonePad Bridge ($err). This phone needs internet once for this step, " +
+            else status.text = "Couldn't download SillyPad Bridge ($err). This phone needs internet once for this step, " +
                 "or tap \"Send link instead\" and download it on the computer."
         }
     }
 
     private fun shareReleaseLink() {
         startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
-            .putExtra(Intent.EXTRA_SUBJECT, "PhonePad Bridge download")
-            .putExtra(Intent.EXTRA_TEXT, "PhonePad Bridge for Windows and Steam Deck (open this on the computer):\n" +
+            .putExtra(Intent.EXTRA_SUBJECT, "SillyPad Bridge download")
+            .putExtra(Intent.EXTRA_TEXT, "SillyPad Bridge for Windows and Steam Deck (open this on the computer):\n" +
                 BridgeShare.RELEASES_PAGE), "Send the download link"))
     }
 
@@ -785,9 +785,9 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         state.setupOffered = true; save()
         root.postDelayed({
             if (isFinishing || lastConnected) return@postDelayed
-            AlertDialog.Builder(this).setTitle("Welcome to PhonePad 🎮")
+            AlertDialog.Builder(this).setTitle("Welcome to SillyPad 🎮")
                 .setMessage("Your phone becomes a touchpad, keyboard and controller for your PC or Steam Deck.\n\n" +
-                    "The computer needs the free PhonePad Bridge. Set it up now? It takes about a minute, and PhonePad can hand it to the computer directly.")
+                    "The computer needs the free SillyPad Bridge. Set it up now? It takes about a minute, and SillyPad can hand it to the computer directly.")
                 .setPositiveButton("Set up my PC") { _, _ -> showPcSetup() }
                 .setNegativeButton("Later", null).show()
         }, 1200)
@@ -821,7 +821,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
             .putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300))
         AlertDialog.Builder(this).setTitle("Pair from the PC")
-            .setMessage("Keep PhonePad open while you pair. That's how the PC learns the phone is a keyboard, mouse and controller.\n\n" +
+            .setMessage("Keep SillyPad open while you pair. That's how the PC learns the phone is a keyboard, mouse and controller.\n\n" +
                 "Windows: Settings → Bluetooth & devices → Add device → Bluetooth → pick this phone, then confirm the code on both.\n" +
                 "Steam Deck: Settings → Bluetooth → pick this phone.\n\n" +
                 "Was this phone paired with the PC before? Remove it on the PC first, or the PC will keep treating it as a phone.")
@@ -834,10 +834,10 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         val pc = pcName ?: "your PC"
         AlertDialog.Builder(this).setTitle(if (pcName != null) "Couldn't connect to $pc" else "PC sees the phone as a phone")
             .setMessage("The PC remembers this phone as a phone, not as a keyboard, mouse and controller. " +
-                "That happens when they were paired while PhonePad wasn't open. Pair them again:\n\n" +
+                "That happens when they were paired while SillyPad wasn't open. Pair them again:\n\n" +
                 "1. On the PC: Settings → Bluetooth & devices → this phone → ⋯ → Remove device.\n" +
                 "2. On this phone: Bluetooth settings → $pc → Forget / Unpair.\n" +
-                "3. With PhonePad open: menu → Connect to PC → Find PCs nearby → tap $pc " +
+                "3. With SillyPad open: menu → Connect to PC → Find PCs nearby → tap $pc " +
                 "(or pair from the PC). Accept the code on both.\n\n" +
                 "Still only a phone on Windows? Control Panel → Devices and Printers → right-click the phone → " +
                 "Properties → Services → tick \"Drivers for keyboard, mice, etc. (HID)\".")
@@ -881,7 +881,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(4), dp(20), 0)
             addView(TextView(context).apply {
-                text = "Keep PhonePad open. On Windows, open Settings → Bluetooth & devices so the PC can be found."
+                text = "Keep SillyPad open. On Windows, open Settings → Bluetooth & devices so the PC can be found."
                 textSize = 13f
             })
             addView(list, LinearLayout.LayoutParams(MATCH_PARENT, dp(220)))
@@ -908,7 +908,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         }.ifEmpty { "  (none)" }
         val history = synchronized(hid.history) { hid.history.joinToString("\n") { "  $it" } }.ifEmpty { "  (none)" }
         return buildString {
-            appendLine("PhonePad connection diagnostics")
+            appendLine("SillyPad connection diagnostics")
             appendLine("Phone: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
             appendLine("Mode: ${if (state.connectionMode == MODE_WIFI) "Wi-Fi" else "Bluetooth"}")
             if (state.connectionMode == MODE_WIFI) {
@@ -942,7 +942,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             .setView(ScrollView(this).apply { addView(tv) })
             .setPositiveButton("Copy") { _, _ ->
                 (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
-                    .setPrimaryClip(android.content.ClipData.newPlainText("PhonePad diagnostics", text))
+                    .setPrimaryClip(android.content.ClipData.newPlainText("SillyPad diagnostics", text))
                 Toast.makeText(this, "Copied: paste it to Claude", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Close", null).show()
@@ -979,7 +979,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         if (text.startsWith("This phone doesn't allow") && !warnedUnsupported && !isFinishing) {
             warnedUnsupported = true
             AlertDialog.Builder(this).setTitle("Bluetooth keyboard/mouse mode blocked")
-                .setMessage("$text\n\nPhonePad turns your phone into a Bluetooth keyboard, mouse and gamepad, " +
+                .setMessage("$text\n\nSillyPad turns your phone into a Bluetooth keyboard, mouse and gamepad, " +
                     "and your phone's software doesn't allow that. The touchpad and keyboard will open, " +
                     "but the PC won't receive anything.")
                 .setPositiveButton("OK", null).show()

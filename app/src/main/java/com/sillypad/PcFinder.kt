@@ -1,4 +1,4 @@
-package com.phonepad
+package com.sillypad
 
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
@@ -13,7 +13,7 @@ import android.os.Build
 
 /**
  * Finds nearby computers from the phone and pairs with the one you pick, then connects
- * PhonePad to it. (The other way, pairing from the PC's Bluetooth settings, also works.)
+ * SillyPad to it. (The other way, pairing from the PC's Bluetooth settings, also works.)
  */
 @SuppressLint("MissingPermission")   // permissions are requested before start()
 class PcFinder(

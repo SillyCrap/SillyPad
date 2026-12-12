@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-PhonePad Bridge for Linux and Steam Deck (no extra packages needed).
+SillyPad Bridge for Linux and Steam Deck (no extra packages needed).
 
 What it does
-  1. Finds the phone (PhonePad) among the Bluetooth HID devices.
+  1. Finds the phone (SillyPad) among the Bluetooth HID devices.
   2. Creates a virtual Xbox 360 controller and mirrors the phone's gamepad into it,
      so Steam sees a real Xbox pad: Steam button, chords (Steam+A, Steam+X…), everything.
   3. Hides the phone's own generic gamepad from games, so there's no double input.
@@ -15,8 +15,8 @@ Latency: one select() loop that forwards each report the instant it arrives.
 Needs root (or access to /dev/uinput and /dev/hidraw*). The installer sets it up as a
 system service so it runs automatically, including in Steam Deck Gaming Mode.
 
-Usage:  sudo python3 phonepad_bridge_linux.py          run
-        sudo python3 phonepad_bridge_linux.py --list   show what it detects
+Usage:  sudo python3 sillypad_bridge_linux.py          run
+        sudo python3 sillypad_bridge_linux.py --list   show what it detects
 """
 import argparse
 import errno
@@ -32,7 +32,7 @@ import time
 
 _here = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [_here, os.path.dirname(_here)]   # installed: same folder; in the repo: bridge/
-import phonepad_net as net  # noqa: E402  (shared Wi-Fi protocol; installed next to this file)
+import sillypad_net as net  # noqa: E402  (shared Wi-Fi protocol; installed next to this file)
 
 # ----------------------------------------------------------------------------- kernel constants
 
@@ -73,7 +73,7 @@ BTN_MODE, BTN_THUMBL, BTN_THUMBR = 0x13C, 0x13D, 0x13E
 ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ = 0x00, 0x01, 0x02, 0x03, 0x04, 0x05
 ABS_HAT0X, ABS_HAT0Y = 0x10, 0x11
 
-# PhonePad HID button bit -> Linux key (see HidDescriptor.kt / Pad.BIT in the app)
+# SillyPad HID button bit -> Linux key (see HidDescriptor.kt / Pad.BIT in the app)
 HID_BUTTONS = [BTN_A, BTN_B, BTN_X, BTN_Y, BTN_TL, BTN_TR, BTN_SELECT, BTN_START,
                BTN_THUMBL, BTN_THUMBR, BTN_MODE]
 # Hat (0 = up, clockwise, 8 = centered) -> (x, y)
@@ -86,14 +86,14 @@ AXES = {ABS_X: STICK, ABS_Y: STICK, ABS_RX: STICK, ABS_RY: STICK,
         ABS_Z: TRIGGER, ABS_RZ: TRIGGER, ABS_HAT0X: DPAD, ABS_HAT0Y: DPAD}
 
 ID_GAMEPAD, ID_RUMBLE = 3, 4
-# PhonePad's rumble collection; it only exists on PhonePad, so it identifies the phone.
-PHONEPAD_SIGNATURE = bytes([0x06, 0x00, 0xFF, 0x09, 0x01, 0xA1, 0x01, 0x85, ID_RUMBLE])
+# SillyPad's rumble collection; it only exists on SillyPad, so it identifies the phone.
+SILLYPAD_SIGNATURE = bytes([0x06, 0x00, 0xFF, 0x09, 0x01, 0xA1, 0x01, 0x85, ID_RUMBLE])
 
 
 # ----------------------------------------------------------------------------- pure logic (tested)
 
 def parse_gamepad(report):
-    """PhonePad gamepad report (leading report ID 3) -> {(type, code): value}, or None."""
+    """SillyPad gamepad report (leading report ID 3) -> {(type, code): value}, or None."""
     data = bytes(report)
     if len(data) < 14 or data[0] != ID_GAMEPAD:
         return None
@@ -116,7 +116,7 @@ def neutral_state():
 
 
 def rumble_report(strong, weak):
-    """Kernel rumble magnitudes (0-65535) -> PhonePad output report [4, big, small]."""
+    """Kernel rumble magnitudes (0-65535) -> SillyPad output report [4, big, small]."""
     return bytes([ID_RUMBLE, max(0, min(255, strong >> 8)), max(0, min(255, weak >> 8))])
 
 
@@ -138,7 +138,7 @@ def find_phone(sys_root="/sys/class/hidraw"):
     for d in sorted(glob.glob(os.path.join(sys_root, "hidraw*"))):
         try:
             with open(os.path.join(d, "device", "report_descriptor"), "rb") as f:
-                if PHONEPAD_SIGNATURE in f.read():
+                if SILLYPAD_SIGNATURE in f.read():
                     return "/dev/" + os.path.basename(d), d
         except OSError:
             continue
@@ -291,7 +291,7 @@ class VirtualKeyboardMouse:
             self.ioctl(self.fd, UI_SET_KEYBIT, code)
         for rel in (REL_X, REL_Y, REL_WHEEL, REL_HWHEEL):
             self.ioctl(self.fd, _IOW("U", 102, 4), rel)       # UI_SET_RELBIT
-        dev = struct.pack(USER_DEV_FMT, b"PhonePad Keyboard and Mouse", 0x06, 0x1209, 0x5050, 1, 0,
+        dev = struct.pack(USER_DEV_FMT, b"SillyPad Keyboard and Mouse", 0x06, 0x1209, 0x5050, 1, 0,
                           *([0] * 256))                       # BUS_VIRTUAL
         os.write(self.fd, dev)
         self.ioctl(self.fd, UI_DEV_CREATE)
@@ -366,8 +366,8 @@ PAIRING_WINDOW = 600   # seconds after the bridge starts during which a new phon
 
 def trust_path():
     if os.geteuid() == 0:
-        return "/var/lib/phonepad/phones.json"
-    return os.path.join(os.path.expanduser("~"), ".local", "share", "phonepad", "phones.json")
+        return "/var/lib/sillypad/phones.json"
+    return os.path.join(os.path.expanduser("~"), ".local", "share", "sillypad", "phones.json")
 
 
 def run(rumble_on=True, wifi=True):
@@ -421,7 +421,7 @@ def run(rumble_on=True, wifi=True):
             server[0] = net.NetServer(name, net.TrustStore(trust_path()), on_events, approve, log=log).start()
         except OSError as e:
             log(f"Wi-Fi mode couldn't start ({e}).")
-    log("Waiting for PhonePad (Wi-Fi, or Bluetooth if the phone supports it)...")
+    log("Waiting for SillyPad (Wi-Fi, or Bluetooth if the phone supports it)...")
 
     grabbed = []
 
@@ -457,7 +457,7 @@ def run(rumble_on=True, wifi=True):
                             except OSError:
                                 pass
                         trust_phone(phone_bluetooth_address(sysdir))   # auto-reconnect after reboots
-                        log(f"Connected to PhonePad over Bluetooth ({path}).")
+                        log(f"Connected to SillyPad over Bluetooth ({path}).")
                     except OSError:
                         bt["fd"] = None
 
@@ -497,7 +497,7 @@ def run(rumble_on=True, wifi=True):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="PhonePad Bridge for Linux / Steam Deck")
+    ap = argparse.ArgumentParser(description="SillyPad Bridge for Linux / Steam Deck")
     ap.add_argument("--list", action="store_true", help="show the detected phone and exit")
     ap.add_argument("--no-rumble", action="store_true", help="don't send rumble to the phone")
     ap.add_argument("--no-wifi", action="store_true", help="Bluetooth mode only (no Wi-Fi server)")
@@ -505,9 +505,9 @@ def main():
     if args.list:
         path, sysdir = find_phone()
         if not path:
-            log("PhonePad not found. Is the phone connected to this computer over Bluetooth?")
+            log("SillyPad not found. Is the phone connected to this computer over Bluetooth?")
         else:
-            log(f"PhonePad: {path} ({sysdir})")
+            log(f"SillyPad: {path} ({sysdir})")
             for n in phone_gamepad_event_nodes(sysdir):
                 log(f"  phone gamepad input (hidden from games while bridging): {n}")
         return

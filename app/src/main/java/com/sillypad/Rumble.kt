@@ -1,4 +1,4 @@
-package com.phonepad
+package com.sillypad
 
 import android.content.Context
 import android.os.Build

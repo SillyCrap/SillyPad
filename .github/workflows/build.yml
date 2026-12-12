@@ -27,11 +27,11 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk PhonePad.apk
+          cp app/build/outputs/apk/debug/app-debug.apk SillyPad.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: PhonePad-apk
-          path: PhonePad.apk
+          name: SillyPad-apk
+          path: SillyPad.apk
 
   bridge:
     runs-on: windows-latest
@@ -51,14 +51,14 @@ jobs:
           pip install -r bridge/requirements.txt
           python bridge/test_windows_startup.py
           python bridge/test_tray.py
-      - name: Build PhonePadBridge.exe
+      - name: Build SillyPadBridge.exe
         run: |
           pip install -r bridge/requirements.txt pyinstaller
-          pyinstaller --onefile --noconsole --name PhonePadBridge --icon bridge/phonepad.ico --collect-all vgamepad --hidden-import pystray._win32 --paths bridge bridge/phonepad_bridge.py
+          pyinstaller --onefile --noconsole --name SillyPadBridge --icon bridge/sillypad.ico --collect-all vgamepad --hidden-import pystray._win32 --paths bridge bridge/sillypad_bridge.py
       - uses: actions/upload-artifact@v4
         with:
-          name: PhonePadBridge-windows
-          path: dist/PhonePadBridge.exe
+          name: SillyPadBridge-windows
+          path: dist/SillyPadBridge.exe
 
   bridge-linux:
     runs-on: ubuntu-latest
@@ -70,13 +70,13 @@ jobs:
           python3 bridge/test_net.py
       - name: Package for Steam Deck / Linux
         run: |
-          mkdir -p PhonePadBridge-SteamDeck
-          cp bridge/linux/phonepad_bridge_linux.py bridge/phonepad_net.py bridge/linux/install.sh bridge/linux/uninstall.sh PhonePadBridge-SteamDeck/
-          tar czf PhonePadBridge-SteamDeck.tar.gz PhonePadBridge-SteamDeck
+          mkdir -p SillyPadBridge-SteamDeck
+          cp bridge/linux/sillypad_bridge_linux.py bridge/sillypad_net.py bridge/linux/install.sh bridge/linux/uninstall.sh SillyPadBridge-SteamDeck/
+          tar czf SillyPadBridge-SteamDeck.tar.gz SillyPadBridge-SteamDeck
       - uses: actions/upload-artifact@v4
         with:
-          name: PhonePadBridge-SteamDeck
-          path: PhonePadBridge-SteamDeck.tar.gz
+          name: SillyPadBridge-SteamDeck
+          path: SillyPadBridge-SteamDeck.tar.gz
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -89,11 +89,11 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           files: |
-            PhonePad.apk
-            PhonePadBridge.exe
-            PhonePadBridge-SteamDeck.tar.gz
+            SillyPad.apk
+            SillyPadBridge.exe
+            SillyPadBridge-SteamDeck.tar.gz
           body: |
-            **PhonePad.apk**: install on your Android phone (allow "install unknown apps" when asked).
-            **PhonePadBridge.exe**: optional Windows helper for in-game rumble and Xbox-controller support.
+            **SillyPad.apk**: install on your Android phone (allow "install unknown apps" when asked).
+            **SillyPadBridge.exe**: optional Windows helper for in-game rumble and Xbox-controller support.
             It needs the free [ViGEmBus driver](https://github.com/nefarius/ViGEmBus/releases).
-            **PhonePadBridge-SteamDeck.tar.gz**: the same for Steam Deck / Linux. Extract it and run `bash install.sh`.
+            **SillyPadBridge-SteamDeck.tar.gz**: the same for Steam Deck / Linux. Extract it and run `bash install.sh`.

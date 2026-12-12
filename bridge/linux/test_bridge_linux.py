@@ -5,7 +5,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(__file__))
-import phonepad_bridge_linux as b  # noqa: E402
+import sillypad_bridge_linux as b  # noqa: E402
 
 
 def report(buttons=0, hat=8, lx=0, ly=0, rx=0, ry=0, lt=0, rt=0):
@@ -77,7 +77,7 @@ def make_sysfs(root, name, descriptor, inputs):
 def test_find_phone_and_its_gamepad_node():
     with tempfile.TemporaryDirectory() as root:
         make_sysfs(root, "hidraw0", bytes([0x05, 0x01, 0x09, 0x06]), [])            # some keyboard
-        phone_desc = bytes([0x05, 0x01, 0x09, 0x05, 0xC0]) + b.PHONEPAD_SIGNATURE + bytes([0xC0])
+        phone_desc = bytes([0x05, 0x01, 0x09, 0x05, 0xC0]) + b.SILLYPAD_SIGNATURE + bytes([0xC0])
         make_sysfs(root, "hidraw3", phone_desc, [
             ("input20", "0", "event7"),              # phone keyboard
             ("input21", "0", "event8"),              # phone mouse

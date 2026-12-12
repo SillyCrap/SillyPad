@@ -1,4 +1,4 @@
-package com.phonepad
+package com.sillypad
 
 import android.content.Context
 import org.json.JSONArray
@@ -220,7 +220,7 @@ class AppState(
     var starters: Int = STARTERS,            // which starter layouts this install has been given
     var rumbleTarget: Int = Rumble.BOTH,     // where rumble goes: controller, phone, or both
     var connectionMode: Int = MODE_WIFI,     // Wi-Fi (works on every phone) or Bluetooth
-    var lastBridge: String = "",             // last PhonePad Bridge used in Wi-Fi mode (NetLink.Bridge.encode)
+    var lastBridge: String = "",             // last SillyPad Bridge used in Wi-Fi mode (NetLink.Bridge.encode)
     var phoneId: String = java.util.UUID.randomUUID().toString().replace("-", "").take(16),
     var accel: Int = 2,                      // pointer acceleration: 0 off, 1 low, 2 medium, 3 high
     var scrollSpeed: Float = 1f,             // two-finger scroll speed multiplier
@@ -236,7 +236,7 @@ class AppState(
     val profile: Profile get() = all[current.coerceIn(0, all.lastIndex)]
 
     companion object {
-        private const val PREFS = "phonepad"; private const val KEY = "state"
+        private const val PREFS = "sillypad"; private const val KEY = "state"
 
         fun load(ctx: Context): AppState {
             val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null) ?: return AppState()

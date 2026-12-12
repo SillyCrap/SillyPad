@@ -1,4 +1,4 @@
-package com.phonepad
+package com.sillypad
 
 import android.content.Context
 import android.os.Handler
@@ -14,7 +14,7 @@ import java.net.Socket
 import java.net.URL
 
 /**
- * "Set up your PC": gets PhonePad Bridge onto a computer without cables or file browsing.
+ * "Set up your PC": gets SillyPad Bridge onto a computer without cables or file browsing.
  *
  * 1. The phone downloads the latest Bridge from GitHub Releases once (kept for next time).
  * 2. While the setup screen is open, the phone serves it on the local network (Wi-Fi, hotspot,
@@ -26,8 +26,8 @@ object BridgeShare {
     /** Where the official builds are published (GitHub Releases, filled by the Build workflow). */
     const val RELEASES_PAGE = "https://github.com/SillyCrap/Gamepad/releases/latest"
     private const val DOWNLOAD_BASE = "https://github.com/SillyCrap/Gamepad/releases/latest/download/"
-    const val WINDOWS = "PhonePadBridge.exe"
-    const val DECK = "PhonePadBridge-SteamDeck.tar.gz"
+    const val WINDOWS = "SillyPadBridge.exe"
+    const val DECK = "SillyPadBridge-SteamDeck.tar.gz"
     private const val MAX_AGE_MS = 3L * 24 * 3600 * 1000      // refresh copies older than 3 days
 
     private val main = Handler(Looper.getMainLooper())
@@ -62,7 +62,7 @@ object BridgeShare {
         val c = URL(url).openConnection() as HttpURLConnection   // GitHub redirects to its file host
         c.instanceFollowRedirects = true
         c.connectTimeout = 15000; c.readTimeout = 30000
-        c.setRequestProperty("User-Agent", "PhonePad")
+        c.setRequestProperty("User-Agent", "SillyPad")
         if (c.responseCode != 200) throw java.io.IOException("download failed (HTTP ${c.responseCode})")
         val total = c.contentLengthLong
         val part = File(dest.path + ".part")
@@ -178,19 +178,19 @@ object BridgeShare {
         }
 
         private fun deckScript(host: String) = """#!/bin/bash
-# PhonePad Bridge installer for Steam Deck, served by the PhonePad app on your phone.
+# SillyPad Bridge installer for Steam Deck, served by the SillyPad app on your phone.
 set -e
 T="${'$'}(mktemp -d)"
 cd "${'$'}T"
-echo "Downloading PhonePad Bridge from your phone..."
+echo "Downloading SillyPad Bridge from your phone..."
 curl -fsSL "http://$host/$DECK" -o bridge.tar.gz
 tar xzf bridge.tar.gz
-bash PhonePadBridge-SteamDeck/install.sh
+bash SillyPadBridge-SteamDeck/install.sh
 """
 
         private fun page(host: String) = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>PhonePad Bridge</title>
+<title>SillyPad Bridge</title>
 <style>
  body{margin:0;font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:#121418;color:#e8eaf0}
  .wrap{max-width:720px;margin:0 auto;padding:40px 24px}
@@ -203,10 +203,10 @@ bash PhonePadBridge-SteamDeck/install.sh
    font-size:15px;word-break:break-all;user-select:all}
  ol{color:#b9bdc8;line-height:1.7;padding-left:20px}
 </style></head><body><div class="wrap">
-<h1>🎮 PhonePad Bridge</h1>
-<p>This page comes straight from your phone. Download the Bridge for this computer, then connect from PhonePad.</p>
+<h1>🎮 SillyPad Bridge</h1>
+<p>This page comes straight from your phone. Download the Bridge for this computer, then connect from SillyPad.</p>
 <div class="card"><h2>Windows</h2>
-<a class="btn" href="/$WINDOWS" download>Download PhonePadBridge.exe</a>
+<a class="btn" href="/$WINDOWS" download>Download SillyPadBridge.exe</a>
 <ol><li>Open the downloaded file once. It installs itself and starts with Windows from then on.</li>
 <li>If Windows shows "Windows protected your PC", click <b>More info → Run anyway</b>.</li>
 <li>Allow it in the firewall question (tick <b>Public</b> too if you use your phone's hotspot).</li>

@@ -1,4 +1,4 @@
-package com.phonepad
+package com.sillypad
 
 import android.content.Context
 import android.net.wifi.WifiManager
@@ -20,10 +20,10 @@ import java.net.Socket
 import java.net.SocketTimeoutException
 
 /**
- * Wi-Fi mode: sends PhonePad's input reports to PhonePad Bridge on a PC or Steam Deck over
+ * Wi-Fi mode: sends SillyPad's input reports to SillyPad Bridge on a PC or Steam Deck over
  * the local network (home Wi-Fi, the phone's own hotspot, or USB tethering) and receives rumble.
  * Works on every phone, including ones that block Bluetooth keyboard/mouse mode.
- * Protocol: see bridge/phonepad_net.py.
+ * Protocol: see bridge/sillypad_net.py.
  */
 class NetLink(
     private val ctx: Context,
@@ -49,7 +49,7 @@ class NetLink(
 
     companion object {
         const val PORT = 47800
-        private const val DISCOVER = "PHONEPAD_DISCOVER 1"
+        private const val DISCOVER = "SILLYPAD_DISCOVER 1"
         private const val IDLE_MS = 6000L
     }
 
@@ -132,7 +132,7 @@ class NetLink(
         if (t == null) {
             val found = discoverBlocking(1500)
             when (found.size) {
-                0 -> status("Looking for PhonePad Bridge on your network…", false)
+                0 -> status("Looking for SillyPad Bridge on your network…", false)
                 1 -> { target = found[0]; connectBlocking(found[0]) }
                 else -> status("Found ${found.size} computers: choose one from the menu", false)
             }
@@ -174,7 +174,7 @@ class NetLink(
                     val p = DatagramPacket(buf, buf.size)
                     try { s.receive(p) } catch (e: SocketTimeoutException) { continue }
                     val parts = String(p.data, 0, p.length).trim().split(" ", limit = 5)
-                    if (parts.size >= 4 && parts[0] == "PHONEPAD_BRIDGE" && parts[1] == "1") {
+                    if (parts.size >= 4 && parts[0] == "SILLYPAD_BRIDGE" && parts[1] == "1") {
                         val b = Bridge(p.address.hostAddress ?: continue, parts[2].toIntOrNull() ?: PORT,
                             parts[3], parts.getOrElse(4) { "PC" })
                         found[b.id] = b
@@ -227,7 +227,7 @@ class NetLink(
             true
         } catch (e: Exception) {
             runCatching { s.close() }
-            status("Can't reach \"${b.name}\" (${b.host}). Is PhonePad Bridge running? Retrying…", false)
+            status("Can't reach \"${b.name}\" (${b.host}). Is SillyPad Bridge running? Retrying…", false)
             false
         }
     }
@@ -296,7 +296,7 @@ class NetLink(
             @Suppress("DEPRECATION")
             val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) WifiManager.WIFI_MODE_FULL_LOW_LATENCY
                 else WifiManager.WIFI_MODE_FULL_HIGH_PERF
-            wifiLock = (wifiLock ?: wm.createWifiLock(mode, "PhonePad").apply { setReferenceCounted(false) })
+            wifiLock = (wifiLock ?: wm.createWifiLock(mode, "SillyPad").apply { setReferenceCounted(false) })
             wifiLock?.acquire()
         }
     }

@@ -4,7 +4,7 @@ import sys
 import os
 
 sys.path.insert(0, os.path.dirname(__file__))
-from phonepad_bridge import XB, find_phonepad, parse_gamepad, rumble_report  # noqa: E402
+from sillypad_bridge import XB, find_sillypad, parse_gamepad, rumble_report  # noqa: E402
 
 
 def report(buttons=0, hat=8, lx=0, ly=0, rx=0, ry=0, lt=0, rt=0, with_id=True):
@@ -56,12 +56,12 @@ class FakeHid:
         return self.devs
 
 
-def test_find_phonepad_pairs_collections_of_same_device():
+def test_find_sillypad_pairs_collections_of_same_device():
     other_pad = dict(usage_page=1, usage=5, vendor_id=0x045E, product_id=0x02FD, serial_number="x", path=b"xbox")
     pp_pad = dict(usage_page=1, usage=5, vendor_id=0x18D1, product_id=0x0001, serial_number="aa", path=b"pp-col03")
     pp_vendor = dict(usage_page=0xFF00, usage=1, vendor_id=0x18D1, product_id=0x0001, serial_number="aa", path=b"pp-col04")
-    assert find_phonepad(FakeHid([other_pad, pp_pad, pp_vendor])) == (b"pp-col03", b"pp-col04")
-    assert find_phonepad(FakeHid([other_pad])) == (None, None)
+    assert find_sillypad(FakeHid([other_pad, pp_pad, pp_vendor])) == (b"pp-col03", b"pp-col04")
+    assert find_sillypad(FakeHid([other_pad])) == (None, None)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-package com.phonepad
+package com.sillypad
 
 /**
  * One composite HID device = keyboard (ID 1) + mouse (ID 2) + gamepad (ID 3).

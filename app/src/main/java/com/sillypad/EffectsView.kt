@@ -1,4 +1,4 @@
-package com.phonepad
+package com.sillypad
 
 import android.annotation.SuppressLint
 import android.content.Context

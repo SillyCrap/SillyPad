@@ -9,11 +9,11 @@ if sys.platform != "win32":
     sys.exit(0)
 
 home = tempfile.mkdtemp()
-os.environ["PHONEPAD_HOME"] = home
+os.environ["SILLYPAD_HOME"] = home
 sys.path.insert(0, os.path.dirname(__file__))
-import phonepad_bridge as b  # noqa: E402
+import sillypad_bridge as b  # noqa: E402
 
-TEST_NAME = "PhonePadBridgeCITest"
+TEST_NAME = "SillyPadBridgeCITest"
 
 dst = b.install_self()                                   # copies itself + adds the startup entry
 assert os.path.exists(dst), "installed copy missing"
@@ -40,7 +40,7 @@ assert ctypes.sizeof(inj.INPUT) == (40 if ctypes.sizeof(ctypes.c_void_p) == 8 el
 print("ok SendInput structure size", ctypes.sizeof(inj.INPUT))
 
 import pystray  # noqa: E402,F401  (tray library loads on Windows)
-import phonepad_tray as t  # noqa: E402
+import sillypad_tray as t  # noqa: E402
 assert t.make_icon(t.COLORS["connected"]).size == (64, 64)
 print("ok tray icon")
 exe = t.foreground_exe()

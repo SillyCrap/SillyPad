@@ -1,4 +1,4 @@
-package com.phonepad
+package com.sillypad
 
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
@@ -59,7 +59,7 @@ class HidController(private val context: Context) {
     fun start() {
         try {
             val a = adapter ?: return status("This phone has no Bluetooth", false)
-            if (!a.isEnabled) return status("Turn Bluetooth on, then reopen PhonePad", false)
+            if (!a.isEnabled) return status("Turn Bluetooth on, then reopen SillyPad", false)
             val ok = a.getProfileProxy(context, object : BluetoothProfile.ServiceListener {
                 override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
                     val h = proxy as? BluetoothHidDevice ?: return status(NOT_SUPPORTED, false)
@@ -74,7 +74,7 @@ class HidController(private val context: Context) {
             if (!ok) status(NOT_SUPPORTED, false)
         } catch (t: Throwable) {
             // Some phones throw instead of saying "not supported" - report it, don't crash.
-            Log.e("PhonePad", "HID start failed", t)
+            Log.e("SillyPad", "HID start failed", t)
             status("$NOT_SUPPORTED (${t.javaClass.simpleName})", false)
         }
     }
@@ -96,7 +96,7 @@ class HidController(private val context: Context) {
     private fun register() {
         val h = hid ?: return
         val sdp = BluetoothHidDeviceAppSdpSettings(
-            "PhonePad", "Phone keyboard, mouse and gamepad", "PhonePad",
+            "SillyPad", "Phone keyboard, mouse and gamepad", "SillyPad",
             BluetoothHidDevice.SUBCLASS1_COMBO, HidDescriptor.DESCRIPTOR
         )
         // Low-latency QoS hint (values in microseconds / bytes).
@@ -108,7 +108,7 @@ class HidController(private val context: Context) {
             // Some Bluetooth stacks reject custom QoS: fall back to the phone's defaults.
             h.registerApp(sdp, null, qos, exec, callback) || h.registerApp(sdp, null, null, exec, callback)
         } catch (t: Throwable) {
-            Log.e("PhonePad", "registerApp failed", t)
+            Log.e("SillyPad", "registerApp failed", t)
             false
         }
         if (!ok) return status(NOT_SUPPORTED, false)
@@ -122,7 +122,7 @@ class HidController(private val context: Context) {
     /** Runs a Bluetooth call, turning OEM-specific exceptions into a status message. */
     private inline fun bt(what: String, block: () -> Unit) {
         try { block() } catch (t: Throwable) {
-            Log.e("PhonePad", "$what failed", t)
+            Log.e("SillyPad", "$what failed", t)
             status("Bluetooth error during $what (${t.javaClass.simpleName})", false)
         }
     }
@@ -248,7 +248,7 @@ class HidController(private val context: Context) {
     val isRegistered: Boolean get() = registered
 
     private fun status(s: String, connected: Boolean) {
-        Log.i("PhonePad", s)
+        Log.i("SillyPad", s)
         synchronized(history) {
             history.addLast(java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date()) + "  " + s)
             while (history.size > 12) history.removeFirst()

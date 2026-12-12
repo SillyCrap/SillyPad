@@ -1,12 +1,12 @@
 """
-PhonePad Wi-Fi mode: shared by the Windows and Linux/Steam Deck bridges.
+SillyPad Wi-Fi mode: shared by the Windows and Linux/Steam Deck bridges.
 
 The phone sends the same input reports it would send over Bluetooth, but over the local
 network, and the bridge turns them into a real keyboard, mouse and Xbox controller.
 
 Protocol (port 47800, UDP for discovery and TCP for input)
-  discovery  phone -> broadcast   "PHONEPAD_DISCOVER 1"
-             bridge -> phone      "PHONEPAD_BRIDGE 1 <tcp port> <bridge id> <bridge name>"
+  discovery  phone -> broadcast   "SILLYPAD_DISCOVER 1"
+             bridge -> phone      "SILLYPAD_BRIDGE 1 <tcp port> <bridge id> <bridge name>"
   handshake  phone -> bridge      "HELLO 1 <phone id> <phone name>\\n"
              bridge -> phone      "OK <bridge name>\\n" | "WAIT\\n" (asking the user) | "DENIED <why>\\n"
   frames     [length][report id][report bytes]   both directions, after OK
@@ -29,7 +29,7 @@ import uuid
 
 PORT = 47800
 PROTO = "1"
-DISCOVER = b"PHONEPAD_DISCOVER 1"
+DISCOVER = b"SILLYPAD_DISCOVER 1"
 ID_PING, ID_KEYBOARD, ID_MOUSE, ID_GAMEPAD, ID_RUMBLE = 0, 1, 2, 3, 4
 ID_SWITCH_LAYOUT, ID_LAYOUT_NAME, ID_LAYOUTS_CLEAR = 5, 6, 7
 REPORT_SIZES = {ID_KEYBOARD: 8, ID_MOUSE: 5, ID_GAMEPAD: 13}
@@ -86,7 +86,7 @@ def linux_keycode(usage):
 # ----------------------------------------------------------------------------- decoding reports
 
 class InputDecoder:
-    """Turns PhonePad reports into simple events (diffing against the previous report):
+    """Turns SillyPad reports into simple events (diffing against the previous report):
       ("key", usage, down)   ("button", index 0-4, down)   ("move", dx, dy)
       ("wheel", vertical, horizontal)   ("pad", 13-byte gamepad report)
       ("layouts_clear",)   ("layout_name", name)   (the phone's layout list, for game rules)"""
@@ -162,7 +162,7 @@ def parse_hello(line):
 
 
 def bridge_reply(port, bridge_id, name):
-    return f"PHONEPAD_BRIDGE {PROTO} {port} {bridge_id} {name}".encode()
+    return f"SILLYPAD_BRIDGE {PROTO} {port} {bridge_id} {name}".encode()
 
 
 # ----------------------------------------------------------------------------- remembered phones
@@ -240,7 +240,7 @@ class NetServer:
         self.running = True
         threading.Thread(target=self._discovery, daemon=True).start()
         threading.Thread(target=self._accept, daemon=True).start()
-        self.log(f"Wi-Fi mode ready: PhonePad can find this computer as \"{self.name}\" (port {self.port}).")
+        self.log(f"Wi-Fi mode ready: SillyPad can find this computer as \"{self.name}\" (port {self.port}).")
         return self
 
     def stop(self):

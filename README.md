@@ -1,10 +1,10 @@
-# PhonePad
+# SillyPad
 
 Turns an Android phone (held in landscape) into a **Bluetooth keyboard + mouse + gamepad** for your PC,
 and acts as the **middle man for your controller** (e.g. a GameSir).
 
 ```
- GameSir ──Bluetooth──▶ Phone (PhonePad) ──Bluetooth──▶ PC
+ GameSir ──Bluetooth──▶ Phone (SillyPad) ──Bluetooth──▶ PC
                        remaps, profiles,          sees: keyboard, mouse, gamepad
                        touchpad, keyboard
 ```
@@ -17,7 +17,7 @@ Requires Android 9+ and a phone that supports "Bluetooth HID Device" mode (most 
 
 ## Connecting: Wi-Fi mode (recommended, works with every phone)
 Many phones, including some OnePlus models, block the Bluetooth keyboard/mouse feature.
-**Wi-Fi mode works on every phone.** PhonePad sends your input to the free **PhonePad Bridge** on the PC or Steam Deck,
+**Wi-Fi mode works on every phone.** SillyPad sends your input to the free **SillyPad Bridge** on the PC or Steam Deck,
 and the Bridge creates the keyboard, mouse and Xbox controller there (with rumble back to the phone).
 
 Use it anywhere, with no router or internet needed:
@@ -25,18 +25,18 @@ Use it anywhere, with no router or internet needed:
 - **Phone hotspot:** turn on the phone's hotspot and connect the PC / Steam Deck to it.
 - **USB tethering:** plug the phone into the PC and turn on USB tethering. This has the lowest latency.
 
-PhonePad finds the Bridge by itself on any of these (menu → Connect to PC). The first time, approve the phone:
+SillyPad finds the Bridge by itself on any of these (menu → Connect to PC). The first time, approve the phone:
 Windows asks with a pop-up, and the Steam Deck accepts new phones during the first 10 minutes after it starts.
 Approved phones are remembered.
 
-**Mobile data:** PhonePad's own traffic never leaves the phone and PC, so it doesn't use data or hotspot allowance.
+**Mobile data:** SillyPad's own traffic never leaves the phone and PC, so it doesn't use data or hotspot allowance.
 But a PC on your hotspot may also use it for internet (updates, Steam downloads), and *that* counts.
 Turn off mobile data while playing, or mark the hotspot as a metered connection on Windows.
 
 Bluetooth mode (no PC software, on phones that allow it) is still available: menu → Connect to PC → Use Bluetooth instead.
 
 ## Download
-Get **PhonePad.apk** (phone) and, optionally, **PhonePadBridge.exe** (Windows) or **PhonePadBridge-SteamDeck.tar.gz** (Steam Deck / Linux) for in-game rumble, from this repo's
+Get **SillyPad.apk** (phone) and, optionally, **SillyPadBridge.exe** (Windows) or **SillyPadBridge-SteamDeck.tar.gz** (Steam Deck / Linux) for in-game rumble, from this repo's
 **Releases** page. Every push also builds both: open the **Actions** tab → latest run → **Artifacts**.
 
 ## Screen layout (landscape)
@@ -90,7 +90,7 @@ so you can try the touchpad while you adjust:
 ### ⌨🖱 Keyboard & Mouse: the built-in default
 It is always first in the list and **never changes**: full keyboard, touchpad, Left/Right click bars,
 and the controller passed straight through. It can't be edited or deleted, so you can always get back to a plain keyboard and mouse.
-If you try to change it, PhonePad offers to make an editable copy.
+If you try to change it, SillyPad offers to make an editable copy.
 
 ### Your layouts
 Everything else is customizable. The app comes with **Gaming** and **Browsing** to start from:
@@ -106,10 +106,10 @@ Each layout stores: keyboard shown or hidden, on-screen buttons, controller mapp
 
 ## Sharing layouts (QR code or text)
 In the drawer, under **SHARE LAYOUTS**:
-- **Show QR code for this layout**: a friend opens PhonePad's drawer on their phone and taps **Scan a QR code to import**.
-- **Send this layout as text**: sends a `PHONEPAD1:…` code through Messages, email, Discord and similar apps.
-  The friend can share that message straight to PhonePad, or copy it and use **Import a pasted layout code**.
-- Before importing, PhonePad shows a summary (button count, remaps, stick modes).
+- **Show QR code for this layout**: a friend opens SillyPad's drawer on their phone and taps **Scan a QR code to import**.
+- **Send this layout as text**: sends a `SILLYPAD1:…` code through Messages, email, Discord and similar apps.
+  The friend can share that message straight to SillyPad, or copy it and use **Import a pasted layout code**.
+- Before importing, SillyPad shows a summary (button count, remaps, stick modes).
   Imported layouts are added to the list and never overwrite one of yours.
 
 ## Custom on-screen buttons
@@ -139,9 +139,9 @@ In the drawer, under **EFFECTS**:
 - **Vibrate controller on rumble**: passes the rumble on to the motors of the controller connected to the phone.
 - **Test rumble**: plays left, then right, then both, so you can see and feel it.
 
-> For **real in-game rumble**, run the optional **PhonePad Bridge** on the PC (see below).
+> For **real in-game rumble**, run the optional **SillyPad Bridge** on the PC (see below).
 
-## PhonePad Bridge on Windows: taskbar icon and game rules
+## SillyPad Bridge on Windows: taskbar icon and game rules
 The Bridge lives in the **taskbar** (next to the clock). Its icon colour shows the state:
 **grey** = waiting for the phone, **amber** = a new phone is waiting for your OK, **green** = connected.
 You also get a small notification when the phone connects.
@@ -166,35 +166,35 @@ That's one more reason Wi-Fi mode is the recommended way.
 
 Game rules are Windows-only for now. On the Steam Deck the bridge always presents an Xbox 360 controller.
 
-## PhonePad Bridge (optional, Windows): in-game rumble + Xbox controller
+## SillyPad Bridge (optional, Windows): in-game rumble + Xbox controller
 Games send rumble only to Xbox-style controllers, so the bridge gives them one:
 
 ```
-GameSir ─▶ Phone ─▶ PC: PhonePad gamepad ─▶ PhonePad Bridge ─▶ virtual Xbox 360 controller ─▶ game
+GameSir ─▶ Phone ─▶ PC: SillyPad gamepad ─▶ SillyPad Bridge ─▶ virtual Xbox 360 controller ─▶ game
                          ▲                                                           │
                          └──────────── rumble (glow + controller vibration) ─────────┘
 ```
 
 1. Install the free **ViGEmBus** driver: https://github.com/nefarius/ViGEmBus/releases
-2. **Double-click PhonePadBridge.exe once.** It installs itself (no admin needed), adds itself to Windows startup, and starts in the background.
+2. **Double-click SillyPadBridge.exe once.** It installs itself (no admin needed), adds itself to Windows startup, and starts in the background.
    From then on it **starts silently every time you sign in**: no window, nothing to click, and only one copy ever runs.
-3. Connect PhonePad. The bridge finds the phone by itself, and reconnects whenever the phone drops or comes back.
+3. Connect SillyPad. The bridge finds the phone by itself, and reconnects whenever the phone drops or comes back.
 4. In games, use the **Xbox controller**. Rumble now reaches the phone: the screen edges glow and your GameSir vibrates.
 
-- **Updating:** double-click a newer PhonePadBridge.exe. It replaces the old one and restarts.
-- **Removing:** run `PhonePadBridge.exe --uninstall`.
-- **Log file:** `%LOCALAPPDATA%\PhonePad\bridge.log`. Run `--console` to watch it live.
+- **Updating:** double-click a newer SillyPadBridge.exe. It replaces the old one and restarts.
+- **Removing:** run `SillyPadBridge.exe --uninstall`.
+- **Log file:** `%LOCALAPPDATA%\SillyPad\bridge.log`. Run `--console` to watch it live.
 
 Bonus: games that only support Xbox (XInput) controllers now work without Steam.
 
 **Double input?** Some games and Steam see both the phone's own gamepad and the Xbox one.
-To fix that, install [HidHide](https://github.com/nefarius/HidHide/releases), hide the PhonePad gamepad, and allow `PhonePadBridge.exe` in HidHide.
+To fix that, install [HidHide](https://github.com/nefarius/HidHide/releases), hide the SillyPad gamepad, and allow `SillyPadBridge.exe` in HidHide.
 Keyboard and mouse aren't affected.
 
-Troubleshooting: `PhonePadBridge.exe --list` writes every HID device to the log. `--no-rumble` turns rumble forwarding off.
+Troubleshooting: `SillyPadBridge.exe --list` writes every HID device to the log. `--no-rumble` turns rumble forwarding off.
 
 ## Steam Deck (and other Linux PCs)
-**Without anything installed**, PhonePad already works with a Steam Deck. Pair it in the Deck's Bluetooth settings,
+**Without anything installed**, SillyPad already works with a Steam Deck. Pair it in the Deck's Bluetooth settings,
 then the keyboard and mouse work right away. The controller shows up in Steam as a generic gamepad;
 run Steam's controller setup for it once.
 
@@ -205,10 +205,10 @@ run Steam's controller setup for it once.
 
 Install (one time, in **Desktop Mode** → Konsole):
 1. If you've never set a password on the Deck, run `passwd` first (sudo needs one).
-2. Download **PhonePadBridge-SteamDeck.tar.gz** from the Releases page, extract it, and in that folder run `bash install.sh`.
+2. Download **SillyPadBridge-SteamDeck.tar.gz** from the Releases page, extract it, and in that folder run `bash install.sh`.
 3. That's it. **You never need Desktop Mode for it again.** It starts automatically on every boot,
    before Gaming Mode appears, and it stays installed through SteamOS updates.
-   Check it with `systemctl status phonepad-bridge`; remove it with `bash uninstall.sh`.
+   Check it with `systemctl status sillypad-bridge`; remove it with `bash uninstall.sh`.
 
 Built to come up reliably on its own:
 - If the virtual-controller driver isn't ready yet during boot, the bridge waits for it instead of giving up,
@@ -220,10 +220,10 @@ Built to come up reliably on its own:
 Desktop Mode is needed only for that one-time install, because that's where you can type the admin password.
 
 On the phone, pick the **Steam Deck** layout: on-screen **Steam**, **⋯ Quick** (Quick Access menu), **Keyboard** and **Screenshot** buttons.
-You can make your own combos too: when choosing a gamepad button for any on-screen button or remap, PhonePad asks whether to press a second button with it.
+You can make your own combos too: when choosing a gamepad button for any on-screen button or remap, SillyPad asks whether to press a second button with it.
 
 The bridge is plain Python (SteamOS already has it) and needs no extra packages.
-It also works on any Linux PC: `sudo python3 bridge/linux/phonepad_bridge_linux.py`.
+It also works on any Linux PC: `sudo python3 bridge/linux/sillypad_bridge_linux.py`.
 
 ## Latency: how input is kept fast
 - **Nothing queues up.** Mouse movement and stick positions are merged so only the newest state is sent each Bluetooth slot.
@@ -248,29 +248,29 @@ Everything for the Play Store is in `store/`: the step-by-step guide (`PUBLISHIN
 Data safety answers, the 512×512 icon and the feature graphic.
 
 ## Getting the Bridge onto a computer
-In PhonePad: menu → **Set up your PC / Steam Deck**. The phone downloads the latest PhonePad Bridge from this repo's
+In SillyPad: menu → **Set up your PC / Steam Deck**. The phone downloads the latest SillyPad Bridge from this repo's
 GitHub Releases once, then shares it on your local network (Wi-Fi, hotspot or USB tethering). On the computer, type the
-address PhonePad shows into the browser:
-- **Windows:** download and run PhonePadBridge.exe.
+address SillyPad shows into the browser:
+- **Windows:** download and run SillyPadBridge.exe.
 - **Steam Deck:** copy the one-line command from the page into Konsole.
 
 There's also **Send link instead**, to download from GitHub on the computer. This needs the repository to be public, with a release published.
 
 ## Build it yourself
 - **Phone app:** open this folder in [Android Studio](https://developer.android.com/studio) and press **Run ▶**, or run `./gradlew assembleDebug`.
-- **Bridge:** `pip install -r bridge/requirements.txt`, then `python bridge/phonepad_bridge.py`. Tests: `python bridge/test_bridge.py`.
+- **Bridge:** `pip install -r bridge/requirements.txt`, then `python bridge/sillypad_bridge.py`. Tests: `python bridge/test_bridge.py`.
 
 ## Troubleshooting the connection
 **The PC treats the phone as a phone, not a keyboard/mouse/controller.**
-The PC learns what a device is when they pair, and only while PhonePad is open does the phone advertise itself as a keyboard, mouse and controller.
-If they were paired before, or while PhonePad was closed, the PC keeps treating it as a phone. Pair them again:
+The PC learns what a device is when they pair, and only while SillyPad is open does the phone advertise itself as a keyboard, mouse and controller.
+If they were paired before, or while SillyPad was closed, the PC keeps treating it as a phone. Pair them again:
 1. PC: Settings → Bluetooth & devices → the phone → ⋯ → **Remove device**.
 2. Phone: Bluetooth settings → the PC → **Forget**.
-3. With PhonePad open: menu → **Connect to PC → Find PCs nearby** → tap the PC (or pair from the PC). Accept the code on both.
+3. With SillyPad open: menu → **Connect to PC → Find PCs nearby** → tap the PC (or pair from the PC). Accept the code on both.
 
 Still only a phone on Windows? Control Panel → **Devices and Printers** → right-click the phone → Properties → **Services** → tick **Drivers for keyboard, mice, etc. (HID)**.
 The phone icon may stay; what matters is that keyboard, mouse and game controller devices appear for it.
-PhonePad shows these steps by itself when a connection fails.
+SillyPad shows these steps by itself when a connection fails.
 
 **Still stuck?** Menu → Connect to PC → **Connection diagnostics** → Copy, and share the text.
 
@@ -279,7 +279,7 @@ Menu → Effects → **Rumble vibrates** lets you choose controller, phone, or b
 
 ## First-time PC pairing
 1. If the phone was ever paired with the PC, **remove it on the PC first**.
-2. In PhonePad, open the drawer → **Connect to PC… → "Pair a new PC"**. Then on the PC, go to **Add device → Bluetooth** and pick the phone.
+2. In SillyPad, open the drawer → **Connect to PC… → "Pair a new PC"**. Then on the PC, go to **Add device → Bluetooth** and pick the phone.
 3. After that, pick your PC from the same menu (it also reconnects automatically).
 
 ## PC-side gamepad notes
@@ -302,11 +302,11 @@ For non-Steam games that only accept Xbox (XInput) controllers, add the game to 
 | `EdgeHandle.kt` | The movable menu handle on the screen edge |
 | `EffectsView.kt` | Tap-bubble emojis and the rumble glow/spark border |
 | `Rumble.kt` | Vibrates the controller connected to the phone |
-| `bridge/phonepad_bridge.py` | Windows helper: virtual Xbox controller + in-game rumble |
-| `bridge/linux/phonepad_bridge_linux.py` | Steam Deck / Linux helper: virtual Xbox 360 controller + rumble |
-| `NetLink.kt` | Wi-Fi mode: finds PhonePad Bridge, sends input, receives rumble |
-| `bridge/phonepad_net.py` | Wi-Fi protocol shared by both bridges (discovery, approval, input) |
-| `bridge/phonepad_tray.py` | Windows taskbar icon, settings, game rules, DualShock 4 option |
+| `bridge/sillypad_bridge.py` | Windows helper: virtual Xbox controller + in-game rumble |
+| `bridge/linux/sillypad_bridge_linux.py` | Steam Deck / Linux helper: virtual Xbox 360 controller + rumble |
+| `NetLink.kt` | Wi-Fi mode: finds SillyPad Bridge, sends input, receives rumble |
+| `bridge/sillypad_net.py` | Wi-Fi protocol shared by both bridges (discovery, approval, input) |
+| `bridge/sillypad_tray.py` | Windows taskbar icon, settings, game rules, DualShock 4 option |
 | `BridgeShare.kt` | Set up your PC: downloads the Bridge once and serves it to the computer's browser |
 | `Share.kt` | Layout codes and QR codes for sharing |
 | `MainActivity.kt` | Screen layout, the slide-out drawer, menus |

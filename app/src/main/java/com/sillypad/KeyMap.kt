@@ -1,4 +1,4 @@
-package com.phonepad
+package com.sillypad
 
 /** USB HID keyboard usage codes and names. */
 object KeyMap {

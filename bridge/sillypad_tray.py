@@ -1,5 +1,5 @@
 """
-PhonePad Bridge for Windows: taskbar (tray) icon, settings, and per-game rules.
+SillyPad Bridge for Windows: taskbar (tray) icon, settings, and per-game rules.
 
 Tray icon colour:  grey = waiting for the phone, amber = a new phone is waiting for your OK,
                    green = connected.
@@ -97,12 +97,12 @@ class RuleEngine:
 
 # Windows' own UI that briefly takes focus (taskbar, tray menu, alt-tab): never counts as leaving a game.
 IGNORED_FOREGROUND = {"", "explorer.exe", "shellexperiencehost.exe", "searchhost.exe", "startmenuexperiencehost.exe",
-                      "phonepadbridge.exe", "python.exe", "pythonw.exe", "taskmgr.exe", "lockapp.exe"}
+                      "sillypadbridge.exe", "python.exe", "pythonw.exe", "taskmgr.exe", "lockapp.exe"}
 
 
 # ----------------------------------------------------------------------------- DualShock 4
 
-# XInput button bits (see phonepad_bridge.XB) -> DualShock 4 button bits (vgamepad DS4_BUTTONS)
+# XInput button bits (see sillypad_bridge.XB) -> DualShock 4 button bits (vgamepad DS4_BUTTONS)
 _XB_TO_DS4 = {0x1000: 1 << 5, 0x2000: 1 << 6, 0x4000: 1 << 4, 0x8000: 1 << 7,      # A×  B○  X□  Y△
               0x0100: 1 << 8, 0x0200: 1 << 9, 0x0020: 1 << 12, 0x0010: 1 << 13,     # LB RB Back=Share Start=Options
               0x0040: 1 << 14, 0x0080: 1 << 15}                                     # L3 R3
@@ -201,7 +201,7 @@ COLORS = {"waiting": (128, 128, 140, 255), "approve": (240, 170, 40, 255), "conn
 
 
 class TrayApp:
-    """The taskbar icon and its menu. `bridge` is a phonepad_bridge.Bridge."""
+    """The taskbar icon and its menu. `bridge` is a sillypad_bridge.Bridge."""
 
     def __init__(self, bridge, settings, helpers):
         import pystray
@@ -210,7 +210,7 @@ class TrayApp:
         self.rules = RuleEngine(settings)
         self.watcher = ForegroundWatcher(self.on_foreground)
         self.state = None
-        self.icon = pystray.Icon("PhonePadBridge", make_icon(COLORS["waiting"]), "PhonePad Bridge", self.menu())
+        self.icon = pystray.Icon("SillyPadBridge", make_icon(COLORS["waiting"]), "SillyPad Bridge", self.menu())
 
     # --- menu ---
     def menu(self):
@@ -228,7 +228,7 @@ class TrayApp:
             P.MenuItem("Start with Windows", self.toggle_startup, checked=lambda item: self.h["startup_entry"]() is not None),
             P.Menu.SEPARATOR,
             P.MenuItem("Open log", lambda: os.startfile(self.h["log_path"]())),
-            P.MenuItem("Quit PhonePad Bridge", self.quit),
+            P.MenuItem("Quit SillyPad Bridge", self.quit),
         )
 
     def status_text(self):
@@ -270,15 +270,15 @@ class TrayApp:
                 if st == "connected" and self.state is not None:
                     self.notify(text)
                 elif st == "approve":
-                    self.notify("A new phone wants to connect: answer the PhonePad Bridge question.")
+                    self.notify("A new phone wants to connect: answer the SillyPad Bridge question.")
                 self.state = st
                 self.icon.icon = make_icon(COLORS.get(st, COLORS["waiting"]))
-            self.icon.title = ("PhonePad Bridge: " + text)[:127]
+            self.icon.title = ("SillyPad Bridge: " + text)[:127]
             time.sleep(1)
 
     def notify(self, text):
         try:
-            self.icon.notify(text, "PhonePad Bridge")
+            self.icon.notify(text, "SillyPad Bridge")
         except Exception:
             pass
 
@@ -290,7 +290,7 @@ class TrayApp:
         import tkinter as tk
         from tkinter import ttk
         win = tk.Tk()
-        win.title("PhonePad Bridge: game rules")
+        win.title("SillyPad Bridge: game rules")
         win.attributes("-topmost", True)
         tk.Label(win, text="When a program is in front, the controller type and phone layout switch automatically.\n"
                           "Leaving it puts everything back. Keyboard and mouse always keep working, on the desktop\n"
@@ -352,7 +352,7 @@ class TrayApp:
         import tkinter as tk
         trust = self.bridge.trust
         win = tk.Tk()
-        win.title("PhonePad Bridge: approved phones")
+        win.title("SillyPad Bridge: approved phones")
         win.attributes("-topmost", True)
         tk.Label(win, text="These phones may control this PC. Remove one to make it ask again.").pack(padx=12, pady=(12, 6))
         lb = tk.Listbox(win, width=50, height=8)

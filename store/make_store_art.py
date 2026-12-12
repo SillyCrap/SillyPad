@@ -44,11 +44,11 @@ glow = Image.new("RGBA", (W, H), (0, 0, 0, 0)); gd = ImageDraw.Draw(glow)
 gd.ellipse((70, 60, 450, 440), fill=(255, 255, 255, 60)); glow = glow.filter(ImageFilter.GaussianBlur(40))
 fg = Image.alpha_composite(fg, glow); d = ImageDraw.Draw(fg)
 gamepad(d, 260 - 54 * 6.2, 250 - 55 * 6.2, 6.2)
-# Same words as the store name: "PhonePad – Touchpad & Gamepad"
+# Same words as the store name: "SillyPad – Touchpad & Gamepad"
 bold = ImageFont.truetype("/usr/share/fonts/opentype/inter/Inter-Bold.otf", 84)
 semi = ImageFont.truetype("/usr/share/fonts/opentype/inter/Inter-SemiBold.otf", 44)
 small = ImageFont.truetype("/usr/share/fonts/opentype/inter/Inter-Medium.otf", 26)
-d.text((500, 120), "PhonePad", font=bold, fill="white")
+d.text((500, 120), "SillyPad", font=bold, fill="white")
 d.text((504, 228), "Touchpad & Gamepad", font=semi, fill="white")
 d.text((506, 300), "for your PC and Steam Deck", font=small, fill=(255, 255, 255, 215))
 fg.convert("RGB").save(f"{OUT}/feature-graphic.png")

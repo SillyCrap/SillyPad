@@ -4,7 +4,7 @@ Copy these into Play Console → **Grow users → Store presence → Main store 
 
 ## App name (max 30 characters)
 ```
-PhonePad – Touchpad & Gamepad
+SillyPad – Touchpad & Gamepad
 ```
 
 ## Short description (max 80 characters)
@@ -17,7 +17,7 @@ Your phone as a touchpad, keyboard & controller for your PC and Steam Deck
 Turn your phone into a touchpad, a full keyboard and a game controller for your Windows PC or Steam Deck, all at once. Use the touchpad and keyboard on the desktop, then pick up your controller and play, with no switching.
 
 🎮 USE YOUR OWN CONTROLLER
-Connect a Bluetooth controller (GameSir, Xbox, PlayStation and more) to your phone. PhonePad passes it on to the PC as an Xbox controller, with remapping, stick modes and rumble.
+Connect a Bluetooth controller (GameSir, Xbox, PlayStation and more) to your phone. SillyPad passes it on to the PC as an Xbox controller, with remapping, stick modes and rumble.
 
 🖱 LAPTOP-STYLE TOUCHPAD
 • Tap to click, press and hold to right-click
@@ -43,7 +43,7 @@ Connect over your home Wi-Fi, your phone's hotspot or a USB cable. No internet n
 No account, no ads, no tracking. Your input goes only to your own computer, and each new phone has to be approved once on that computer.
 
 HOW IT WORKS
-PhonePad uses a free companion app, PhonePad Bridge, on your Windows PC or Steam Deck. PhonePad can hand the Bridge straight to your computer: open "Set up your PC" and type the address it shows into the computer's browser. On Windows it lives in the taskbar and starts with Windows; on Steam Deck it starts on every boot, straight into Gaming Mode.
+SillyPad uses a free companion app, SillyPad Bridge, on your Windows PC or Steam Deck. SillyPad can hand the Bridge straight to your computer: open "Set up your PC" and type the address it shows into the computer's browser. On Windows it lives in the taskbar and starts with Windows; on Steam Deck it starts on every boot, straight into Gaming Mode.
 
 Phones that allow Bluetooth keyboard and mouse mode can also connect without the Bridge.
 ```
