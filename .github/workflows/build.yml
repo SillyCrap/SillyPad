@@ -113,8 +113,9 @@ jobs:
           path: SillyPadBridge-SteamDeck.tar.gz
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [android, bridge, bridge-linux]
+    # The Play bundle is attached when it built; a missing signing key never blocks the release.
+    if: startsWith(github.ref, 'refs/tags/v') && !cancelled() && needs.android.result == 'success' && needs.bridge.result == 'success' && needs.bridge-linux.result == 'success'
+    needs: [android, bridge, bridge-linux, play-bundle]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -126,6 +127,7 @@ jobs:
             SillyPad.apk
             SillyPadBridge.exe
             SillyPadBridge-SteamDeck.tar.gz
+            SillyPad-play.aab
           append_body: true        # keep the notes written on GitHub; add the download guide below them
           body: |
 
@@ -134,5 +136,7 @@ jobs:
             - **SillyPadBridge.exe**: for Windows. Open it once: it installs itself, lives in the taskbar and starts with Windows.
               For the controller, also install the free [ViGEmBus driver](https://github.com/nefarius/ViGEmBus/releases).
             - **SillyPadBridge-SteamDeck.tar.gz**: for Steam Deck / Linux. Extract it and run `bash install.sh` in Desktop Mode, once.
+
+            - **SillyPad-play.aab**: the Google Play upload of this version (for Play Console; phones use the APK).
 
             Tip: the app can hand the Bridge to your computer directly. In SillyPad, open the menu → **Set up your PC**.
