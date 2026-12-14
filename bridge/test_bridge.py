@@ -64,6 +64,94 @@ def test_find_sillypad_pairs_collections_of_same_device():
     assert find_sillypad(FakeHid([other_pad])) == (None, None)
 
 
+# ---- split-screen: one virtual controller per player (with a fake ViGEm driver) ----
+
+class FakeReport:
+    pass
+
+
+class FakePad:
+    plugged = []                                   # creation order, like Windows numbering controllers
+
+    def __init__(self):
+        self.report = FakeReport(); self.updates = 0; self.callback = None
+        FakePad.plugged.append(self)
+
+    def register_notification(self, callback_function):
+        self.callback = callback_function
+
+    def unregister_notification(self):
+        self.callback = None
+
+    def update(self):
+        self.updates += 1
+
+    def reset(self):
+        self.report = FakeReport()
+
+
+class FakeVG:
+    VX360Gamepad = FakePad
+    VDS4Gamepad = FakePad
+
+
+class FakeServer:
+    def __init__(self):
+        self.rumbles = []
+
+    def send_rumble(self, big, small, player=1):
+        self.rumbles.append((big, small, player))
+
+
+def bridge_with_fakes():
+    import sillypad_bridge as sb
+    FakePad.plugged = []
+    b = sb.Bridge(None, FakeVG(), rumble=True)
+    b.server = FakeServer()
+    return b
+
+
+def gp_state(**kw):
+    s = dict(buttons=0, lt=0, rt=0, lx=0, ly=0, rx=0, ry=0); s.update(kw); return s
+
+
+def test_each_player_gets_their_own_controller_in_player_order():
+    b = bridge_with_fakes()
+    b.apply(gp_state(buttons=XB["A"]), player=2)   # player 2 shows up first...
+    assert sorted(b.pads) == [1, 2]                # ...so player 1's controller is plugged in first,
+    assert FakePad.plugged == [b.pads[1], b.pads[2]]   # keeping Windows' numbering = player numbers
+    assert b.pads[2].report.wButtons == XB["A"] and not hasattr(b.pads[1].report, "wButtons")
+    b.apply(gp_state(buttons=XB["B"]), player=1)
+    assert b.pads[1].report.wButtons == XB["B"] and b.pads[2].report.wButtons == XB["A"]
+
+
+def test_rumble_goes_to_the_right_players_phone():
+    b = bridge_with_fakes()
+    b.apply(gp_state(), player=3)
+    b.pads[2].callback(None, None, 180, 20, 0, None)   # a game rumbles player 2
+    b.pads[2].callback(None, None, 180, 20, 0, None)   # same values again: not resent
+    assert b.server.rumbles == [(180, 20, 2)]
+
+
+def test_phone_leaving_neutralizes_only_its_controller_and_5th_player_is_ignored():
+    b = bridge_with_fakes()
+    b.on_net_events([("pad", struct.pack("<HB", 1, 8) + bytes(10))], player=1)
+    b.on_net_events([("pad", struct.pack("<HB", 2, 8) + bytes(10))], player=2)
+    b.on_net_events([("player_gone",)], player=2)
+    assert not hasattr(b.pads[2].report, "wButtons") and b.pads[1].report.wButtons == XB["A"]
+    b.apply(gp_state(), player=0)                     # no controller slot: nothing is created
+    assert sorted(b.pads) == [1, 2]
+
+
+def test_switching_controller_type_replugs_every_player_in_order():
+    b = bridge_with_fakes()
+    b.apply(gp_state(), player=2)
+    old = dict(b.pads)
+    b.set_pad_type("ds4")
+    assert sorted(b.pads) == [1, 2] and all(b.pads[p] is not old[p] for p in (1, 2))
+    assert FakePad.plugged[-2:] == [b.pads[1], b.pads[2]]
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

@@ -82,7 +82,8 @@ def test_frames_split_across_packets():
 
 
 def test_parse_hello():
-    assert n.parse_hello("HELLO 1 abc123 OnePlus 12\n") == ("abc123", "OnePlus 12")
+    assert n.parse_hello("HELLO 1 abc123 OnePlus 12\n") == ("abc123", "OnePlus 12", "")     # older app
+    assert n.parse_hello("HELLO 1 abc123 v=1.6.0 OnePlus 12\n") == ("abc123", "OnePlus 12", "1.6.0")
     assert n.parse_hello("HELLO 2 abc x") is None
     assert n.parse_hello("GET / HTTP/1.1") is None
 
@@ -91,9 +92,10 @@ def test_parse_hello():
 
 class Phone:
     """A fake SillyPad app."""
-    def __init__(self, port, phone_id="phone1", name="Test Phone"):
+    def __init__(self, port, phone_id="phone1", name="Test Phone", version="1.6.0"):
         self.s = socket.create_connection(("127.0.0.1", port), timeout=5)
-        self.s.sendall(f"HELLO 1 {phone_id} {name}\n".encode())
+        v = f"v={version} " if version else ""
+        self.s.sendall(f"HELLO 1 {phone_id} {v}{name}\n".encode())
         self.buf = b""
 
     def line(self):
@@ -122,14 +124,16 @@ class Phone:
 
 
 def make_server(approve=lambda pid, name: True):
-    events, logs = [], []
+    events, logs, routed = [], [], []
     lock = threading.Lock()
 
-    def on_events(ev):
+    def on_events(ev, player=1):
         with lock:
             events.extend(ev)
+            routed.extend((e, player) for e in ev)
     trust = n.TrustStore(os.path.join(tempfile.mkdtemp(), "trust.json"))
     srv = n.NetServer("TestPC", trust, on_events, approve, log=logs.append, port=0, host="127.0.0.1").start()
+    srv.routed = routed
     return srv, events, logs, trust
 
 
@@ -160,7 +164,7 @@ def test_new_phone_approved_then_input_and_rumble_flow():
     srv, events, logs, trust = make_server(approve=lambda pid, name: asked.append((pid, name)) or True)
     try:
         p = Phone(srv.port)
-        assert p.line() == "WAIT" and p.line() == "OK TestPC"
+        assert p.line() == "WAIT" and p.line().startswith("OK TestPC")
         assert asked == [("phone1", "Test Phone")] and trust.trusted("phone1")
         p.send(kb(0, 0x1A))                                        # W down
         p.send(bytes([2, 0]) + struct.pack("bbbb", 10, -4, 0, 0))   # mouse move
@@ -187,7 +191,7 @@ def test_trusted_phone_skips_approval_and_refused_phone_is_denied():
         assert not trust.trusted("stranger")
         trust.trust("friend", "Friend's phone")
         q = Phone(srv.port, phone_id="friend")
-        assert q.line() == "OK TestPC"                              # no WAIT: already trusted
+        assert q.line().startswith("OK TestPC")                              # no WAIT: already trusted
     finally:
         srv.stop()
 
@@ -199,8 +203,8 @@ def test_reconnecting_phone_replaces_old_connection():
         a.line(); a.line()
         assert wait_for(lambda: srv.connected)
         b = Phone(srv.port)
-        assert b.line() == "OK TestPC"                              # trusted now: straight OK
-        assert wait_for(lambda: srv.client is not None)
+        assert b.line().startswith("OK TestPC")                              # trusted now: straight OK
+        assert wait_for(lambda: srv.connected)
         b.send(kb(0, 0x04))
         assert wait_for(lambda: ("key", 0x04, True) in events)
     finally:
@@ -212,7 +216,7 @@ def test_input_errors_never_drop_the_connection():
     end the connection, so the phone kept disconnecting and reconnecting."""
     calls = []
 
-    def flaky(ev):
+    def flaky(ev, player=1):
         calls.append(ev)
         if any(e[0] == "pad" for e in ev):
             raise RuntimeError("VIGEM_ERROR_BUS_NOT_FOUND")
@@ -222,7 +226,7 @@ def test_input_errors_never_drop_the_connection():
     srv = n.NetServer("TestPC", trust, flaky, lambda *a: True, log=logs.append, port=0, host="127.0.0.1").start()
     try:
         p = Phone(srv.port)
-        assert p.line() == "OK TestPC"
+        assert p.line().startswith("OK TestPC")
         for _ in range(5):
             p.send(bytes([3]) + bytes(13))                        # gamepad reports that fail to apply
         p.send(kb(0, 0x04))                                        # then a key press
@@ -237,7 +241,7 @@ def test_second_bridge_cannot_share_the_port():
     srv, *_ = make_server()
     try:
         port = srv.port
-        second = n.NetServer("Other", srv.trust, lambda e: None, lambda *a: True, log=lambda m: None,
+        second = n.NetServer("Other", srv.trust, lambda e, p: None, lambda *a: True, log=lambda m: None,
                              port=port, host="127.0.0.1")
         try:
             second.start()
@@ -322,6 +326,107 @@ def test_bass_wanted_message_and_capture_lifecycle():
     assert wait_for(lambda: any(v > 0.5 for v in sent))    # bass is reported (only changes are sent)
     cap.set_wanted(False)
     assert wait_for(lambda: sent and sent[-1] == 0.0)        # stopping sends a final 0 (glow off)
+
+
+# ---- split-screen: several phones, players, extra controllers, versions ----
+
+PAD = bytes([3]) + bytes(13)
+
+
+def test_each_phone_is_its_own_player_and_gets_its_own_rumble():
+    srv, events, logs, trust = make_server()
+    try:
+        a = Phone(srv.port, "phoneA", "Alice")                            # players are numbered in the
+        assert a.line() == "WAIT" and a.line().startswith("OK TestPC")    # order they connect
+        b = Phone(srv.port, "phoneB", "Bob")
+        assert b.line() == "WAIT" and b.line().startswith("OK TestPC")
+        fa, fb = a.frames(0.5), b.frames(0.5)
+        assert bytes([10, 1]) in fa and bytes([10, 2]) in fb              # told their player numbers
+        a.send(PAD); b.send(PAD)
+        assert wait_for(lambda: (("pad", bytes(13)), 1) in srv.routed and (("pad", bytes(13)), 2) in srv.routed)
+        b.send(kb(0, 0x04))                                                # keyboard: shared, from any phone
+        assert wait_for(lambda: ("key", 0x04, True) in events)
+        srv.send_rumble(200, 10, player=2)
+        assert bytes([4, 200, 10]) in b.frames(0.6) and bytes([4, 200, 10]) not in a.frames(0.6)
+        assert sorted(p for _, p, _, _ in srv.phones()) == [1, 2]
+    finally:
+        srv.stop()
+
+
+def test_reconnecting_phone_keeps_its_player_number():
+    srv, *_ = make_server()
+    try:
+        trust = srv.trust
+        trust.trust("phoneA", "A"); trust.trust("phoneB", "B")
+        a = Phone(srv.port, "phoneA"); a.line()
+        b = Phone(srv.port, "phoneB"); b.line()
+        assert wait_for(lambda: sorted(p for _, p, _, _ in srv.phones()) == [1, 2])
+        a.s.close()                                                        # Alice's Wi-Fi drops
+        assert wait_for(lambda: [p for _, p, _, _ in srv.phones()] == [2])
+        assert wait_for(lambda: (("player_gone",), 1) in srv.routed)        # her controller went neutral
+        a2 = Phone(srv.port, "phoneA"); a2.line()
+        assert bytes([10, 1]) in a2.frames(0.5)                            # and she's player 1 again
+    finally:
+        srv.stop()
+
+
+def test_extra_controllers_on_one_phone_become_more_players():
+    srv, *_ = make_server()
+    try:
+        srv.trust.trust("phoneA", "A")
+        a = Phone(srv.port, "phoneA"); a.line()
+        a.send(bytes([11, 1]) + bytes(13))                                 # second controller on Alice's phone
+        assert wait_for(lambda: (("pad", bytes(13)), 2) in srv.routed)
+        assert srv.phones()[0][3] == [2]
+        srv.send_rumble(90, 40, player=2)
+        assert bytes([12, 1, 90, 40]) in a.frames(0.6)                      # rumble for that controller
+    finally:
+        srv.stop()
+
+
+def test_a_fifth_player_gets_no_controller_but_keyboard_and_mouse_still_work():
+    srv, events, logs, trust = make_server()
+    try:
+        phones = []
+        for i in range(5):
+            trust.trust(f"p{i}", f"P{i}")
+            ph = Phone(srv.port, f"p{i}"); ph.line(); phones.append(ph)
+        assert bytes([10, 0]) in phones[4].frames(0.6)                      # no slot: player 0
+        phones[4].send(kb(0, 0x05))
+        assert wait_for(lambda: ("key", 0x05, True) in events)
+        assert any("no controller slot left" in l for l in logs)
+    finally:
+        srv.stop()
+
+
+def test_versions_are_exchanged_and_older_apps_noted():
+    srv, events, logs, trust = make_server()
+    try:
+        trust.trust("old", "Old phone"); trust.trust("noversion", "Very old phone")
+        p = Phone(srv.port, "old", "Old phone", version="1.4.0")
+        assert p.line().endswith("\tv=" + n.VERSION)                      # the bridge says its version
+        assert wait_for(lambda: any("app 1.4.0 is older" in l for l in logs))
+        q = Phone(srv.port, "noversion", "Very old phone", version="")    # apps before 1.6 send none
+        assert q.line().startswith("OK TestPC")
+        assert wait_for(lambda: len(srv.phones()) == 2)
+        assert n.version_tuple("1.10.0") > n.version_tuple("1.9.3") and n.version_tuple("junk") == (0,)
+    finally:
+        srv.stop()
+
+
+def test_bass_is_wanted_while_any_phone_wants_it():
+    srv, *_ = make_server()
+    try:
+        srv.trust.trust("a", "A"); srv.trust.trust("b", "B")
+        a = Phone(srv.port, "a"); a.line(); b = Phone(srv.port, "b"); b.line()
+        a.send(bytes([9, 1]))
+        assert wait_for(lambda: srv.routed and srv.routed[-1] == (("bass_wanted", True), 0))
+        srv.send_bass(1.0)
+        assert bytes([8, 255]) in a.frames(0.5) and bytes([8, 255]) not in b.frames(0.5)
+        a.s.close()                                                        # the only phone that wanted it left
+        assert wait_for(lambda: srv.routed[-1] == (("bass_wanted", False), 0))
+    finally:
+        srv.stop()
 
 
 def test_trust_store_persists():

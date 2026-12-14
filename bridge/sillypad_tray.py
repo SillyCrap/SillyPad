@@ -25,7 +25,7 @@ PAD_TYPES = {"x360": "Xbox 360 controller (recommended)", "ds4": "DualShock 4 (o
 class Settings:
     """Small JSON settings file next to the bridge's log."""
 
-    DEFAULTS = {"pad_type": "x360", "rumble": True, "rules": {}}
+    DEFAULTS = {"pad_type": "x360", "rumble": True, "rules": {}, "update_check": True}
 
     def __init__(self, path):
         self.path = path
@@ -180,6 +180,36 @@ class ForegroundWatcher(threading.Thread):
             time.sleep(self.interval)
 
 
+# ----------------------------------------------------------------------------- updates
+
+RELEASES_API = "https://api.github.com/repos/SillyCrap/SillyPad/releases/latest"
+
+
+def latest_release(fetch=None):
+    """(version tag, release page URL) of the newest SillyPad release on GitHub, or None."""
+    def default_fetch(url):
+        import urllib.request
+        req = urllib.request.Request(url, headers={"User-Agent": "SillyPad-Bridge", "Accept": "application/vnd.github+json"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return r.read()
+    try:
+        data = json.loads((fetch or default_fetch)(RELEASES_API))
+        return data["tag_name"], data["html_url"]
+    except Exception:  # noqa: BLE001  (offline, rate-limited… try again tomorrow)
+        return None
+
+
+def newer_than(tag, current):
+    import sillypad_net as net
+    return net.version_tuple(tag) > net.version_tuple(current)
+
+
+def phone_is_outdated(app_version, bridge_version):
+    """Apps before 1.6 don't report a version at all: those are outdated too."""
+    import sillypad_net as net
+    return not app_version or net.version_tuple(app_version) < net.version_tuple(bridge_version)
+
+
 # ----------------------------------------------------------------------------- tray icon
 
 def make_icon(color):
@@ -210,6 +240,8 @@ class TrayApp:
         self.rules = RuleEngine(settings)
         self.watcher = ForegroundWatcher(self.on_foreground)
         self.state = None
+        self.update = None                 # (tag, url) when a newer bridge is out
+        self.told_outdated = set()         # phones already told about an outdated app
         self.icon = pystray.Icon("SillyPadBridge", make_icon(COLORS["waiting"]), "SillyPad Bridge", self.menu())
 
     # --- menu ---
@@ -225,6 +257,10 @@ class TrayApp:
             P.MenuItem("Game rules…", lambda: self.open_window(self.rules_window)),
             P.MenuItem("Approved phones…", lambda: self.open_window(self.phones_window)),
             P.MenuItem("Rumble to phone", self.toggle_rumble, checked=lambda item: self.settings["rumble"]),
+            P.MenuItem(lambda item: f"Get update {self.update[0]}…" if self.update else "Up to date",
+                       self.open_update, visible=lambda item: self.update is not None),
+            P.MenuItem("Check for updates daily", self.toggle_update_check,
+                       checked=lambda item: self.settings["update_check"]),
             P.MenuItem("Start with Windows", self.toggle_startup, checked=lambda item: self.h["startup_entry"]() is not None),
             P.Menu.SEPARATOR,
             P.MenuItem("Open log", lambda: os.startfile(self.h["log_path"]())),
@@ -243,6 +279,30 @@ class TrayApp:
     def toggle_rumble(self):
         self.settings.set("rumble", not self.settings["rumble"])
         self.bridge.rumble_on = self.settings["rumble"]
+
+    def toggle_update_check(self):
+        self.settings.set("update_check", not self.settings["update_check"])
+
+    def open_update(self):
+        if self.update:
+            import webbrowser
+            webbrowser.open(self.update[1])
+
+    def update_loop(self):
+        """Once a day: is there a newer SillyPad on GitHub? (Only the version number is fetched.)"""
+        import sillypad_net as net
+        time.sleep(60)
+        while True:
+            if self.settings["update_check"]:
+                rel = latest_release()
+                if rel and newer_than(rel[0], net.VERSION) and (self.update is None or self.update[0] != rel[0]):
+                    self.update = rel
+                    self.notify(f"SillyPad {rel[0]} is available. Right-click the SillyPad icon → Get update.")
+                    try:
+                        self.icon.update_menu()
+                    except Exception:  # noqa: BLE001
+                        pass
+            time.sleep(24 * 3600)
 
     def toggle_startup(self):
         self.h["set_startup"](self.h["startup_entry"]() is None)
@@ -274,7 +334,20 @@ class TrayApp:
                 self.state = st
                 self.icon.icon = make_icon(COLORS.get(st, COLORS["waiting"]))
             self.icon.title = ("SillyPad Bridge: " + text)[:127]
+            self.check_phone_versions()
             time.sleep(1)
+
+    def check_phone_versions(self):
+        """Tell the user (once per phone) when a phone's SillyPad app is older than this bridge."""
+        import sillypad_net as net
+        server = self.bridge.server
+        if server is None:
+            return
+        for name, _player, version, _extra in server.phones():
+            if name not in self.told_outdated and phone_is_outdated(version, net.VERSION):
+                self.told_outdated.add(name)
+                self.notify(f"SillyPad on \"{name}\" is out of date (this PC has {net.VERSION}). "
+                            "Update it from Google Play or the GitHub release page.")
 
     def notify(self, text):
         try:
@@ -383,4 +456,5 @@ class TrayApp:
     def run(self):
         self.watcher.start()
         threading.Thread(target=self.refresh_loop, daemon=True).start()
+        threading.Thread(target=self.update_loop, daemon=True).start()
         self.icon.run()

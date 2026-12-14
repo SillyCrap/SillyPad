@@ -163,3 +163,21 @@ class ControllerReader(private val onChange: (PhysState) -> Unit) {
         hatX = 0f; hatY = 0f; lx = 0f; ly = 0f; rx = 0f; ry = 0f
     }
 }
+
+/** An extra controller's state sent as-is (no remapping): for split-screen players on this phone. */
+fun passthroughReport(p: PhysState): ByteArray {
+    val out = GamepadState()
+    for (i in 0 until Pad.COUNT) {
+        if (!p.pressed[i]) continue
+        when (i) {
+            Pad.UP -> out.dpadUp = true
+            Pad.DOWN -> out.dpadDown = true
+            Pad.LEFT -> out.dpadLeft = true
+            Pad.RIGHT -> out.dpadRight = true
+            else -> out.buttons = out.buttons or (1 shl Pad.BIT[i])
+        }
+    }
+    out.lt = p.lt; out.rt = p.rt
+    out.lx = p.lx; out.ly = p.ly; out.rx = p.rx; out.ry = p.ry
+    return out.toReport()
+}

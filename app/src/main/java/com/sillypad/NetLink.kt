@@ -38,6 +38,10 @@ class NetLink(
         fun onNetSwitchLayout(layout: String, program: String) {}
         /** Bass level 0..1 of what the PC is playing (bass rumble). */
         fun onNetBass(level: Float) {}
+        /** Which player this phone is on the PC (1-4; 0 = all controller slots taken). */
+        fun onNetPlayer(player: Int) {}
+        /** A game rumbled one of this phone's extra controllers (split-screen). */
+        fun onNetExtraRumble(sub: Int, big: Float, small: Float) {}
     }
 
     data class Bridge(val host: String, val port: Int, val id: String, val name: String) {
@@ -57,6 +61,13 @@ class NetLink(
 
     @Volatile var connected = false
         private set
+    /** The connected bridge's version ("" = a bridge older than 1.6, which doesn't say). */
+    @Volatile var bridgeVersion = ""
+        private set
+    /** This app's version, sent to the bridge. */
+    val appVersion: String = runCatching {
+        ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName
+    }.getOrNull() ?: ""
     /** The bridge to stay connected to (null = find one automatically). */
     @Volatile var target: Bridge? = null
         private set
@@ -213,7 +224,8 @@ class NetLink(
             s.connect(InetSocketAddress(b.host, b.port), 2500)
             s.soTimeout = 70_000                                  // time for the user to approve on the PC
             val o = s.getOutputStream()
-            o.write("HELLO 1 $phoneId ${Build.MODEL.replace("\n", " ")}\n".toByteArray()); o.flush()
+            val v = if (appVersion.isNotEmpty()) "v=$appVersion " else ""
+            o.write("HELLO 1 $phoneId $v${Build.MODEL.replace("\n", " ")}\n".toByteArray()); o.flush()
             val input = BufferedInputStream(s.getInputStream())
             var line = readLine(input)
             if (line == "WAIT") {
@@ -229,6 +241,7 @@ class NetLink(
             s.soTimeout = 0
             sock = s; out = o; lastRx = SystemClock.uptimeMillis(); connected = true
             acquireWifiLock()
+            bridgeVersion = line.substringAfter("\tv=", "").trim()
             status("Connected to ${b.name} (Wi-Fi)", true)
             main.post { listener.onBridgeConnected(b) }
             Thread({ readLoop(s, input) }, "net-read").apply { priority = Thread.MAX_PRIORITY; start() }
@@ -253,6 +266,13 @@ class NetLink(
                     val big = (payload[1].toInt() and 0xFF) / 255f
                     val small = (payload[2].toInt() and 0xFF) / 255f
                     main.post { listener.onNetRumble(big, small) }
+                } else if (n >= 2 && payload[0].toInt() == 10) {
+                    val player = payload[1].toInt() and 0xFF
+                    main.post { listener.onNetPlayer(player) }
+                } else if (n >= 4 && payload[0].toInt() == 12) {
+                    val sub = payload[1].toInt() and 0xFF
+                    val big = (payload[2].toInt() and 0xFF) / 255f; val small = (payload[3].toInt() and 0xFF) / 255f
+                    main.post { listener.onNetExtraRumble(sub, big, small) }
                 } else if (n >= 2 && payload[0].toInt() == 8) {
                     val level = (payload[1].toInt() and 0xFF) / 255f
                     main.post { listener.onNetBass(level) }
@@ -274,6 +294,14 @@ class NetLink(
         main.post { listener.onNetRumble(0f, 0f) }                 // stop any rumble in progress
         if (message != null) status(message, false)
         if (running) net.postDelayed({ attempt() }, 400)           // reconnect right away, not in 3 s
+    }
+
+    /** Gamepad state of an extra controller on this phone (split-screen player). Any thread. */
+    fun sendExtraPad(sub: Int, report: ByteArray) {
+        if (!connected) return
+        val data = ByteArray(1 + report.size); data[0] = sub.toByte()
+        System.arraycopy(report, 0, data, 1, report.size)
+        net.post { send(11, data) }
     }
 
     /** Ask the PC to start/stop measuring its bass (bass rumble). Safe to call from any thread. */

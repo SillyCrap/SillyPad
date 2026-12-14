@@ -69,6 +69,17 @@ def test_foreground_watcher_reports_changes_and_last_game():
     assert w.last_game == "game.exe"               # Windows' own UI and the bridge don't count
 
 
+def test_update_check_and_outdated_phones():
+    import json as _json
+    rel = t.latest_release(fetch=lambda url: _json.dumps({"tag_name": "v1.7.0", "html_url": "https://x/rel"}).encode())
+    assert rel == ("v1.7.0", "https://x/rel")
+    assert t.newer_than("v1.7.0", "1.6.0") and not t.newer_than("v1.6.0", "1.6.0")
+    assert t.latest_release(fetch=lambda url: (_ for _ in ()).throw(OSError("offline"))) is None
+    assert t.phone_is_outdated("", "1.6.0")             # apps before 1.6 send no version
+    assert t.phone_is_outdated("1.5.0", "1.6.0") and not t.phone_is_outdated("1.6.0", "1.6.0")
+    assert t.Settings(os.path.join(tempfile.mkdtemp(), "s.json"))["update_check"] is True
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

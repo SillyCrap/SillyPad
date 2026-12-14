@@ -239,6 +239,23 @@ It also works on any Linux PC: `sudo python3 bridge/linux/sillypad_bridge_linux.
 - Tips: two Bluetooth links (controller → phone → PC) work best with Wi-Fi on **5 GHz** or off,
   since 2.4 GHz Wi-Fi shares the radio band. Keep the phone within a few meters of the PC.
 
+## Split-screen: several players on one PC
+- **Every phone that connects is its own player** (1–4), with its own virtual Xbox controller on the PC.
+  Each phone shows which player it is, and rumble goes to the right player's phone.
+- **Several controllers on one phone** become extra players: the first works as usual (with your layout's mapping),
+  each extra one is the next player (Menu → Mouse and controller → Split-screen).
+- Keyboard and mouse input is shared: any phone can type and move the mouse.
+- A phone that drops and reconnects gets its player number back, and its controller stays plugged in meanwhile,
+  so games don't lose track of who's who.
+- Windows supports 4 Xbox controllers; a 5th phone still works as keyboard and mouse.
+
+## Staying up to date
+The app and SillyPad Bridge tell each other their versions when they connect:
+- If the PC's Bridge is older, the phone says so (menu → connection card) and can hand the new version to the PC.
+- If a phone's app is older, the PC's taskbar icon shows a notification.
+- The Windows Bridge checks GitHub once a day for a new release (only the version number is fetched) and offers it
+  in its taskbar menu (**Get update**). Turn this off with **Check for updates daily**.
+
 ## Bass rumble
 Menu → Mouse and controller → **Bass rumble**: **Off / Glow only / Glow + vibrate**, with a sensitivity slider.
 SillyPad Bridge listens to what your PC or Steam Deck is playing and sends the phone only **how strong the deep bass is**

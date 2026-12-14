@@ -362,11 +362,11 @@ class Bridge:
         self.hid, self.vg, self.rumble_on = hid, vg, rumble   # hid / vg may be None (missing)
         self.inject = inject          # WinInput for Wi-Fi mode keyboard & mouse
         self.server = None            # net.NetServer when Wi-Fi mode is running
-        self.pad = None
+        self.pads = {}                # player -> virtual controller (each phone is its own player)
         self.pad_lock = threading.Lock()
         self.rumble_dev = None
         self.lock = threading.Lock()
-        self.last_rumble = None
+        self.last_rumble = {}         # player -> last (big, small) sent
         self.warned_no_vigem = False
         self.bass = None              # bass rumble: listens to the PC's audio while the phone wants it
         self.pad_type = "x360"        # "x360" or "ds4" (see sillypad_tray.PAD_TYPES)
@@ -375,22 +375,25 @@ class Bridge:
         self.phone_layouts = []       # the phone's layout names (Wi-Fi mode), for game rules
         self.trust = None
 
-    def _on_rumble(self, client, target, large_motor, small_motor, led_number, user_data):
-        # Called by ViGEm on its own thread whenever a game changes the rumble.
-        if not self.rumble_on:
-            return
-        key = (large_motor, small_motor)
-        if key == self.last_rumble:
-            return
-        self.last_rumble = key
-        with self.lock:
-            if self.rumble_dev is not None:
-                try:
-                    self.rumble_dev.write(rumble_report(large_motor, small_motor))
-                except OSError:
-                    pass
-        if self.server is not None:
-            self.server.send_rumble(large_motor, small_motor)        # Wi-Fi mode
+    def _rumble_for(self, player):
+        """ViGEm calls this (on its own thread) when a game rumbles that player's controller."""
+        def on_rumble(client, target, large_motor, small_motor, led_number, user_data):
+            if not self.rumble_on:
+                return
+            key = (large_motor, small_motor)
+            if self.last_rumble.get(player) == key:
+                return
+            self.last_rumble[player] = key
+            if player == 1:
+                with self.lock:
+                    if self.rumble_dev is not None:          # Bluetooth-mode phone
+                        try:
+                            self.rumble_dev.write(rumble_report(large_motor, small_motor))
+                        except OSError:
+                            pass
+            if self.server is not None:
+                self.server.send_rumble(large_motor, small_motor, player)   # that player's phone
+        return on_rumble
 
     def _warn_no_controller(self, detail=""):
         """Tell the user once, without stopping input: the pop-up runs on its own thread."""
@@ -402,32 +405,41 @@ class Bridge:
                 + (f"\n\n(details: {detail})" if detail else ""))
         threading.Thread(target=message, args=(text,), kwargs={"error": True}, daemon=True).start()
 
-    def ensure_pad(self):
-        """Create the virtual controller if needed. Never raises: input keeps flowing even if
-        the controller driver is missing or broken."""
-        if self.pad is not None:
+    def _create_pad(self, player):
+        pad = self.vg.VDS4Gamepad() if self.pad_type == "ds4" else self.vg.VX360Gamepad()
+        pad.register_notification(callback_function=self._rumble_for(player))
+        self.pads[player] = pad
+        log(f"Player {player}: virtual " + ("DualShock 4" if self.pad_type == "ds4" else "Xbox 360") + " controller created.")
+
+    def ensure_pad(self, player=1):
+        """Create that player's virtual controller if needed (call with pad_lock held). Never raises:
+        input keeps flowing even if the controller driver is missing or broken.
+        Lower-numbered players are plugged in first, so Windows numbers the controllers to match."""
+        if player in self.pads:
             return True
         if self.vg is None:
             self._warn_no_controller()
             return False
         if self.warned_no_vigem:
-            return False                           # creating it already failed; don't retry per report
+            return False                           # creating one already failed; don't retry per report
         try:
-            self.pad = self.vg.VDS4Gamepad() if self.pad_type == "ds4" else self.vg.VX360Gamepad()
-            self.pad.register_notification(callback_function=self._on_rumble)
+            for p in range(1, player + 1):
+                if p not in self.pads:
+                    self._create_pad(p)
         except Exception as e:  # noqa: BLE001  (e.g. VIGEM_ERROR_BUS_NOT_FOUND)
-            self.pad = None
             log(f"Couldn't create the virtual controller: {e!r}")
             self._warn_no_controller(repr(e))
             return False
-        log("Virtual " + ("DualShock 4" if self.pad_type == "ds4" else "Xbox 360") + " controller created.")
         return True
 
-    def apply(self, s):
-        with self.pad_lock:                      # Bluetooth and Wi-Fi may both feed the pad
-            if not self.ensure_pad():
+    def apply(self, s, player=1):
+        if player < 1:
+            return                                 # a phone without a controller slot (5th player)
+        with self.pad_lock:                        # Bluetooth and several phones may feed the pads
+            if not self.ensure_pad(player):
                 return
-            r = self.pad.report
+            pad = self.pads[player]
+            r = pad.report
             if self.pad_type == "ds4":
                 from sillypad_tray import xinput_to_ds4
                 d = xinput_to_ds4(s)
@@ -439,24 +451,26 @@ class Bridge:
                 r.wButtons = s["buttons"]
                 r.bLeftTrigger, r.bRightTrigger = s["lt"], s["rt"]
                 r.sThumbLX, r.sThumbLY, r.sThumbRX, r.sThumbRY = s["lx"], s["ly"], s["rx"], s["ry"]
-            self.pad.update()
+            pad.update()
 
     def set_pad_type(self, pad_type):
-        """Switch between Xbox 360 and DualShock 4: games see one controller unplug and the other plug in."""
+        """Switch between Xbox 360 and DualShock 4: games see the controllers unplug and the new type plug in."""
         if pad_type not in ("x360", "ds4") or pad_type == self.pad_type:
             return
         with self.pad_lock:
-            old, self.pad, self.pad_type = self.pad, None, pad_type
-            if old is not None:
+            players = sorted(self.pads)
+            old, self.pads, self.pad_type = self.pads, {}, pad_type
+            for pad in old.values():
                 try:
-                    old.reset(); old.update()
-                    old.unregister_notification()        # its rumble callback goes with it
+                    pad.reset(); pad.update()
+                    pad.unregister_notification()        # its rumble callback goes with it
                 except Exception:
                     pass
-                del old                                   # vgamepad unplugs the virtual pad when it's freed
-                import gc
-                gc.collect()
-                self.ensure_pad()                         # plug in the new type right away
+            del old                                       # vgamepad unplugs a virtual pad when it's freed
+            import gc
+            gc.collect()
+            if players:
+                self.ensure_pad(players[-1])              # plug the new type back in, in player order
         log("Controller type: " + ("PlayStation DualShock 4" if pad_type == "ds4" else "Xbox 360"))
 
     def switch_phone_layout(self, layout, program=""):
@@ -469,21 +483,26 @@ class Bridge:
             return "approve", f"\"{self.awaiting_approval}\" is waiting for your OK"
         ctl = "DualShock 4" if self.pad_type == "ds4" else "Xbox 360"
         if self.server is not None and self.server.connected:
-            return "connected", f"Connected: {self.server.client_name or 'phone'} (Wi-Fi) · {ctl}"
+            phones = self.server.phones()
+            who = ", ".join(f"{name} (P{p})" if p else f"{name} (keyboard/mouse only)" for name, p, _, _ in phones)
+            return "connected", f"Connected: {who} · {ctl}"
         if self.bt_connected:
             return "connected", f"Connected: phone (Bluetooth) · {ctl}"
         return "waiting", "Waiting for the phone…"
 
-    def neutral(self):
+    def neutral(self, player=None):
+        """Let go of everything on one player's controller (or all). The controller stays plugged in,
+        so a game doesn't lose track of the player while their phone reconnects."""
         with self.pad_lock:
-            if self.pad is not None:
-                self.pad.reset()
-                self.pad.update()
+            for p, pad in self.pads.items():
+                if player is None or p == player:
+                    pad.reset()
+                    pad.update()
 
     # --- Wi-Fi mode ---
 
-    def on_net_events(self, events):
-        """Input from the phone over Wi-Fi: applied the moment it arrives."""
+    def on_net_events(self, events, player=1):
+        """Input from a phone over Wi-Fi (player = that phone's controller slot): applied immediately."""
         for ev in events:
             kind = ev[0]
             if kind == "bass_wanted":
@@ -496,7 +515,9 @@ class Bridge:
             elif kind == "pad":
                 s = parse_gamepad(ev[1])
                 if s is not None:
-                    self.apply(s)
+                    self.apply(s, player)
+            elif kind == "player_gone":
+                self.neutral(player)
             elif self.inject is not None:
                 if kind == "key":
                     self.inject.key(ev[1], ev[2])
@@ -558,7 +579,7 @@ class Bridge:
             with self.lock:
                 self.rumble_dev = rdev
             with self.pad_lock:
-                self.ensure_pad()
+                self.ensure_pad(1)
             self.bt_connected = True
             log("Connected to SillyPad. Games now see an Xbox controller."
                   + ("" if self.rumble_on else " (rumble off)"))
@@ -575,10 +596,10 @@ class Bridge:
                 log("Phone disconnected. Waiting for it to come back...")
             finally:
                 self.bt_connected = False
-                self.neutral()
+                self.neutral(1)
                 with self.lock:
                     self.rumble_dev = None
-                    self.last_rumble = None
+                    self.last_rumble.pop(1, None)
                 for d in (gdev, rdev):
                     try:
                         d.close()

@@ -16,6 +16,11 @@ Protocol (port 47800, UDP for discovery and TCP for input)
              phone -> bridge: 7 layout list starts, 6 one layout name (utf-8) - sent on connect/changes
              bridge -> phone: 8 bass level [0-255] (only while the phone asked for it)
              phone -> bridge: 9 bass wanted [1 = measure the PC's bass, 0 = stop]
+             bridge -> phone: 10 your player number [1-4, 0 = all controller slots taken]
+             phone -> bridge: 11 extra controller [sub 1-3][13-byte gamepad report] (split-screen)
+             bridge -> phone: 12 extra controller rumble [sub][big][small]
+  versions   HELLO may carry "v=<app version>" before the name; OK carries "\tv=<bridge version>"
+  players    every phone is its own player (own virtual controller); keyboard and mouse are shared
   Either side drops the connection after 6 s of silence (both ping every second).
 
 Security: a phone must be approved once (Windows asks; Steam Deck accepts new phones only
@@ -37,6 +42,19 @@ DISCOVER = b"SILLYPAD_DISCOVER 1"
 ID_PING, ID_KEYBOARD, ID_MOUSE, ID_GAMEPAD, ID_RUMBLE = 0, 1, 2, 3, 4
 ID_SWITCH_LAYOUT, ID_LAYOUT_NAME, ID_LAYOUTS_CLEAR = 5, 6, 7
 ID_BASS, ID_BASS_WANTED = 8, 9
+ID_PLAYER, ID_EXTRA_PAD, ID_EXTRA_RUMBLE = 10, 11, 12
+MAX_PLAYERS = 4                 # Windows' Xbox (XInput) controllers: 4 players
+
+# The bridge's version. Must match the app's versionName (a CI test checks this).
+VERSION = "1.6.0"
+
+
+def version_tuple(v):
+    """'1.6.0' -> (1, 6, 0); anything unreadable -> (0,)."""
+    try:
+        return tuple(int(x) for x in str(v).strip().lstrip("v").split("."))
+    except ValueError:
+        return (0,)
 REPORT_SIZES = {ID_KEYBOARD: 8, ID_MOUSE: 5, ID_GAMEPAD: 13}
 IDLE_TIMEOUT = 10.0     # seconds of silence before giving up on a phone (Wi-Fi hiccups are shorter)
 
@@ -106,6 +124,10 @@ class InputDecoder:
         rid, body = payload[0], bytes(payload[1:])
         if rid == ID_LAYOUTS_CLEAR:
             return [("layouts_clear",)]
+        if rid == ID_EXTRA_PAD:
+            if len(body) == 14 and 1 <= body[0] <= 3:
+                return [("pad_extra", body[0], bytes(body[1:]))]
+            return []
         if rid == ID_BASS_WANTED:
             return [("bass_wanted", bool(body[:1] == b"\x01"))]
         if rid == ID_LAYOUT_NAME:
@@ -161,11 +183,17 @@ class FrameReader:
 
 
 def parse_hello(line):
-    """'HELLO 1 <phone id> <name>' -> (phone_id, name) or None."""
+    """'HELLO 1 <phone id> [v=<app version>] <name>' -> (phone_id, name, version) or None.
+    (version is "" for older apps that don't send one.)"""
     parts = line.strip().split(" ", 3)
     if len(parts) < 3 or parts[0] != "HELLO" or parts[1] != PROTO or not parts[2]:
         return None
-    return parts[2][:64], (parts[3] if len(parts) > 3 else "Phone")[:64]
+    rest = parts[3] if len(parts) > 3 else ""
+    version = ""
+    if rest.startswith("v="):
+        v, _, rest = rest.partition(" ")
+        version = v[2:][:20]
+    return parts[2][:64], (rest or "Phone")[:64], version
 
 
 def bridge_reply(port, bridge_id, name):
@@ -328,32 +356,49 @@ class BassCapture:
 
 # ----------------------------------------------------------------------------- server
 
-class NetServer:
-    """Discovery responder + TCP server for one phone at a time (a reconnecting phone replaces
-    the old connection). Runs in background threads; reports are handled the moment they arrive.
+class _Client:
+    """One connected phone."""
 
-    on_events(list)      decoded input events (see InputDecoder), called from the connection thread
-    approve(id, name)    asked for phones not yet trusted; return True to allow (may block)
-    log(msg)             status messages
+    def __init__(self, sock, phone_id, name, version, addr):
+        self.sock, self.phone_id, self.name, self.version, self.addr = sock, phone_id, name, version, addr
+        self.decoder = InputDecoder()
+        self.subs = {}                  # 0 = the phone's own controller, 1-3 = extra controllers -> player
+        self.wants_bass = False
+        self.send_lock = threading.Lock()
+        self.drop_reason = ""
+
+    @property
+    def player(self):
+        return self.subs.get(0, 0)
+
+
+class NetServer:
+    """Discovery responder + TCP server for several phones at once (split-screen).
+
+    Every phone is its own player (1-4) with its own virtual controller; extra controllers on a
+    phone become more players. Keyboard and mouse input from any phone is shared. A phone that
+    reconnects replaces its old connection and gets its player number back.
+
+    on_events(events, player)   decoded input (see InputDecoder); player 0 = no controller slot
+    approve(id, name)           asked for phones not yet trusted; return True to allow (may block)
+    log(msg)                    status messages
     """
 
     def __init__(self, name, trust, on_events, approve, log=print, port=PORT, host="0.0.0.0"):
-        self.name = name.replace("\n", " ")[:40] or "PC"
+        self.name = name.replace("\n", " ").replace("\t", " ")[:40] or "PC"
         self.trust, self.on_events, self.approve, self.log = trust, on_events, approve, log
         self.port, self.host = port, host
-        self.client = None
-        self.client_name = ""
-        self.drop_reason = ""
+        self.clients = {}               # phone id -> _Client
+        self.player_of = {}             # (phone id, sub) -> player, remembered across reconnects
+        self.lock = threading.Lock()
         self.reported_errors = set()
-        self.client_lock = threading.Lock()
-        self.send_lock = threading.Lock()
         self.running = False
         self.udp = self.tcp = None
 
     # --- lifecycle ---
     def start(self):
         """Binds the port exclusively: if another bridge already runs, this raises instead of
-        silently sharing the port (Windows' SO_REUSEADDR would let two bridges split the phone's traffic)."""
+        silently sharing the port (Windows' SO_REUSEADDR would let two bridges split the phones' traffic)."""
         self.tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
@@ -365,7 +410,7 @@ class NetServer:
             self.tcp.bind((self.host, self.port))
             self.port = self.tcp.getsockname()[1]
             self.udp.bind((self.host, self.port))
-            self.tcp.listen(2)
+            self.tcp.listen(8)
         except OSError:
             for sk in (self.tcp, self.udp):
                 sk.close()
@@ -383,32 +428,75 @@ class NetServer:
                 s.close()
             except (OSError, AttributeError):
                 pass
-        self._drop_client()
+        with self.lock:
+            socks = [c.sock for c in self.clients.values()]
+        for sk in socks:
+            try:
+                sk.close()
+            except OSError:
+                pass
 
+    # --- who's connected ---
     @property
     def connected(self):
-        return self.client is not None
+        return bool(self.clients)
+
+    @property
+    def client_name(self):
+        with self.lock:
+            return ", ".join(c.name for c in self.clients.values())
+
+    def phones(self):
+        """[(name, player, app version, extra players)] of connected phones, for the tray."""
+        with self.lock:
+            return [(c.name, c.player, c.version, sorted(p for s, p in c.subs.items() if s)) for c in self.clients.values()]
+
+    def _held_players(self, except_key=None):
+        return {p for c in self.clients.values() for s, p in c.subs.items() if (c.phone_id, s) != except_key and p}
+
+    def _assign(self, client, sub):
+        """Player number for a phone's controller: its old number if still free, else the lowest free one."""
+        with self.lock:
+            if sub in client.subs:
+                return client.subs[sub]
+            key = (client.phone_id, sub)
+            held = self._held_players(except_key=key)
+            p = self.player_of.get(key)
+            if not p or p in held:
+                p = next((n for n in range(1, MAX_PLAYERS + 1) if n not in held), 0)
+            if p:
+                self.player_of[key] = p
+            client.subs[sub] = p
+            return p
 
     # --- outgoing ---
-    def send_rumble(self, big, small):
-        self._send(bytes([ID_RUMBLE, max(0, min(255, int(big))), max(0, min(255, int(small)))]))
+    def send_rumble(self, big, small, player=1):
+        """Rumble for one player's controller (goes to the phone that owns it)."""
+        big, small = max(0, min(255, int(big))), max(0, min(255, int(small)))
+        with self.lock:
+            owners = [(c, s) for c in self.clients.values() for s, p in c.subs.items() if p == player and p]
+        for c, s in owners:
+            self._send(bytes([ID_RUMBLE, big, small]) if s == 0 else bytes([ID_EXTRA_RUMBLE, s, big, small]), c)
 
     def send_bass(self, level):
-        """Bass level 0..1 for the phone's bass rumble."""
-        self._send(bytes([ID_BASS, max(0, min(255, int(level * 255)))]))
+        """Bass level 0..1, to every phone that asked for bass rumble."""
+        with self.lock:
+            targets = [c for c in self.clients.values() if c.wants_bass]
+        for c in targets:
+            self._send(bytes([ID_BASS, max(0, min(255, int(level * 255)))]), c)
 
     def send_switch_layout(self, layout, program=""):
-        """Ask the phone to switch to a layout ("" = back to the one it had before)."""
+        """Ask the phones to switch to a layout ("" = back to the one they had before)."""
         data = (layout + "\n" + program).encode("utf-8")[:250]
-        self._send(bytes([ID_SWITCH_LAYOUT]) + data)
+        with self.lock:
+            targets = list(self.clients.values())
+        for c in targets:
+            self._send(bytes([ID_SWITCH_LAYOUT]) + data, c)
 
-    def _send(self, payload, sock=None):
-        s = sock or self.client
-        if s is None:
-            return
+    def _send(self, payload, client):
         try:
-            with self.send_lock:
-                s.sendall(frame(payload))
+            with client.send_lock:
+                client.sock.sendall(frame(payload))
         except OSError:
             pass
 
@@ -438,17 +526,6 @@ class NetServer:
                 continue
             threading.Thread(target=self._handle, args=(sock, addr), daemon=True).start()
 
-    def _drop_client(self, only=None):
-        with self.client_lock:
-            s = self.client
-            if s is None or (only is not None and s is not only):
-                return
-            self.client = None
-        try:
-            s.close()
-        except OSError:
-            pass
-
     def _readline(self, sock, timeout):
         sock.settimeout(timeout)
         line = b""
@@ -460,14 +537,14 @@ class NetServer:
         return line.decode("utf-8", "replace")
 
     def _handle(self, sock, addr):
-        decoder = InputDecoder()
+        client = None
         try:
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)    # no batching: lowest latency
             hello = parse_hello(self._readline(sock, 10))
             if hello is None:
                 sock.sendall(b"DENIED bad hello\n")
                 return
-            phone_id, phone_name = hello
+            phone_id, phone_name, version = hello
             if not self.trust.trusted(phone_id):
                 sock.sendall(b"WAIT\n")
                 self.log(f"New phone \"{phone_name}\" ({addr[0]}) wants to connect.")
@@ -476,66 +553,98 @@ class NetServer:
                     sock.sendall(b"DENIED not allowed\n")
                     return
                 self.trust.trust(phone_id, phone_name)
-            sock.sendall(f"OK {self.name}\n".encode())
-            with self.client_lock:
-                old, self.client = self.client, sock
-                self.client_name = phone_name
-            if old is not None:
+            sock.sendall(f"OK {self.name}\tv={VERSION}\n".encode())
+            client = _Client(sock, phone_id, phone_name, version, addr)
+            with self.lock:
+                old = self.clients.get(phone_id)
+                self.clients[phone_id] = client
+            if old is not None:                      # the same phone reconnected (e.g. new IP): newest wins
                 try:
-                    old.close()                      # the phone reconnected (e.g. new IP): newest wins
+                    old.sock.close()
                 except OSError:
                     pass
-            self.log(f"Phone \"{phone_name}\" connected over Wi-Fi ({addr[0]}).")
-            self._serve(sock, decoder)
+            player = self._assign(client, 0)
+            self._send(bytes([ID_PLAYER, player]), client)
+            note = f"player {player}" if player else "no controller slot left (4 players already)"
+            if version and version_tuple(version) < version_tuple(VERSION):
+                note += f", app {version} is older than this bridge ({VERSION})"
+            self.log(f"Phone \"{phone_name}\" connected over Wi-Fi ({addr[0]}): {note}.")
+            self._serve(client)
         except OSError:
             pass
         finally:
-            rel = decoder.release_all()             # never leave a key or button held down
-            if rel:
-                self._deliver(rel)
-            if self.client is sock or self.client is None:
-                self._deliver([("bass_wanted", False)])   # nobody to send bass to: stop listening
-            was_current = self.client is sock
-            self._drop_client(only=sock)
+            if client is not None:
+                self._cleanup(client)
             try:
                 sock.close()
             except OSError:
                 pass
-            if was_current:
-                why = getattr(self, "drop_reason", "") or "connection lost"
-                self.log(f"Phone disconnected (Wi-Fi): {why}. Waiting for it to come back...")
-                self.drop_reason = ""
 
-    def _serve(self, sock, decoder):
+    def _cleanup(self, client):
+        rel = client.decoder.release_all()           # never leave a key or button held down
+        if rel:
+            self._deliver(rel, client.player)
+        for p in set(client.subs.values()):
+            if p:
+                self._deliver([("player_gone",)], p)  # its controller(s) go neutral, stay plugged in
+        with self.lock:
+            current = self.clients.get(client.phone_id) is client
+            if current:
+                del self.clients[client.phone_id]
+            anyone_wants = any(c.wants_bass for c in self.clients.values())
+        self._deliver([("bass_wanted", anyone_wants)], 0)
+        if current:
+            why = client.drop_reason or "connection lost"
+            self.log(f"Phone \"{client.name}\" disconnected (Wi-Fi): {why}. Waiting for it to come back...")
+
+    def _serve(self, client):
+        sock = client.sock
         reader = FrameReader()
         sock.settimeout(1.0)
         last_rx = last_ping = time.monotonic()
-        while self.running and self.client is sock:
+        while self.running and self.clients.get(client.phone_id) is client:
             now = time.monotonic()
             if now - last_ping >= 1.0:
-                self._send(bytes([ID_PING]), sock)
+                self._send(bytes([ID_PING]), client)
                 last_ping = now
             try:
                 data = sock.recv(4096)
             except socket.timeout:
                 if time.monotonic() - last_rx > IDLE_TIMEOUT:
-                    self.drop_reason = f"no signal from the phone for {IDLE_TIMEOUT:.0f} s (Wi-Fi dropped, or the app closed)"
+                    client.drop_reason = f"no signal from the phone for {IDLE_TIMEOUT:.0f} s (Wi-Fi dropped, or the app closed)"
                     return
                 continue
             if not data:
-                self.drop_reason = "the phone closed the connection"
+                client.drop_reason = "the phone closed the connection"
                 return
             last_rx = time.monotonic()
             for payload in reader.feed(data):
-                events = decoder.decode(payload)
+                events = client.decoder.decode(payload)
                 if events:
-                    self._deliver(events)
+                    self._route(client, events)
 
-    def _deliver(self, events):
+    def _route(self, client, events):
+        main = []
+        for ev in events:
+            if ev[0] == "pad_extra":                 # an extra controller on that phone = its own player
+                p = self._assign(client, ev[1])
+                if p:
+                    self._deliver([("pad", ev[2])], p)
+            elif ev[0] == "bass_wanted":
+                client.wants_bass = ev[1]
+                with self.lock:
+                    anyone = any(c.wants_bass for c in self.clients.values())
+                self._deliver([("bass_wanted", anyone)], 0)
+            else:
+                main.append(ev)
+        if main:
+            self._deliver(main, client.player)
+
+    def _deliver(self, events, player):
         """Hand input to the bridge. A problem applying it (e.g. the controller driver missing)
         must never cost the connection: log it once and keep going."""
         try:
-            self.on_events(events)
+            self.on_events(events, player)
         except Exception as e:  # noqa: BLE001
             key = type(e).__name__ + str(e)[:80]
             if key not in self.reported_errors:

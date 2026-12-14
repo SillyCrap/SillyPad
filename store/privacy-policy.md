@@ -26,6 +26,11 @@ SillyPad turns your phone into a touchpad, keyboard and game controller for your
 
 When you use "Set up your PC", SillyPad downloads SillyPad Bridge from GitHub (github.com), where it's published. Like any website, GitHub receives your phone's IP address for that download; see [GitHub's privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement). SillyPad sends no other information.
 
+## Update checks
+
+SillyPad Bridge on Windows asks GitHub once a day which version is the newest, so it can tell you about updates.
+Only the version number is fetched; you can turn this off in the Bridge's taskbar menu.
+
 ## Children
 
 SillyPad is not directed at children under 13 and does not knowingly collect information from anyone.

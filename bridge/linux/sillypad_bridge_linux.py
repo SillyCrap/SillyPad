@@ -399,45 +399,65 @@ def run(rumble_on=True, wifi=True):
     server = [None]
     bass = [None]
 
-    def send_rumble(strong, weak):
-        if not rumble_on:
-            return
-        report = rumble_report(strong, weak)
-        if report == bt["last"]:
-            return
-        bt["last"] = report
-        if bt["fd"] is not None:
-            try:
-                os.write(bt["fd"], report)
-            except OSError:
-                pass
-        if server[0] is not None:
-            server[0].send_rumble(report[1], report[2])
+    last_rumble = {}
+
+    def rumble_for(player):
+        """A game rumbled this player's controller: tell that player's phone."""
+        def send(strong, weak):
+            if not rumble_on:
+                return
+            report = rumble_report(strong, weak)
+            if last_rumble.get(player) == report:
+                return
+            last_rumble[player] = report
+            if player == 1 and bt["fd"] is not None:      # Bluetooth-mode phone is player 1
+                try:
+                    os.write(bt["fd"], report)
+                except OSError:
+                    pass
+            if server[0] is not None:
+                server[0].send_rumble(report[1], report[2], player)
+        return send
 
     if os.geteuid() != 0 and not os.access("/dev/uinput", os.W_OK):
         log("Needs root to create the virtual controller: run with sudo, or use install.sh.")
         sys.exit(1)
-    pad = wait_for_uinput(send_rumble)
-    log("Virtual Xbox 360 controller ready.")
+    # One virtual Xbox 360 controller per player; player 1's exists from the start.
+    pads = {1: wait_for_uinput(rumble_for(1))}
+    pads_lock = threading.Lock()
+    pad = pads[1]
+    log("Virtual Xbox 360 controller ready (player 1).")
+
+    def pad_for(player):
+        """That player's controller, creating it (and any lower-numbered ones first, so Steam
+        numbers the controllers like the phones do)."""
+        with pads_lock:
+            for p in range(1, player + 1):
+                if p not in pads:
+                    pads[p] = VirtualPad(rumble_for(p))
+                    log(f"Player {p}: virtual Xbox 360 controller created.")
+            return pads[player]
 
     kbm = None
     if wifi:
         kbm = VirtualKeyboardMouse()
 
-        def on_events(events):
+        def on_events(events, player=1):
             for e in events:
                 if e[0] == "bass_wanted" and bass[0] is not None:
                     bass[0].set_wanted(e[1])
-            events = [e for e in events if e[0] in ("pad", "key", "button", "move", "wheel")]
-            if not events:
-                return
-            pads = [e for e in events if e[0] == "pad"]
-            for e in pads:
-                st = parse_gamepad(bytes([ID_GAMEPAD]) + e[1])
-                if st is not None:
-                    pad.apply(st)
-            if len(pads) != len(events):
-                kbm.handle([e for e in events if e[0] != "pad"])
+                elif e[0] == "player_gone" and player in pads:
+                    pads[player].apply(neutral_state())   # stays plugged in while the phone reconnects
+            pad_events = [e for e in events if e[0] == "pad"]
+            if pad_events and player >= 1:
+                target = pad_for(player)
+                for e in pad_events:
+                    st = parse_gamepad(bytes([ID_GAMEPAD]) + e[1])
+                    if st is not None:
+                        target.apply(st)
+            rest = [e for e in events if e[0] in ("key", "button", "move", "wheel")]
+            if rest:
+                kbm.handle(rest)
 
         def approve(phone_id, name):
             ok = time.monotonic() - started < PAIRING_WINDOW
@@ -493,13 +513,16 @@ def run(rumble_on=True, wifi=True):
                     except OSError:
                         bt["fd"] = None
 
-            # Always service the virtual pad, so games' rumble requests are answered promptly
-            # whether the phone is on Bluetooth, Wi-Fi, or not connected at all.
-            waits = [pad.fd] + ([bt["fd"]] if bt["fd"] is not None else [])
-            timeouts = [max(0.0, next_scan - time.monotonic())] if bt["fd"] is None else []
-            if pad.stop_at is not None:
-                timeouts.append(max(0.0, pad.stop_at - time.monotonic()))
-            ready, _, _ = select.select(waits, [], [], min(timeouts) if timeouts else None)
+            # Always service every player's virtual pad, so games' rumble requests are answered
+            # promptly whether phones are on Bluetooth, Wi-Fi, or not connected at all.
+            with pads_lock:
+                all_pads = list(pads.values())
+            waits = [vp.fd for vp in all_pads] + ([bt["fd"]] if bt["fd"] is not None else [])
+            timeouts = [0.5]                                # pick up newly created pads quickly
+            if bt["fd"] is None:
+                timeouts.append(max(0.0, next_scan - time.monotonic()))
+            timeouts += [max(0.0, vp.stop_at - time.monotonic()) for vp in all_pads if vp.stop_at is not None]
+            ready, _, _ = select.select(waits, [], [], min(timeouts))
             if bt["fd"] is not None and bt["fd"] in ready:
                 try:
                     while True:
@@ -514,9 +537,10 @@ def run(rumble_on=True, wifi=True):
                             pad.apply(state)
                 except OSError:
                     drop_bluetooth("Bluetooth phone disconnected. Waiting for it to come back...")
-            if pad.fd in ready:
-                pad.handle_events()
-            pad.tick()
+            for vp in all_pads:
+                if vp.fd in ready:
+                    vp.handle_events()
+                vp.tick()
     except KeyboardInterrupt:
         pass
     finally:
@@ -525,7 +549,8 @@ def run(rumble_on=True, wifi=True):
             server[0].stop()
         if kbm is not None:
             kbm.close()
-        pad.close()
+        for vp in pads.values():
+            vp.close()
 
 
 def main():

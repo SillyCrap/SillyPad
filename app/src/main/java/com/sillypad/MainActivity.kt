@@ -168,7 +168,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         statusView = null; padView = null; drawer = null
 
         root = RootFrame(this).apply { setBackgroundColor(s.bg); setPadding(0, cutout.top, 0, cutout.bottom) }
-        root.preIme = { e -> reader.onKey(e) }
+        root.preIme = { e -> routeExtraKey(e) || reader.onKey(e) }
 
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
@@ -472,6 +472,9 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         }
         onStatus(lastStatus, lastConnected)
         refreshPadLabel()
+        if (bridgeOutdated()) row(conn, "Update the PC's Bridge", "It's ${net.bridgeVersion.ifEmpty { "older than 1.6" }}; this app is ${net.appVersion}",
+            "Update") { showPcSetup() }
+        if (appOutdated()) row(conn, "Update SillyPad", "Your PC has a newer version (${net.bridgeVersion})", "Update") { openAppUpdate() }
         row(conn, "Set up your PC or Steam Deck", "Get SillyPad Bridge onto your computer") { showPcSetup() }
 
         // ---- layouts
@@ -521,6 +524,10 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
                     if (i == 3) state.rumbleVibrate = false else { state.rumbleVibrate = true; state.rumbleTarget = i }
                     save(); d.dismiss()
                 }.show()
+        }
+        toggle(mc, "Split-screen", "Extra controllers on this phone become extra players", state.splitScreen) { v ->
+            state.splitScreen = v; save(); applyControllerFilter(); forgetMissingExtras()
+            if (!v) { extras.values.forEach { net.sendExtraPad(it.sub, GamepadState().toReport()) }; extras.clear() }
         }
         toggle(mc, "Rumble glow", "Screen edges glow when the game rumbles", state.rumbleGlow) { v -> state.rumbleGlow = v; save() }
         row(mc, "Glow strength", "How bright the rumble and bass glow is", "%.1fx".format(state.glowStrength)) { glowStrengthDialog() }
@@ -785,7 +792,8 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             state.bassSensitivity = v
         })
         box.addView(TextView(this).apply {
-            text = "Needs SillyPad Bridge 1.5 or newer on the computer, connected over Wi-Fi."
+            text = if (bridgeOutdated()) "Your PC's SillyPad Bridge is too old for bass rumble: update it (menu → Set up your PC)."
+                   else "Needs SillyPad Bridge 1.5 or newer on the computer, connected over Wi-Fi."
             textSize = 12f; alpha = 0.6f; setPadding(0, dp(8), 0, 0)
         })
         Dialogs.showTryItDialog(this, "Bass rumble", box) { save() }
@@ -893,6 +901,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         if (state.lastBridge != enc) { state.lastBridge = enc; save() }
         sentLayoutNames = null; shareLayoutNames()
         net.sendBassWanted(state.bassMode > 0)
+        root.postDelayed({ checkVersions() }, 600)     // after the player number has arrived
     }
 
     // ---------- game rules from the PC: switch layout while a game is in front ----------
@@ -1271,9 +1280,104 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         .mapNotNull { InputDevice.getDevice(it) }
         .filter { !it.isVirtual && ControllerReader.isGamepad(it.sources) }
 
+    /** Split-screen is active: Wi-Fi mode, setting on, and more than one controller connected. */
+    private fun splitActive() = state.splitScreen && state.connectionMode == MODE_WIFI && gamepads().size > 1
+
+    /** The phone's own controller: the chosen one, or else the first connected one. */
+    private fun primaryPad(): InputDevice? {
+        val pads = gamepads()
+        return pads.firstOrNull { it.descriptor == state.controllerDescriptor } ?: pads.firstOrNull()
+    }
+
     private fun applyControllerFilter() {
         val want = state.controllerDescriptor
-        reader.accept = { d -> want.isEmpty() || d?.descriptor == want }
+        reader.accept = { d ->
+            when {
+                want.isNotEmpty() && !splitActive() -> d?.descriptor == want
+                splitActive() -> d == null || d.id == primaryPad()?.id      // extras are handled separately
+                else -> true                                                 // one player: any controller
+            }
+        }
+    }
+
+    // ---------- split-screen: extra controllers on this phone are extra players ----------
+
+    private class Extra(val sub: Int, val reader: ControllerReader)
+    private val extras = HashMap<Int, Extra>()           // input device id -> its player slot on this phone
+
+    /** If [dev] is an extra controller (split-screen), returns its reader, creating it as needed. */
+    private fun extraFor(dev: InputDevice?): ControllerReader? {
+        if (dev == null || !ControllerReader.isGamepad(dev.sources) || !splitActive()) return null
+        if (dev.id == primaryPad()?.id) return null
+        extras[dev.id]?.let { return it.reader }
+        val sub = (1..3).firstOrNull { s -> extras.values.none { it.sub == s } } ?: return null
+        val r = ControllerReader { p -> net.sendExtraPad(sub, passthroughReport(p)); flashPad() }
+        extras[dev.id] = Extra(sub, r)
+        Toast.makeText(this, "${dev.name}: extra player on this phone", Toast.LENGTH_SHORT).show()
+        refreshPadLabel()
+        return r
+    }
+
+    private fun routeExtraKey(e: KeyEvent) = extraFor(e.device)?.onKey(e) == true
+    private fun routeExtraMotion(e: MotionEvent) = extraFor(e.device)?.onMotion(e) == true
+
+    private fun forgetMissingExtras() {
+        val present = gamepads().map { it.id }.toSet()
+        extras.entries.removeAll { (id, x) ->
+            (id !in present).also { gone -> if (gone) net.sendExtraPad(x.sub, GamepadState().toReport()) }   // let go
+        }
+    }
+
+    override fun onNetExtraRumble(sub: Int, big: Float, small: Float) {
+        val id = extras.entries.firstOrNull { it.value.sub == sub }?.key ?: return
+        InputDevice.getDevice(id)?.let { Rumble.controllers(listOf(it), big, small) }
+    }
+
+    // ---------- player number and versions ----------
+
+    private var myPlayer = -1
+    private var warnedBridgeOld = false
+
+    override fun onNetPlayer(player: Int) {
+        val changed = player != myPlayer
+        myPlayer = player
+        if (changed && player == 0)
+            Toast.makeText(this, "4 players are already connected: this phone works as keyboard and mouse only.", Toast.LENGTH_LONG).show()
+        else if (changed && player > 1) Toast.makeText(this, "You're player $player", Toast.LENGTH_SHORT).show()
+        refreshPadLabel()
+    }
+
+    private fun versionOf(v: String): List<Int> = v.trim().removePrefix("v").split(".").map { it.toIntOrNull() ?: 0 }
+    private fun older(a: String, b: String): Boolean {
+        val x = versionOf(a); val y = versionOf(b)
+        for (i in 0 until maxOf(x.size, y.size)) {
+            val p = x.getOrElse(i) { 0 }; val q = y.getOrElse(i) { 0 }
+            if (p != q) return p < q
+        }
+        return false
+    }
+    /** The PC's bridge is older than this app (bridges before 1.6 don't report a version). */
+    private fun bridgeOutdated() = net.connected && (net.bridgeVersion.isEmpty() || older(net.bridgeVersion, net.appVersion))
+    private fun appOutdated() = net.connected && net.bridgeVersion.isNotEmpty() && older(net.appVersion, net.bridgeVersion)
+
+    private fun checkVersions() {
+        if (bridgeOutdated() && !warnedBridgeOld && !isFinishing) {
+            warnedBridgeOld = true
+            AlertDialog.Builder(this).setTitle("Update SillyPad Bridge on your PC")
+                .setMessage("The Bridge on your computer is older than this app (" +
+                    (net.bridgeVersion.ifEmpty { "before 1.6" }) + " vs ${net.appVersion}), so newer features " +
+                    "like bass rumble and split-screen won't work yet. Everything else keeps working.\n\n" +
+                    "Update it now? This phone can hand the new version to your computer.")
+                .setPositiveButton("Update now") { _, _ -> showPcSetup() }
+                .setNegativeButton("Later", null).show()
+        }
+        refreshPadLabel()
+    }
+
+    private fun openAppUpdate() {
+        val market = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("market://details?id=$packageName"))
+        if (runCatching { startActivity(market) }.isFailure)
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(BridgeShare.RELEASES_PAGE))) }
     }
 
     private fun chooseController() {
@@ -1304,6 +1408,13 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             state.controllerDescriptor.isNotEmpty() -> "Chosen controller is offline"
             else -> "Controller: ${pads.first().name}" + if (pads.size > 1) " (+${pads.size - 1} more)" else ""
         }
+        if (myPlayer > 0 && lastConnected) pv.text = "Player $myPlayer · " + pv.text
+        if (myPlayer == 0 && lastConnected) pv.text = "Keyboard and mouse only (4 players already) · " + pv.text
+        if (extras.isNotEmpty()) pv.text = pv.text.toString() + " · +${extras.size} more player" + (if (extras.size > 1) "s" else "")
+        when {
+            lastConnected && bridgeOutdated() -> pv.text = pv.text.toString() + "\nThe PC's Bridge is out of date: tap Change → Set up your PC"
+            lastConnected && appOutdated() -> pv.text = pv.text.toString() + "\nA newer SillyPad is available"
+        }
         pv.setTextColor((state.scheme.text and 0x00FFFFFF) or 0xA6000000.toInt())
         if (!lastConnected) pv.text = lastStatus                     // while not connected, say why
     }
@@ -1320,11 +1431,12 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
 
     override fun onInputDeviceAdded(id: Int) {
         if (!ready) return
-        reader.forgetDevices(); refreshPadLabel()
+        reader.forgetDevices(); applyControllerFilter(); refreshPadLabel()
     }
     override fun onInputDeviceRemoved(id: Int) {
         if (!ready) return
-        router.releaseAll(); reader.reset(); reader.forgetDevices(); refreshPadLabel()
+        router.releaseAll(); reader.reset(); reader.forgetDevices()
+        forgetMissingExtras(); applyControllerFilter(); refreshPadLabel()
     }
     override fun onInputDeviceChanged(id: Int) {
         if (!ready) return
@@ -1334,10 +1446,11 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     // ============================================================ controller input
     // Controller events are grabbed first, so the controller works no matter what you're touching.
 
-    override fun dispatchKeyEvent(e: KeyEvent): Boolean = (ready && reader.onKey(e)) || super.dispatchKeyEvent(e)
+    override fun dispatchKeyEvent(e: KeyEvent): Boolean =
+        (ready && (routeExtraKey(e) || reader.onKey(e))) || super.dispatchKeyEvent(e)
 
     override fun dispatchGenericMotionEvent(e: MotionEvent): Boolean =
-        (ready && reader.onMotion(e)) || super.dispatchGenericMotionEvent(e)
+        (ready && (routeExtraMotion(e) || reader.onMotion(e))) || super.dispatchGenericMotionEvent(e)
 
     // ============================================================ lifecycle
 

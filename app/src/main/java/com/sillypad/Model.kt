@@ -242,6 +242,7 @@ class AppState(
     var bassSensitivity: Float = 1f,
     var animations: Int = 2,                 // 0 off, 1 subtle, 2 full
     var glowStrength: Float = 1f,            // rumble / bass glow intensity
+    var splitScreen: Boolean = true,         // extra controllers on this phone become extra players
 ) {
     private val base = Profile.keyboardMouse()
     /** Keyboard & Mouse first, then the user's layouts. */
@@ -271,7 +272,8 @@ class AppState(
                     o.optDouble("bubbleScale", 1.0).toFloat().coerceIn(0.4f, 3f),
                     o.optBoolean("setupOffered", false), o.optBoolean("menuDiscovered", false),
                     o.optInt("bassMode", 0).coerceIn(0, 2), o.optDouble("bassSensitivity", 1.0).toFloat().coerceIn(0.3f, 3f),
-                    o.optInt("animations", 2).coerceIn(0, 2), o.optDouble("glowStrength", 1.0).toFloat().coerceIn(0.2f, 2f))
+                    o.optInt("animations", 2).coerceIn(0, 2), o.optDouble("glowStrength", 1.0).toFloat().coerceIn(0.2f, 2f),
+                    o.optBoolean("splitScreen", true))
                     .also { st ->
                         // Layouts added in later versions show up once for people who already use the app.
                         if (st.starters < 2) { st.profiles.add(Profile.steamDeck()); st.starters = 2 }
@@ -299,7 +301,7 @@ class AppState(
             .put("accel", accel).put("scrollSpeed", scrollSpeed.toDouble()).put("naturalScroll", naturalScroll)
             .put("stickSpeed", stickSpeed.toDouble()).put("bubbleScale", bubbleScale.toDouble())
             .put("setupOffered", setupOffered).put("menuDiscovered", menuDiscovered)
-            .put("bassMode", bassMode).put("bassSensitivity", bassSensitivity.toDouble()).put("animations", animations).put("glowStrength", glowStrength.toDouble())
+            .put("bassMode", bassMode).put("bassSensitivity", bassSensitivity.toDouble()).put("animations", animations).put("glowStrength", glowStrength.toDouble()).put("splitScreen", splitScreen)
             .put("profiles", JSONArray().apply { profiles.forEach { put(it.toJson()) } })
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, o.toString()).apply()
     }
