@@ -53,6 +53,7 @@ class PetToysView(ctx: Context, private val world: PetWorld) : View(ctx) {
         val r = dp(22f)
         val floor = height - world.floorInset
         world.toys.add(Toy(Toy.POWER, r * 2 + Math.random().toFloat() * (width - 4 * r), floor - dp(40f) - Math.random().toFloat() * dp(70f), r, which.icon, which))
+        world.sound(PetSound.SPARKLE)
         invalidate()
     }
 

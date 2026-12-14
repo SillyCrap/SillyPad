@@ -528,6 +528,10 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         Matrix.rotateM(m, 0, -pet.rollDeg3d, 0f, 0f, 1f)                 // no cartoon tumbling in 3D: they stand the way down is
         Matrix.rotateM(m, 0, 12f - pet.tipDeg, 1f, 0f, 0f)        // seen from a little above
         Matrix.rotateM(m, 0, 90f - pet.turnDeg, 0f, 1f, 0f)       // head to the right at turn 0; a three-quarter view
+        // tricks, about the body's own middle: a backflip turns about its side (+X), nose (+Z) up and over;
+        // a roll turns about its length (+Z), over onto its back
+        if (pet.flipDeg3d != 0f) Matrix.rotateM(m, 0, -pet.flipDeg3d, 1f, 0f, 0f)
+        if (pet.rollDeg3dTrick != 0f) Matrix.rotateM(m, 0, pet.rollDeg3dTrick, 0f, 0f, 1f)
         Matrix.scaleM(m, 0, s * sxz, s * sy, s * sxz)
         Matrix.translateM(m, 0, 0f, -0.4f * modelH * (1f - sy) / sy, 0f)  // squash down onto the feet, not into the air
         Matrix.translateM(m, 0, -md.centre[0], -pivotY, -md.centre[2])

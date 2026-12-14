@@ -61,6 +61,25 @@ class PetMeadowView(ctx: Context, private val world: PetWorld, private val schem
     private val orb = Paint(Paint.ANTI_ALIAS_FLAG)
     private var lastTint = 0
 
+    /** Every few seconds, a sound of the time of day: birds while the sun is up (most around sunrise), crickets
+     *  once the stars are out, now and then an owl. They thin out and fade with the light, like the sky does. */
+    private var nextAmbient = 0L
+    private fun ambience(day: DayCycle.Look) {
+        val now = SystemClock.uptimeMillis()
+        if (!isShown || now < nextAmbient) return
+        val first = nextAmbient == 0L                                       // not the moment it opens
+        nextAmbient = now + 2500 + (Math.random() * 4500).toLong()
+        if (first) return
+        val birds = day.sunA * (0.35f + 0.65f * (1f - day.sunUp))          // the dawn chorus is the loudest
+        val crickets = day.stars
+        val r = Math.random().toFloat()
+        when {
+            r < birds * 0.8f -> world.sound(PetSound.CHIRP, 0.5f + 0.5f * birds)
+            r < crickets * 0.75f -> world.sound(PetSound.CRICKET, 0.5f + 0.5f * crickets)
+            crickets > 0.8f && r > 0.94f -> world.sound(PetSound.OWL)
+        }
+    }
+
     private val moonPath = android.graphics.Path()
     private val biteP = android.graphics.Path()
 
@@ -82,6 +101,7 @@ class PetMeadowView(ctx: Context, private val world: PetWorld, private val schem
         val w = width.toFloat(); val h = height.toFloat()
         // day and night: the sky's colours, stars, the sun or moon, and the grass in the same light
         val day = DayCycle.look()
+        ambience(day)
         sky.shader = LinearGradient(0f, 0f, 0f, h, intArrayOf(day.skyTop, day.skyBottom), null, Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, w, h, sky)
         if (day.stars > 0f) {

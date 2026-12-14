@@ -155,6 +155,12 @@ class PetWorld(private val ctx: Context) : SensorEventListener {
     fun treats() = toys.filter { it.alive && it.kind == Toy.TREAT }
     fun powerUps() = toys.filter { it.alive && it.kind == Toy.POWER }
 
+    /** Sound effects (the app plays them through [PetSfx]; tests listen in). [loud] scales the sound's own level. */
+    var sfx: ((what: PetSound, loud: Float) -> Unit)? = null
+    fun sound(what: PetSound, loud: Float = 1f) { sfx?.invoke(what, loud) }
+    /** When the dance tune last played (so two pets dancing together don't start it twice). */
+    var tuneAt = 0L
+
     /** A pet ate a power-up: the app plays the anime cut-scene, then calls [done] so the power starts. */
     var onPowerUp: ((pet: BuddyView, power: PowerUp, done: () -> Unit) -> Unit)? = null
 
@@ -173,11 +179,14 @@ class PetWorld(private val ctx: Context) : SensorEventListener {
             val drag = kotlin.math.exp((if (floaty) -0.15f else -0.4f) * dt); t.vx *= drag; t.vy *= drag
             t.x += t.vx * dt; t.y += t.vy * dt
             val bounce = if (t.kind == Toy.BALL) 0.7f else 0.25f
-            if (t.x < t.r) { t.x = t.r; if (t.vx < 0) t.vx = -t.vx * bounce }
-            if (t.x > w - t.r) { t.x = w - t.r; if (t.vx > 0) t.vx = -t.vx * bounce }
-            if (t.y < t.r) { t.y = t.r; if (t.vy < 0) t.vy = -t.vy * bounce }
+            var hit = 0f                                               // how hard it met a wall or the floor (px/s)
+            if (t.x < t.r) { t.x = t.r; if (t.vx < 0) { hit = -t.vx; t.vx = -t.vx * bounce } }
+            if (t.x > w - t.r) { t.x = w - t.r; if (t.vx > 0) { hit = t.vx; t.vx = -t.vx * bounce } }
+            if (t.y < t.r) { t.y = t.r; if (t.vy < 0) { hit = -t.vy; t.vy = -t.vy * bounce } }
             val floor = h - floorInset
-            if (t.y > floor - t.r) { t.y = floor - t.r; if (t.vy > 0) t.vy = -t.vy * bounce; t.vx *= kotlin.math.exp(-2f * dt) }
+            if (t.y > floor - t.r) { t.y = floor - t.r; if (t.vy > 0) { hit = maxOf(hit, t.vy); t.vy = -t.vy * bounce }; t.vx *= kotlin.math.exp(-2f * dt) }
+            // a bop for the ball, a tok for a treat; a toy just resting on the floor (gravity's nudge) is silent
+            if (hit > t.r * 8f) sound(if (t.kind == Toy.BALL) PetSound.BOUNCE else PetSound.PLOP, (hit / (t.r * 40f)).coerceIn(0.3f, 1f))
             t.spin += t.vx / t.r * dt
         }
         toys.removeAll { !it.alive }

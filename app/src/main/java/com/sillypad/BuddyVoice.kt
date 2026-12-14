@@ -15,7 +15,7 @@ import kotlin.math.sin
 
 /** What the companion is reacting to; each has its own noise. */
 enum class BuddySound { TAP, HAPPY, STARTLED, LAUGH, BONK, DIZZY, SNORE, CHEER, SAD, SLURP, CHARGE, PURR, FART, HMPH, MUNCH, YAWN, BOING, SNEEZE, SPIT, SHAKE,
-    TAG, HELLO, EW, HEY, WHOOSH, POW, YIPPEE, POWERUP, POWERDOWN, BELL }
+    TAG, HELLO, EW, HEY, WHOOSH, POW, YIPPEE, POWERUP, POWERDOWN, BELL, WHOA, GROAN }
 
 /**
  * Goat and llama noises, synthesized: a buzzy "throat" (sawtooth plus a little breath noise)
@@ -281,6 +281,12 @@ object BuddySynth {
             BuddySound.TAG -> if (goat) {                                     // "neh-NEH!": a cheeky two-note bleat
                 bleat(0.0, 0.16, 520.0, 560.0, EH, 12.0, 0.8); bleat(0.2, 0.3, 700.0, 760.0, AH, 14.0, 1.0)
             } else { bleat(0.0, 0.15, 260.0, 290.0, MM, 6.0, 0.8); bleat(0.18, 0.32, 360.0, 420.0, AH, 6.0, 1.0) }
+            BuddySound.WHOA -> if (goat) {                                    // sliding: a wobbly "whoa-oa-oa!"
+                bleat(0.0, 0.55, 620.0, 430.0, OO, 14.0, 1.0)
+            } else bleat(0.0, 0.6, 300.0, 200.0, AH, 9.0, 1.0)
+            BuddySound.GROAN -> if (goat) {                                   // a big stretch: "mmmmeh-hhh"
+                bleat(0.0, 0.6, 330.0, 410.0, MM, 6.0, 0.8); bleat(0.55, 0.2, 400.0, 300.0, EH, 8.0, 0.5)
+            } else bleat(0.0, 0.75, 170.0, 230.0, MM, 4.0, 0.9)
             BuddySound.HELLO -> if (goat) {                                   // a bright rising "meh-heh?"
                 bleat(0.0, 0.2, 420.0, 470.0, EH, 9.0, 0.8); bleat(0.24, 0.32, 480.0, 600.0, EH, 10.0, 0.9)
             } else { cluck(0.0); cluck(0.1, 0.8); bleat(0.2, 0.4, 230.0, 320.0, MM, 5.0, 0.9) }

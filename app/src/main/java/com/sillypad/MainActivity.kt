@@ -59,12 +59,15 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     /** Stiffles / Larry. Kept across rebuilds so they don't teleport when the layout changes. */
     private val petViews = LinkedHashMap<Int, BuddyView>()     // who -> pet (kept across rebuilds)
     private val buddyVoice = BuddyVoice()
+    private val petSfx by lazy { PetSfx(buddyVoice) }      // toys, hooves, birds: alongside the voices
     private val world by lazy {
         PetWorld(this).apply {
+            sfx = { what, loud -> petSfx.play(what, loud) }
             // a pet ate a power-up: the anime cut-scene plays over everything, then the power kicks in
             onPowerUp = { pet, power, done ->
                 val scene = PowerCutsceneView(this@MainActivity, power, pet.petName, pet.portraitRes, pet.facingRight, done)
                 root.addView(scene, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+                sound(PetSound.STING)
             }
         }
     }
@@ -1813,7 +1816,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             (getSystemService(Context.INPUT_SERVICE) as InputManager).unregisterInputDeviceListener(this)
             shareServer?.stop()
             screenLink?.stop()
-            buddyVoice.release()
+            buddyVoice.release(); petSfx.release()
             net.stop()
             hid.stop()
         }

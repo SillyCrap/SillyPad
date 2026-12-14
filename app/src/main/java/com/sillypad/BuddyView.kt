@@ -496,6 +496,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
             "ew!" -> say(BuddySound.EW, force = true)
             "hey!" -> say(BuddySound.HEY, force = true)
             "wheee!", "boing!" -> say(BuddySound.YIPPEE, force = true)
+            "whoa!" -> say(BuddySound.WHOA, force = true)
         }
     }
 
@@ -828,13 +829,13 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
             setMood(Mood.LAUGH, 1500); say(BuddySound.LAUGH, force = true)
         } else if (level > 0.3f && now - rumbleSince > 2000 && !rodeThisRumble && !brain.startles(level) && onGround) {
             rodeThisRumble = true                                                  // Larry: rides it
-            setMood(Mood.DANCE, 2200); say(BuddySound.HAPPY)
+            setMood(Mood.DANCE, 2200); say(BuddySound.HAPPY); danceTune()
         }
         // big pulses bounce them off the ground
         if (level > 0.6f && onGround && !grabbed && now - lastRumbleBounce > 420 && mood != Mood.SLEEP) {
             lastRumbleBounce = now
             hop(dp(170f) * level * (if (brain.startles(level)) 1.2f else 0.7f)); squash = 0.15f; dust(2, 0f, 1.3f, 0.8f)
-            if (Math.random() < 0.3) { val (fx0, fy0) = feet(); fx(FxKind.WORD, fx0, fy0 - radius * 1.2f, 0f, -dp(40f), 600L, dp(15f), (rnd() - 0.5f) * 20f, "BZZT!", Color.rgb(255, 230, 90)) }
+            if (Math.random() < 0.3) { val (fx0, fy0) = feet(); fx(FxKind.WORD, fx0, fy0 - radius * 1.2f, 0f, -dp(40f), 600L, dp(15f), (rnd() - 0.5f) * 20f, "BZZT!", Color.rgb(255, 230, 90)); world.sound(PetSound.BZZT) }
         }
         if (level > 0.2f) kickAll(3f * level)
         lastRumble = level
@@ -1089,12 +1090,13 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
             BuddyAct.LOOK -> setMood(Mood.LOOK, 2200)
             BuddyAct.NAP -> if (now - lastActivity > 8000) setMood(Mood.SLEEP, Long.MAX_VALUE / 4)
             BuddyAct.SULK -> sulk()
-            BuddyAct.DANCE -> setMood(Mood.DANCE, 4000)
-            BuddyAct.SHOW_OFF -> if (render3d) act(BuddyAct.FROLIC, now) else {   // a backflip! (cardboard only)
-                setMood(Mood.CHEER, 1200); hop(dp(560f)); spinVel += 15f * facing; kickAll(10f)
+            BuddyAct.DANCE -> { setMood(Mood.DANCE, 4000); danceTune() }
+            BuddyAct.SHOW_OFF -> if (onGround) {                                  // a backflip!
+                setMood(Mood.CHEER, 1200); hop(dp(560f)); kickAll(10f)
+                if (render3d) flipping = true else spinVel += 15f * facing         // 3D: head up and over (see flipDeg3d)
                 say(BuddySound.CHEER)
             }
-            BuddyAct.SCRATCH -> setMood(Mood.SCRATCH, 1700)
+            BuddyAct.SCRATCH -> { setMood(Mood.SCRATCH, 1700); world.sound(PetSound.SCRITCH) }
             BuddyAct.ZOOMIES -> {
                 setMood(Mood.ZOOMIES, 3800); zoomDir = if (px < width / 2f) 1f else -1f; say(BuddySound.LAUGH)
                 windupUntil = now + 420                                   // legs a blur on the spot... then ZOOM
@@ -1102,13 +1104,16 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
                     fx(FxKind.WORD, fx0 - zoomDir * radius, fy0 - radius * 1.2f, -zoomDir * dp(60f), -dp(30f), 700L, dp(20f), -zoomDir * 8f, "ZOOM!", Color.rgb(120, 220, 255))
                     say(BuddySound.WHOOSH, force = true) } }, 420)
             }
-            BuddyAct.ROLL -> if (render3d) act(BuddyAct.FROLIC, now) else if (onGround) { setMood(Mood.ROLL, 1300); spinVel = 7f * facing; hop(dp(150f)) }
+            BuddyAct.ROLL -> if (onGround) {
+                setMood(Mood.ROLL, 1300); hop(dp(150f))
+                if (render3d) rollStart = now else spinVel = 7f * facing           // 3D: over onto the back and round
+            }
             BuddyAct.FROLIC -> if (onGround) {
                 setMood(Mood.FROLIC, 3200 + (Math.random() * 1600).toLong()); nextLeap = now
                 if (Math.random() < 0.6) shout("wheee!") else say(BuddySound.YIPPEE, force = true)
             }
-            BuddyAct.SNIFF -> setMood(Mood.SNIFF, 2300)
-            BuddyAct.STRETCH -> setMood(Mood.STRETCH, 1900)
+            BuddyAct.SNIFF -> { setMood(Mood.SNIFF, 2300); postDelayed({ if (mood == Mood.SNIFF) world.sound(PetSound.SNUFFLE) }, 500) }
+            BuddyAct.STRETCH -> { setMood(Mood.STRETCH, 1900); say(BuddySound.GROAN, force = true) }
             BuddyAct.YAWN -> { setMood(Mood.YAWN, 1600); say(BuddySound.YAWN, force = true) }
             BuddyAct.SIT -> if (onGround) setMood(Mood.SIT, 3000 + (Math.random() * 3000).toLong())
             BuddyAct.SNEEZE -> sneeze()
@@ -1469,8 +1474,13 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
             say(BuddySound.BONK); brain.on(BuddyEvent.BONK)
             if (impact > dp(1300f) && mood != Mood.DIZZY) { setMood(Mood.DIZZY, 1600); activity() }
         }
-        if (onGround && airSince == 0L && prevAir > 0.18f && impact <= dp(650f)) { squash = max(squash, 0.18f); dust(2, 0f, 1.2f, 0.8f) }  // a little landing
-        if (onGround && airSince == 0L && prevAir > 0.25f) landCrouchUntil = now + 150                     // ...soaked up with bent legs
+        // (the frame they touch down: airSince still holds when they took off, prevAir how long they flew)
+        if (onGround && airSince != 0L && prevAir > 0.18f && impact <= dp(650f)) { squash = max(squash, 0.18f); dust(2, 0f, 1.2f, 0.8f) }  // a little landing
+        if (onGround && airSince != 0L && prevAir > 0.18f) {                                              // ...with a thump (and a jingle)
+            world.sound(PetSound.THUMP, (0.4f + prevAir).coerceAtMost(1f) * sizeScale.coerceIn(0.6f, 1.4f))
+            if (who == BUDDY_STIFFLES) world.sound(PetSound.JINGLE, 0.8f)
+        }
+        if (onGround && airSince != 0L && prevAir > 0.25f) landCrouchUntil = now + 150                     // ...soaked up with bent legs
         if (pendingJump > 0f && now >= jumpAt) { val sp = pendingJump; pendingJump = 0f; if (onGround && !grabbed) hop(sp) }
         if (grabbed) pendingJump = 0f
         // Sliding down a tilted phone without walking: they brace and drag their hooves (dust flying), "whoa!"
@@ -1485,6 +1495,8 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
             }
         }
         squash *= exp(-9f * dt)
+        footsteps(dt)
+        stepTricks(now, dt)
 
         prevAir = secondsInAir
         if (onGround) { airSince = 0L; flung = false } else if (airSince == 0L) {
@@ -1690,6 +1702,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         mood == Mood.PREEN -> "eat"
         mood == Mood.HAPPY || mood == Mood.CHEER || mood == Mood.ENJOY -> "happy"
         mood == Mood.SCOOT -> "scoot"
+        mood == Mood.ROLL -> "crouch"                                       // legs tucked in as they roll over
         mood == Mood.LICK -> "sniff"                                        // nose down to the glass, tongue out (Pet3DView)
         (mood == Mood.SAD || mood == Mood.SULK) && moodUntil - moodStart >= 1500 && onGround -> "sit"   // a good long pout
         mood == Mood.POWERING -> "happy"
@@ -1728,6 +1741,60 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
     private var nextLeap = 0L
     private var prevAir = 0f
     val shown get() = placed && !away
+
+    /** Hoof steps as they walk and run: one for every stride's worth of ground (Stiffles clops, Larry's pads
+     *  puff), quicker and louder at a run. Stiffles' bell jingles along when he runs. */
+    private fun footsteps(dt: Float) {
+        val sp = abs(vx)
+        if (grabbed || mood == Mood.SLEEP) { stepDist = 0f; return }
+        val running = sp > walkSpeed * 1.6f
+        if (!onGround) return                                            // a bound: the next step comes on touching down
+        if (prevAir in 0.04f..0.18f) {                                    // touched down from a bound (bigger jumps thump)
+            stepDist = 0f; steps++
+            world.sound(if (who == BUDDY_LARRY) PetSound.PAD else PetSound.CLOP, 1.2f)
+            return
+        }
+        if (!driving || sp < walkSpeed * 0.2f) { stepDist = 0f; return }
+        stepDist += sp * dt
+        val stride = heightPx * (if (running) 0.55f else 0.38f)
+        if (stepDist < stride) return
+        stepDist -= stride; steps++
+        world.sound(if (who == BUDDY_LARRY) PetSound.PAD else PetSound.CLOP, if (running) 1.3f else 0.9f)
+        if (running && who == BUDDY_STIFFLES && steps % 3 == 0) world.sound(PetSound.JINGLE, 0.6f)
+    }
+    private var stepDist = 0f
+    private var steps = 0
+    internal val stepsTaken get() = steps
+
+    /** 3D tricks. A backflip follows the jump (head up and back at the top, round by the landing), so it
+     *  always lands on its feet; if it comes down early it finishes the turn fast rather than snapping. */
+    var flipDeg3d = 0f; private set
+    /** 3D roll: over onto the back and round, sideways (degrees). */
+    var rollDeg3dTrick = 0f; private set
+    private var flipping = false
+    private var rollStart = 0L
+    private fun stepTricks(now: Long, dt: Float) {
+        if (flipping) {
+            val want = when {
+                !onGround -> 360f * airPhase.let { it * it * (3 - 2 * it) }    // in the air: round with the jump
+                flipDeg3d > 0f -> 360f                                         // down already: finish the turn
+                else -> 0f                                                     // not off the ground yet
+            }
+            flipDeg3d = min(want.coerceAtLeast(flipDeg3d), flipDeg3d + 900f * dt)   // only ever forward
+            if (flipDeg3d >= 359.5f || grabbed || (flipDeg3d == 0f && mood != Mood.CHEER)) { flipping = false; flipDeg3d = 0f }
+        }
+        if (rollStart != 0L) {
+            val t = (now - rollStart) / 900f
+            if (t >= 1f || grabbed) { rollStart = 0L; rollDeg3dTrick = 0f }
+            else rollDeg3dTrick = 360f * t * t * (3 - 2 * t) * (if (facing > 0) 1f else -1f)
+        }
+    }
+
+    /** Dancing: a little music-box tune (once, if they both start dancing together). */
+    private fun danceTune() {
+        val now = SystemClock.uptimeMillis()
+        if (now - world.tuneAt > 3000) { world.tuneAt = now; world.sound(PetSound.TUNE) }
+    }
 
     /** Tests: how many times "it" has changed hands in the current game of tag; spit in the air. */
     internal val tagCount get() = tagRounds
@@ -1846,6 +1913,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
                 val power = if (charging) 2.2f else 1f
                 t.vx = dir * dp(650f + (Math.random() * 400).toFloat()) * power + vx * 0.4f
                 t.vy = -dp(350f + (Math.random() * 300).toFloat()) * power
+                world.sound(PetSound.KICK, if (charging) 1f else 0.7f)
                 if (now - lastSound > 500) say(BuddySound.BOING)
                 kickAll(5f); brain.on(BuddyEvent.PLAYED)
                 if (goalAct == BuddyAct.CHASE_BALL && Math.random() < 0.3) { setMood(Mood.HAPPY, 600) }
