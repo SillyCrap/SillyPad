@@ -233,6 +233,10 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             if (!p.controller && !p.screen && !p.pets) setMargins(dp(90), 0, dp(90), 0)
         })
         content.addView(middle, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        // Presenter bar (slides): Back, hold for the laser pointer, Next, along the top of the touchpad / controller
+        if (p.presenter && !p.pets && !p.screen)
+            middle.addView(PresenterBar(this, router, hid, s.accent),
+                FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(10) })
 
         keyboard = if (p.keyboard) KeyboardView(this, hid, s).also {
             val h = (resources.displayMetrics.heightPixels * 0.48f).toInt()
@@ -557,6 +561,12 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
                 state.screenQuality.replaceFirstChar { it.uppercase() }) { screenQualityDialog() }
             toggle(cur, "Smooth picture", "Off keeps pixel-art games crisp", state.screenSmooth) { v ->
                 state.screenSmooth = v; save(); screenView?.smooth = v
+            }
+        }
+        toggle(cur, "Presenter (slides)", "Back / Next buttons, and hold Laser and point the phone for a laser dot on the PC", p.presenter) { v ->
+            closeDrawer {                                                          // fine on the Keyboard & Mouse layout too
+                if (state.profile.locked) state.basePresenter = v else state.profile.presenter = v
+                save(); rebuild()
             }
         }
         toggle(cur, "Keyboard", "Full keyboard along the bottom", p.keyboard) { v ->

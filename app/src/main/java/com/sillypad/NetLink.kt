@@ -55,6 +55,8 @@ class NetLink(
 
     companion object {
         const val PORT = 47800
+        /** Laser pointer for the bridge to draw: [x lo, x hi, y lo, y hi (0..65535 of the screen), on]. */
+        const val ID_POINTER = 13
         private const val DISCOVER = "SILLYPAD_DISCOVER 1"
         private const val IDLE_MS = 10_000L      // matches the bridge; short Wi-Fi hiccups don't disconnect
     }

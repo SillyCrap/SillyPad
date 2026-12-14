@@ -19,6 +19,7 @@ Protocol (port 47800, UDP for discovery and TCP for input)
              bridge -> phone: 10 your player number [1-4, 0 = all controller slots taken]
              phone -> bridge: 11 extra controller [sub 1-3][13-byte gamepad report] (split-screen)
              bridge -> phone: 12 extra controller rumble [sub][big][small]
+             phone -> bridge: 13 laser pointer [x u16][y u16][on] (presenter: the bridge draws a dot)
   versions   HELLO may carry "v=<app version>" before the name; OK carries "\tv=<bridge version>"
   players    every phone is its own player (own virtual controller); keyboard and mouse are shared
   Either side drops the connection after 6 s of silence (both ping every second).
@@ -43,6 +44,7 @@ ID_PING, ID_KEYBOARD, ID_MOUSE, ID_GAMEPAD, ID_RUMBLE = 0, 1, 2, 3, 4
 ID_SWITCH_LAYOUT, ID_LAYOUT_NAME, ID_LAYOUTS_CLEAR = 5, 6, 7
 ID_BASS, ID_BASS_WANTED = 8, 9
 ID_PLAYER, ID_EXTRA_PAD, ID_EXTRA_RUMBLE = 10, 11, 12
+ID_POINTER = 13                 # phone -> bridge: laser pointer [x lo, x hi, y lo, y hi (0-65535 of the screen), on]
 MAX_PLAYERS = 4                 # Windows' Xbox (XInput) controllers: 4 players
 
 # The bridge's version. Must match the app's versionName (a CI test checks this).
@@ -117,6 +119,7 @@ class InputDecoder:
     def __init__(self):
         self.keys = set()
         self.buttons = 0
+        self.pointer_on = False
 
     def decode(self, payload):
         if not payload:
@@ -130,6 +133,12 @@ class InputDecoder:
             return []
         if rid == ID_BASS_WANTED:
             return [("bass_wanted", bool(body[:1] == b"\x01"))]
+        if rid == ID_POINTER:
+            if len(body) != 5:
+                return []
+            x, y = struct.unpack_from("<HH", body)
+            self.pointer_on = body[4] == 1
+            return [("pointer", x / 65535, y / 65535, self.pointer_on)]
         if rid == ID_LAYOUT_NAME:
             return [("layout_name", body.decode("utf-8", "replace")[:60])] if body else []
         if REPORT_SIZES.get(rid) != len(body):
@@ -156,7 +165,9 @@ class InputDecoder:
         """Events that let go of everything still held (connection lost)."""
         ev = [("key", k, False) for k in sorted(self.keys)] + \
              [("button", i, False) for i in range(5) if self.buttons & (1 << i)]
-        self.keys, self.buttons = set(), 0
+        if self.pointer_on:
+            ev.append(("pointer", 0.5, 0.5, False))          # the phone left mid-presentation: hide the laser
+        self.keys, self.buttons, self.pointer_on = set(), 0, False
         return ev
 
 

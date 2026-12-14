@@ -105,12 +105,14 @@ data class Profile(
     var pets: Boolean = false,
     /** The built-in Keyboard & Mouse layout: always available, never edited or deleted. */
     val locked: Boolean = false,
+    /** Presenter bar: Back, hold-for-laser-pointer, Next (for slides). */
+    var presenter: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("name", name).put("keyboard", keyboard)
         .put("buttons", JSONArray().apply { buttons.forEach { put(it.toJson()) } })
         .put("mapping", JSONArray().apply { mapping.forEach { put(it.toJson()) } })
-        .put("leftStick", leftStick.name).put("rightStick", rightStick.name).put("controller", controller).put("screen", screen).put("pets", pets)
+        .put("leftStick", leftStick.name).put("rightStick", rightStick.name).put("controller", controller).put("screen", screen).put("pets", pets).put("presenter", presenter)
 
     fun duplicate(newName: String): Profile = fromJson(toJson()).also { it.name = newName }
 
@@ -124,6 +126,7 @@ data class Profile(
             p.controller = o.optBoolean("controller", false)
             p.screen = o.optBoolean("screen", false)
             p.pets = o.optBoolean("pets", false)
+            p.presenter = o.optBoolean("presenter", false)
             return p
         }
 
@@ -276,14 +279,15 @@ class AppState(
     var screenQuality: String = "balanced",  // second screen: sharp / balanced / fast
     var screenSmooth: Boolean = false,       // second screen: smooth scaling (off = crisp pixels)
     var petsOnPads: Boolean = false,         // the pets on the on-screen gamepad layouts too (cardboard pets, mash-chaos)
-    var idDevice: String = "",               // the device [phoneId] was made on (copied to another phone: make a new one)
+    var idDevice: String = "",
+    var basePresenter: Boolean = false,      // the Keyboard & Mouse layout's presenter bar (that layout itself isn't saved)               // the device [phoneId] was made on (copied to another phone: make a new one)
 ) {
     fun buddyLove(who: Int) = if (who == BUDDY_LARRY) loveLarry else loveStiffles
     fun setBuddyLove(who: Int, v: Float) { if (who == BUDDY_LARRY) loveLarry = v else if (who == BUDDY_STIFFLES) loveStiffles = v }
 
     private val base = Profile.keyboardMouse()
     /** Keyboard & Mouse first, then the user's layouts. */
-    val all: List<Profile> get() = listOf(base) + profiles
+    val all: List<Profile> get() = listOf(base.also { it.presenter = basePresenter }) + profiles
     val scheme get() = SCHEMES[schemeIndex.coerceIn(0, SCHEMES.lastIndex)]
     val profile: Profile get() = all[current.coerceIn(0, all.lastIndex)]
 
@@ -348,7 +352,8 @@ class AppState(
                     o.optString("screenQuality", "balanced"), o.optBoolean("screenSmooth", false))
                     .also { st ->
                         st.petsOnPads = o.optBoolean("petsOnPads", st.petsEverywhere)
-                        st.idDevice = o.optString("idDevice", "")     // before 2.2 one switch did both
+                        st.idDevice = o.optString("idDevice", "")
+                        st.basePresenter = o.optBoolean("basePresenter", false)     // before 2.2 one switch did both
                         // 2.0 had one setting, "buddy" (0 none, 1 Stiffles, 2 Larry), shown on every layout: keep that choice.
                         if (!o.has("petsEverywhere") && o.has("buddy")) {
                             val b = o.optInt("buddy", BUDDY_NONE)
@@ -384,7 +389,7 @@ class AppState(
             .put("stickSpeed", stickSpeed.toDouble()).put("bubbleScale", bubbleScale.toDouble())
             .put("setupOffered", setupOffered).put("menuDiscovered", menuDiscovered)
             .put("bassMode", bassMode).put("bassSensitivity", bassSensitivity.toDouble()).put("animations", animations).put("glowStrength", glowStrength.toDouble()).put("splitScreen", splitScreen)
-            .put("petsEverywhere", petsEverywhere).put("petsOnPads", petsOnPads).put("idDevice", idDevice).put("playPets", playPets).put("floatGravity", floatGravity).put("pets3d", pets3d).put("buddySounds", buddySounds).put("buddySize", buddySize.toDouble()).put("buddyVolume", buddyVolume.toDouble())
+            .put("petsEverywhere", petsEverywhere).put("petsOnPads", petsOnPads).put("idDevice", idDevice).put("basePresenter", basePresenter).put("playPets", playPets).put("floatGravity", floatGravity).put("pets3d", pets3d).put("buddySounds", buddySounds).put("buddySize", buddySize.toDouble()).put("buddyVolume", buddyVolume.toDouble())
             .put("loveStiffles", loveStiffles.toDouble()).put("loveLarry", loveLarry.toDouble()).put("screenQuality", screenQuality).put("screenSmooth", screenSmooth)
             .put("profiles", JSONArray().apply { profiles.forEach { put(it.toJson()) } })
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, o.toString()).apply()

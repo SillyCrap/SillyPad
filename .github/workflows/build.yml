@@ -101,6 +101,7 @@ jobs:
           python bridge/test_tray.py
           python bridge/test_screen.py
           python bridge/test_screen_windows.py
+          python bridge/test_laser_windows.py
       - name: Build SillyPadBridge.exe
         run: |
           pip install -r bridge/requirements.txt pyinstaller

@@ -411,6 +411,19 @@ def test_changing_the_player_order():
         srv.stop()
 
 
+def test_laser_pointer_frames_and_hidden_when_the_phone_leaves():
+    d = n.InputDecoder()
+    assert d.decode(bytes([13, 0xFF, 0x7F, 0x00, 0x00, 1]))[0][0] == "pointer"
+    ev = d.decode(bytes([13, 0xFF, 0xFF, 0xFF, 0x7F, 1]))[0]
+    assert ev[1] == 1.0 and abs(ev[2] - 0.5) < 0.001 and ev[3] is True
+    assert d.decode(bytes([13, 1, 2])) == []                                      # malformed: ignored
+    assert ("pointer", 0.5, 0.5, False) in d.release_all()                         # phone gone mid-presentation
+    assert d.release_all() == []
+    import sillypad_laser as L
+    assert L.place(0.5, 0.5, 1920, 1080) == (960 - 23, 540 - 23)
+    assert L.place(-1, 2, 1920, 1080) == (-23, 1079 - 23)                         # clamped to the screen
+
+
 def test_extra_controllers_on_one_phone_become_more_players():
     srv, *_ = make_server()
     try:

@@ -374,6 +374,7 @@ class Bridge:
         self.bt_connected = False
         self.awaiting_approval = None # name of a phone waiting for the user's OK
         self.phone_layouts = []       # the phone's layout names (Wi-Fi mode), for game rules
+        self.laser = None             # the presenter's laser dot (made the first time a phone points)
         self.trust = None
 
     def _rumble_for(self, player):
@@ -519,6 +520,11 @@ class Bridge:
                     self.apply(s, player)
             elif kind == "player_gone":
                 self.neutral(player)
+            elif kind == "pointer":                       # presenter: the laser dot over everything
+                if self.laser is None:
+                    import sillypad_laser
+                    self.laser = sillypad_laser.LaserOverlay(log=log)
+                self.laser.update(ev[1], ev[2], ev[3])
             elif self.inject is not None:
                 if kind == "key":
                     self.inject.key(ev[1], ev[2])
