@@ -515,26 +515,6 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         if (appOutdated()) row(conn, "Update SillyPad", "Your PC has a newer version (${net.bridgeVersion})", "Update") { openAppUpdate() }
         row(conn, "Set up your PC or Steam Deck", "Get SillyPad Bridge onto your computer") { showPcSetup() }
 
-        // ---- pets
-        header("Pets")
-        val pc = card()
-        row(pc, "Pet World", "A grassy meadow with just the pets: pet them, fling them, feed them") { openPlayground() }
-        toggle(pc, "Pets on other layouts", "They hang out on top of your other screens too (taps go through them)",
-            state.petsEverywhere) { v ->
-            state.petsEverywhere = v; save()
-            attachPets(state.profile); effects?.bringToFront()
-            pets().forEach { b -> b.post { b.showOff() } }
-        }
-        toggle(pc, "3D pets in Pet World", "Off: the cardboard cut-outs", state.pets3d) { v ->
-            state.pets3d = v; save()
-            if (state.profile.pets) { attachPets(state.profile); effects?.bringToFront() }
-        }
-        toggle(pc, "Floaty gravity", "They drift and bob about like they're on the moon", state.floatGravity) { v ->
-            state.floatGravity = v; save(); world.floaty = v
-            if (!v) pets().forEach { it.activity() }
-        }
-        row(pc, "Pet settings", "Noises, volume, size and how they're feeling") { petSettingsDialog() }
-
         // ---- layouts
         header("Layouts")
         val lays = card()
@@ -605,6 +585,26 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         row(mc, "Bass rumble", "Glow (and vibrate) with the bass of what the PC plays",
             listOf("Off", "Glow", "Glow + vibrate")[state.bassMode.coerceIn(0, 2)]) { bassDialog() }
         row(mc, "Test rumble") { testRumble() }
+
+        // ---- pets
+        header("Pets")
+        val pc = card()
+        row(pc, "Pet World", "A grassy meadow with just the pets: pet them, fling them, feed them") { openPlayground() }
+        toggle(pc, "Pets on other layouts", "They hang out on top of your other screens too (taps go through them)",
+            state.petsEverywhere) { v ->
+            state.petsEverywhere = v; save()
+            attachPets(state.profile); effects?.bringToFront()
+            pets().forEach { b -> b.post { b.showOff() } }
+        }
+        toggle(pc, "3D pets in Pet World", "Off: the cardboard cut-outs", state.pets3d) { v ->
+            state.pets3d = v; save()
+            if (state.profile.pets) { attachPets(state.profile); effects?.bringToFront() }
+        }
+        toggle(pc, "Floaty gravity", "They drift and bob about like they're on the moon", state.floatGravity) { v ->
+            state.floatGravity = v; save(); world.floaty = v
+            if (!v) pets().forEach { it.activity() }
+        }
+        row(pc, "Pet settings", "Noises, volume, size and how they're feeling") { petSettingsDialog() }
 
         // ---- look and feel
         header("Look and feel")
