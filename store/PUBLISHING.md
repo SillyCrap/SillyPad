@@ -35,10 +35,11 @@ Let GitHub build with it:
   `[Convert]::ToBase64String([IO.File]::ReadAllBytes("sillypad-upload.jks"))` in PowerShell)
 
 ## 4. Get the signed app bundle (.aab)
-**Actions → Build → Run workflow → Run workflow.** When it finishes, open the run → **Artifacts** →
-download **SillyPad-play-bundle** (a zip with `SillyPad-play.aab` inside). That's the file Google Play wants (not the APK).
-Every release tag (`v…`) builds one too.
-For every update, raise `versionCode` (and `versionName`) in `app/build.gradle.kts` first. Play rejects a repeated `versionCode`.
+Play bundles are never put on public releases. Each release (and **Actions → Build Play bundle (private draft) → Run workflow**)
+puts `SillyPad-play-<version>.aab` on a **draft release called "Play bundles (private draft)"**. GitHub shows drafts only to you:
+open the repo's **Releases** page while signed in, and it's at the top. **Never publish that draft.**
+For every update, raise `versionCode` (and `versionName`, plus `VERSION` in `bridge/sillypad_net.py`) first.
+Play rejects a repeated `versionCode`.
 
 To build it on your own computer instead: put the key next to `settings.gradle.kts`, create `keystore.properties`
 (`storeFile=sillypad-upload.jks`, `storePassword=…`, `keyAlias=upload`, `keyPassword=…`), and run `./gradlew bundleRelease`.

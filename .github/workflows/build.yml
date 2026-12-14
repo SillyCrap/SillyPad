@@ -62,10 +62,16 @@ jobs:
           ./gradlew --no-daemon bundleRelease
           rm -f sillypad-upload.jks keystore.properties
           cp app/build/outputs/bundle/release/app-release.aab SillyPad-play.aab
-      - uses: actions/upload-artifact@v4
-        with:
-          name: SillyPad-play-bundle
-          path: SillyPad-play.aab
+      - name: Put it on the private "Play bundles" draft (only you can see drafts)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          mv SillyPad-play.aab "SillyPad-play-$VER.aab"
+          gh release view play-bundles -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create play-bundles --draft -R "$GITHUB_REPOSITORY" --title "Play bundles (private draft)" \
+              --notes "Google Play uploads. This is a draft, so only you can see it. Never publish it."
+          gh release upload play-bundles "SillyPad-play-$VER.aab" --clobber -R "$GITHUB_REPOSITORY"
 
   bridge:
     runs-on: windows-latest
@@ -118,9 +124,8 @@ jobs:
           path: SillyPadBridge-SteamDeck.tar.gz
 
   release:
-    # The Play bundle is attached when it built; a missing signing key never blocks the release.
-    if: startsWith(github.ref, 'refs/tags/v') && !cancelled() && needs.android.result == 'success' && needs.bridge.result == 'success' && needs.bridge-linux.result == 'success'
-    needs: [android, bridge, bridge-linux, play-bundle]
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [android, bridge, bridge-linux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -132,7 +137,6 @@ jobs:
             SillyPad.apk
             SillyPadBridge.exe
             SillyPadBridge-SteamDeck.tar.gz
-            SillyPad-play.aab
           append_body: true        # keep the notes written on GitHub; add the download guide below them
           body: |
 
@@ -142,6 +146,5 @@ jobs:
               For the controller, also install the free [ViGEmBus driver](https://github.com/nefarius/ViGEmBus/releases).
             - **SillyPadBridge-SteamDeck.tar.gz**: for Steam Deck / Linux. Extract it and run `bash install.sh` in Desktop Mode, once.
 
-            - **SillyPad-play.aab**: the Google Play upload of this version (for Play Console; phones use the APK).
 
             Tip: the app can hand the Bridge to your computer directly. In SillyPad, open the menu → **Set up your PC**.

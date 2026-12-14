@@ -1,8 +1,8 @@
-name: Add Play bundle to latest release
+name: Build Play bundle (private draft)
 
-# One click: builds the signed Google Play bundle (.aab) for the latest release's code and
-# attaches it to that release, so it downloads like the APK (no sign-in needed).
-# Actions tab -> "Add Play bundle to latest release" -> Run workflow.
+# One click: builds the signed Google Play bundle (.aab) for the latest release's code and puts it on
+# the private "Play bundles" draft release, which only you can see (never on a public release).
+# Actions tab -> "Build Play bundle (private draft)" -> Run workflow.
 on:
   workflow_dispatch:
 
@@ -41,7 +41,13 @@ jobs:
           ./gradlew --no-daemon bundleRelease
           rm -f sillypad-upload.jks keystore.properties
           cp app/build/outputs/bundle/release/app-release.aab SillyPad-play.aab
-      - name: Attach to the release
+      - name: Put it on the private "Play bundles" draft (only you can see drafts)
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ steps.tag.outputs.tag }}" SillyPad-play.aab --clobber -R "$GITHUB_REPOSITORY"
+        run: |
+          VER="${{ steps.tag.outputs.tag }}"; VER="${VER#v}"
+          mv SillyPad-play.aab "SillyPad-play-$VER.aab"
+          gh release view play-bundles -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create play-bundles --draft -R "$GITHUB_REPOSITORY" --title "Play bundles (private draft)" \
+              --notes "Google Play uploads. This is a draft, so only you can see it. Never publish it."
+          gh release upload play-bundles "SillyPad-play-$VER.aab" --clobber -R "$GITHUB_REPOSITORY"
