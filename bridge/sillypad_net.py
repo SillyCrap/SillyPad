@@ -46,7 +46,7 @@ ID_PLAYER, ID_EXTRA_PAD, ID_EXTRA_RUMBLE = 10, 11, 12
 MAX_PLAYERS = 4                 # Windows' Xbox (XInput) controllers: 4 players
 
 # The bridge's version. Must match the app's versionName (a CI test checks this).
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 
 
 def version_tuple(v):

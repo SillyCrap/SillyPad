@@ -101,6 +101,8 @@ data class Profile(
     var controller: Boolean = false,
     /** Second screen: show a PC window (e.g. a DS emulator's touch screen) instead of the touchpad. */
     var screen: Boolean = false,
+    /** Pet playground: an empty screen with the pets, toys and treats. */
+    var pets: Boolean = false,
     /** The built-in Keyboard & Mouse layout: always available, never edited or deleted. */
     val locked: Boolean = false,
 ) {
@@ -108,7 +110,7 @@ data class Profile(
         .put("name", name).put("keyboard", keyboard)
         .put("buttons", JSONArray().apply { buttons.forEach { put(it.toJson()) } })
         .put("mapping", JSONArray().apply { mapping.forEach { put(it.toJson()) } })
-        .put("leftStick", leftStick.name).put("rightStick", rightStick.name).put("controller", controller).put("screen", screen)
+        .put("leftStick", leftStick.name).put("rightStick", rightStick.name).put("controller", controller).put("screen", screen).put("pets", pets)
 
     fun duplicate(newName: String): Profile = fromJson(toJson()).also { it.name = newName }
 
@@ -121,6 +123,7 @@ data class Profile(
             p.rightStick = runCatching { StickMode.valueOf(o.optString("rightStick")) }.getOrDefault(StickMode.GAMEPAD)
             p.controller = o.optBoolean("controller", false)
             p.screen = o.optBoolean("screen", false)
+            p.pets = o.optBoolean("pets", false)
             return p
         }
 
@@ -147,10 +150,13 @@ data class Profile(
                 buttons += CustomButton("New tab", Action.key(KeyMap.letter('t'), KeyMap.MOD_LCTRL), 0.88f, 0.2f, 64)
                 buttons += CustomButton("Close", Action.key(KeyMap.letter('w'), KeyMap.MOD_LCTRL), 0.88f, 0.55f, 64)
             }
-            return mutableListOf(gaming, browsing, steamDeck(), secondScreen())
+            return mutableListOf(gaming, browsing, steamDeck(), secondScreen(), petPlayground())
         }
 
         /** A PC window on the phone, e.g. a DS emulator's bottom screen; your controller plays. */
+        /** Pet World: a grassy meadow with just the pets, to play with Stiffles and Larry. */
+        fun petPlayground() = Profile("Pet World", keyboard = false, pets = true)
+
         fun secondScreen() = Profile("Second screen", keyboard = false, screen = true)
 
         /** Steam's own controls, as Steam-button chords on the (virtual) Xbox controller. */
@@ -213,13 +219,18 @@ object Fx {
 const val BUDDY_NONE = 0
 const val BUDDY_STIFFLES = 1
 const val BUDDY_LARRY = 2
+const val PETS_BOTH = 3
+
+/** 0 / 1 / 2 / 3 (none, Stiffles, Larry, both) -> who to show. */
+fun petList(v: Int): List<Int> = when (v) { BUDDY_STIFFLES -> listOf(BUDDY_STIFFLES); BUDDY_LARRY -> listOf(BUDDY_LARRY)
+    PETS_BOTH -> listOf(BUDDY_STIFFLES, BUDDY_LARRY); else -> emptyList() }
 
 const val MODE_WIFI = 0
 const val MODE_BLUETOOTH = 1
 
 /** Version of the starter-layout set (2 = adds Steam Deck). */
 /** Version of the starter-layout set (2 = adds Steam Deck, 3 = Gaming becomes an on-screen controller). */
-const val STARTERS = 4
+const val STARTERS = 5
 /** Default pointer speed. */
 const val DEFAULT_SPEED = 2.0f
 
@@ -253,7 +264,9 @@ class AppState(
     var animations: Int = 2,                 // 0 off, 1 subtle, 2 full
     var glowStrength: Float = 1f,            // rumble / bass glow intensity
     var splitScreen: Boolean = true,         // extra controllers on this phone become extra players
-    var buddy: Int = BUDDY_STIFFLES,         // the on-screen companion: 0 none, 1 Stiffles, 2 Larry
+    var petsEverywhere: Boolean = false,     // the pets also hang out on the other layouts
+    var playPets: Int = PETS_BOTH,           // which pets: 1 Stiffles, 2 Larry, 3 both
+    var floatGravity: Boolean = false,       // floaty, moon-like gravity for the pets
     var buddySounds: Boolean = true,         // the companion makes noises
     var buddySize: Float = 1f,               // companion size multiplier
     var buddyVolume: Float = 0.7f,
@@ -295,7 +308,9 @@ class AppState(
                     o.optInt("bassMode", 0).coerceIn(0, 2), o.optDouble("bassSensitivity", 1.0).toFloat().coerceIn(0.3f, 3f),
                     o.optInt("animations", 2).coerceIn(0, 2), o.optDouble("glowStrength", 1.0).toFloat().coerceIn(0.2f, 2f),
                     o.optBoolean("splitScreen", true),
-                    o.optInt("buddy", BUDDY_STIFFLES).coerceIn(0, 2), o.optBoolean("buddySounds", true),
+                    o.optBoolean("petsEverywhere", false), o.optInt("playPets", PETS_BOTH).coerceIn(1, 3),
+                    o.optBoolean("floatGravity", false),
+                    o.optBoolean("buddySounds", true),
                     o.optDouble("buddySize", 1.0).toFloat().coerceIn(0.5f, 2f),
                     o.optDouble("buddyVolume", 0.7).toFloat().coerceIn(0f, 1f),
                     o.optDouble("loveStiffles", 0.3).toFloat().coerceIn(0f, 1f), o.optDouble("loveLarry", 0.3).toFloat().coerceIn(0f, 1f),
@@ -314,6 +329,7 @@ class AppState(
                             st.starters = 3
                         }
                         if (st.starters < 4) { st.profiles.add(Profile.secondScreen()); st.starters = 4 }
+                        if (st.starters < 5) { st.profiles.add(Profile.petPlayground()); st.starters = 5 }
                     }
             }.getOrElse { AppState() }
         }
@@ -329,7 +345,7 @@ class AppState(
             .put("stickSpeed", stickSpeed.toDouble()).put("bubbleScale", bubbleScale.toDouble())
             .put("setupOffered", setupOffered).put("menuDiscovered", menuDiscovered)
             .put("bassMode", bassMode).put("bassSensitivity", bassSensitivity.toDouble()).put("animations", animations).put("glowStrength", glowStrength.toDouble()).put("splitScreen", splitScreen)
-            .put("buddy", buddy).put("buddySounds", buddySounds).put("buddySize", buddySize.toDouble()).put("buddyVolume", buddyVolume.toDouble())
+            .put("petsEverywhere", petsEverywhere).put("playPets", playPets).put("floatGravity", floatGravity).put("buddySounds", buddySounds).put("buddySize", buddySize.toDouble()).put("buddyVolume", buddyVolume.toDouble())
             .put("loveStiffles", loveStiffles.toDouble()).put("loveLarry", loveLarry.toDouble()).put("screenQuality", screenQuality).put("screenSmooth", screenSmooth)
             .put("profiles", JSONArray().apply { profiles.forEach { put(it.toJson()) } })
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, o.toString()).apply()

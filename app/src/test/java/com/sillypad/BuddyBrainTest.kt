@@ -54,3 +54,39 @@ class BuddyBrainTest {
         assertFalse(BuddyBrain(BUDDY_LARRY).startles(0.4f))
     }
 }
+
+class BuddyBrainPlayTest {
+    private fun counts(b: BuddyBrain, c: BuddyContext) = (0 until 2000).map { b.choose(c) }.groupingBy { it }.eachCount()
+
+    @Test fun aTreatIsHardToResist() {
+        val c = counts(BuddyBrain(BUDDY_LARRY), BuddyContext(treat = true))
+        assertTrue("$c", (c[BuddyAct.EAT] ?: 0) > 1000)
+    }
+
+    @Test fun theyChaseTheBallAndPlayWithEachOther() {
+        val b = BuddyBrain(BUDDY_STIFFLES)
+        repeat(60) { b.tick(1f, asleep = false, busy = false, bass = 0f) }
+        assertTrue((counts(b, BuddyContext(ball = true))[BuddyAct.CHASE_BALL] ?: 0) > 300)
+        assertTrue((counts(b, BuddyContext(friend = true))[BuddyAct.PLAY_FRIEND] ?: 0) > 150)
+        assertEquals(0, counts(b, BuddyContext())[BuddyAct.CHASE_BALL] ?: 0)          // no ball, no chasing
+    }
+
+    @Test fun larryIsTheSpeedsterStifflesIsChaos() {
+        val goat = BuddyBrain(BUDDY_STIFFLES); val llama = BuddyBrain(BUDDY_LARRY)
+        goat.on(BuddyEvent.CONTROLLER); llama.on(BuddyEvent.CONTROLLER)
+        val c = BuddyContext(ball = true)
+        assertTrue(llama.scores(c)[BuddyAct.ZOOMIES]!! > goat.scores(c)[BuddyAct.ZOOMIES]!!)
+        assertTrue(llama.scores(c)[BuddyAct.CHASE_BALL]!! > goat.scores(c)[BuddyAct.CHASE_BALL]!!)
+        assertTrue(llama.personality.speed > goat.personality.speed)
+        assertTrue(goat.scores(c)[BuddyAct.ROLL]!! > llama.scores(c)[BuddyAct.ROLL]!!)
+        assertTrue(goat.startles(0.4f) && !llama.startles(0.4f))
+    }
+
+    @Test fun treatsCheerThemUp() {
+        val b = BuddyBrain(BUDDY_STIFFLES)
+        repeat(2) { b.on(BuddyEvent.MASH) }
+        assertTrue(b.grumpy)
+        repeat(3) { b.on(BuddyEvent.FED) }
+        assertFalse(b.grumpy)
+    }
+}

@@ -37,7 +37,7 @@ Connect a Bluetooth controller (GameSir, Xbox, PlayStation and more) to your pho
 • Game rules on Windows: the phone switches to the right layout when a game starts
 
 🐐 MEET STIFFLES AND LARRY
-A cardboard goat and llama who live on your screen. Tilt the phone and they tumble. Scratch their heads and they love you (and remember it). Poke their butts at your own risk. They jump when the game rumbles, dance to the bass, lick the screen when bored and head-butt the side if you mash buttons.
+Two cardboard pets with minds of their own. Visit them in Pet World, a little meadow where you can pet them, pick them up and fling them, drop treats, throw a ball and watch them play together. Or let them hang out on your keyboard. Tilt the phone and they tumble; scratch their heads and they love you (and remember it). Poke their butts at your own risk.
 
 🖥 SECOND SCREEN
 Show a PC window on your phone and touch it, perfect for a DS emulator's touch screen.

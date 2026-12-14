@@ -40,7 +40,7 @@ class BuddyRenderTest {
 
     private fun buddy(who: Int): BuddyView {
         val act = Robolectric.buildActivity(Activity::class.java).setup().get()
-        val b = BuddyView(act, who, null, 0.6f)
+        val b = BuddyView(act, who, null, 0.6f, PetWorld(act))
         act.setContentView(b)
         b.measure(View.MeasureSpec.makeMeasureSpec(1600, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(720, View.MeasureSpec.EXACTLY))
         b.layout(0, 0, 1600, 720)

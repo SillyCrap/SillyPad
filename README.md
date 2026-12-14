@@ -41,17 +41,19 @@ Get **SillyPad.apk** (phone) and, optionally, **SillyPadBridge.exe** (Windows) o
 
 ## New in 2.0: a real silly pad
 
-### Buddies: Stiffles the Goat and Larry the Llama
-A cardboard rag-doll companion lives on your screen (menu → Look and feel → Buddy). They never block your taps.
-- **Tilt** the phone and they tumble that way, bouncing and bonking off the screen edges.
-- **Tap** them, or tap them three times to make them laugh. **Scratch their head** and they love it.
-  **Poke their butt** and they fart.
-- Game **rumble** startles them (Larry is harder to scare); **bass** makes them dance; **shaking** the phone makes them dizzy.
-- They react to your **controller** too: they bounce with button presses, lean with the sticks and brace on the triggers.
-- **Mash** a button and they get fed up: they charge that side of the screen and head-butt it.
-- Left alone, a small **AI brain** decides what they do. They have needs (energy, boredom, affection, annoyance,
-  curiosity), so they wander, lick the screen, follow your finger, check out where you tapped, nap, sulk or show off.
-  They **remember** how you treat them.
+### Pets: Stiffles the Goat and Larry the Llama (2.1: Pet World)
+Cardboard rag-doll pets with a little AI brain. Find them under **menu → Pets**.
+- **Pet World** is a layout of its own: a grassy meadow with just the pets. Tap them, **stroke their heads** (they love it),
+  poke their butts (they fart), **hold one to pick it up and fling it**, drop **treats** and throw a **ball**, and watch the
+  two of them play, nuzzle, race for snacks and head-butt each other.
+- **Pets on other layouts** (off by default): they hang out on top of your keyboard and touchpad. Taps go straight through them.
+- **Floaty gravity**: moon-like drifting. On other layouts a floaty pet sometimes drifts right off the screen; its head then
+  pops up by the keys asking for help (a certain paperclip comes to mind). Tap the head and it floats back.
+- **Tilt** the phone and they fall that way. Game **rumble** startles them, **bass** makes them dance, **shaking** makes them dizzy,
+  your **controller** makes them bounce, and **mashing** a button makes them head-butt that side of the screen.
+- Left alone they wander, sniff, scratch, stretch, yawn, nap, get the zoomies, roll over, lick the screen or sulk,
+  depending on their needs (energy, boredom, affection, annoyance, curiosity) and personality: Stiffles is chaos,
+  Larry ("Speed Scoot", hence the cape and goggles) is the fast one, cool-headed but holds a grudge. They remember how you treat them.
 - All their noises are synthesized in the app. `store/make_buddies.py` cuts new art into puppet pieces.
 
 ### Second screen (Windows Bridge 2.0)

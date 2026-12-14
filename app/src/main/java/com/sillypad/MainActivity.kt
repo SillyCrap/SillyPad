@@ -46,7 +46,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     private lateinit var hid: HidController
     private lateinit var router: InputRouter
     private lateinit var net: NetLink
-    private val reader = ControllerReader { p -> router.onController(p); flashPad(); buddy?.controller(p) }
+    private val reader = ControllerReader { p -> router.onController(p); flashPad(); pets().forEach { it.controller(p) } }
 
     private lateinit var root: RootFrame
     private var keyboard: KeyboardView? = null
@@ -57,8 +57,12 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     private var stripLeft = true
     private var effects: EffectsView? = null
     /** Stiffles / Larry. Kept across rebuilds so they don't teleport when the layout changes. */
-    private var buddy: BuddyView? = null
+    private val petViews = LinkedHashMap<Int, BuddyView>()     // who -> pet (kept across rebuilds)
     private val buddyVoice = BuddyVoice()
+    private val world by lazy { PetWorld(this) }
+    private var toys: PetToysView? = null
+    private var meadow: PetMeadowView? = null
+    private fun pets(): Collection<BuddyView> = petViews.values
     /** Second screen: the PC window shown in the middle (layouts with "Second screen" on). */
     private var screenView: ScreenView? = null
     private var screenLink: ScreenLink? = null
@@ -183,7 +187,15 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         val middle = FrameLayout(this)
         controllerView = null
         screenView = null
-        if (p.screen) {
+        if (p.pets) {
+            touchpad = null
+            middle.addView(petToolbar(), FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+                .apply { topMargin = dp(8) })
+            middle.addView(TextView(this).apply {
+                text = "Tap · stroke the head · poke the butt · hold to pick up and fling · tilt the phone"
+                setTextColor(0xFFFFFFFF.toInt()); alpha = 0.6f; textSize = 12f; gravity = Gravity.CENTER
+            }, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply { bottomMargin = dp(6) })
+        } else if (p.screen) {
             touchpad = null
             val sv = ScreenView(this, s).also { it.smooth = state.screenSmooth; it.link = screenLink }
             screenView = sv
@@ -209,7 +221,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         val layer = ButtonLayer(this, router, s, p, onMoved = { save() }, onEditRequest = { editButton(it, false) })
         layer.editing = editing
         middle.addView(layer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply {
-            if (!p.controller && !p.screen) setMargins(dp(90), 0, dp(90), 0)
+            if (!p.controller && !p.screen && !p.pets) setMargins(dp(90), 0, dp(90), 0)
         })
         content.addView(middle, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
 
@@ -240,7 +252,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         if (!stripLeft) mainRow.addView(strip, LinearLayout.LayoutParams(stripW, MATCH_PARENT))
         sw.post { sw.hole = holeIn(sw) }
         root.addView(mainRow, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        attachBuddy()
+        attachPets(p)
 
         // Edit mode only: a small floating toolbar (gone again when you tap Done)
         if (editing) root.addView(editToolbar(p), FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
@@ -285,7 +297,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             effects?.tap(x, y)
             mash(if (x < root.width / 2f) -1 else 1)
         }
-        root.onFinger = { action, id, x, y -> buddy?.let { b -> b.finger(action, id, x - b.left, y - b.top) } }
+        root.onFinger = { action, id, x, y -> pets().forEach { b -> b.finger(action, id, x - b.left, y - b.top) } }
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placeMenuHint() }
 
         setContentView(root)
@@ -502,12 +514,29 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         if (appOutdated()) row(conn, "Update SillyPad", "Your PC has a newer version (${net.bridgeVersion})", "Update") { openAppUpdate() }
         row(conn, "Set up your PC or Steam Deck", "Get SillyPad Bridge onto your computer") { showPcSetup() }
 
+        // ---- pets
+        header("Pets")
+        val pc = card()
+        row(pc, "Pet World", "A grassy meadow with just the pets: pet them, fling them, feed them") { openPlayground() }
+        toggle(pc, "Pets on other layouts", "They hang out on top of your other screens too (taps go through them)",
+            state.petsEverywhere) { v ->
+            state.petsEverywhere = v; save()
+            attachPets(state.profile); effects?.bringToFront()
+            pets().forEach { b -> b.post { b.showOff() } }
+        }
+        toggle(pc, "Floaty gravity", "They drift and bob about like they're on the moon", state.floatGravity) { v ->
+            state.floatGravity = v; save(); world.floaty = v
+            if (!v) pets().forEach { it.activity() }
+        }
+        row(pc, "Pet settings", "Noises, volume, size and how they're feeling") { petSettingsDialog() }
+
         // ---- layouts
         header("Layouts")
         val lays = card()
         state.all.forEachIndexed { i, prof ->
             val sub = when {
                 prof.locked -> "Default: keyboard and touchpad"
+                prof.pets -> "Stiffles and Larry's meadow"
                 prof.screen -> "A PC window on the phone"
                 prof.controller -> "On-screen controller"
                 prof.keyboard -> "Touchpad and keyboard"
@@ -584,8 +613,6 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         row(look, "Tap bubbles", "Little emoji bubbles where you tap",
             EMOJI_SETS[state.emojiSet.coerceIn(0, EMOJI_SETS.lastIndex)].first.substringBefore(" ")) { chooseEmojiSet() }
         row(look, "Bubble size", null, "%.1fx".format(state.bubbleScale)) { bubbleSizeDialog() }
-        row(look, "Buddy", "A cardboard pal who tumbles when you tilt and reacts to your games",
-            Puppets.NAMES[state.buddy.coerceIn(0, 2)].substringBefore(" ")) { buddyDialog() }
         row(look, "Animations", "Ripples, key pops, menu and layout transitions",
             listOf("Off", "Subtle", "Full")[state.animations.coerceIn(0, 2)]) {
             AlertDialog.Builder(this).setTitle("Animations")
@@ -933,29 +960,82 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
 
     // ---------- Stiffles / Larry ----------
 
-    private fun attachBuddy() {
-        val who = state.buddy
-        if (who == BUDDY_NONE) { buddy = null; return }
-        rememberBuddy()
-        val b = buddy?.takeIf { it.who == who } ?: BuddyView(this, who, buddyVoice, state.buddyLove(who))
-        (b.parent as? ViewGroup)?.removeView(b)
-        b.sizeScale = state.buddySize
+    /** Puts the right pets on screen: the playground's in the Pets layout, otherwise the "every layout" choice. */
+    private fun attachPets(p: Profile) {
+        rememberPets()
+        val want = if (p.pets || state.petsEverywhere) petList(state.playPets) else emptyList()
+        world.playground = p.pets
+        world.floaty = state.floatGravity
+        meadow?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        meadow = if (p.pets) PetMeadowView(this, world, state.scheme).also { m ->
+            root.addView(m, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))           // behind everything
+            world.floorInset = m.grassHeight * 0.45f
+        } else null
+        if (!p.pets) world.floorInset = 0f
+        for (who in petViews.keys.toList()) if (who !in want) { petViews.remove(who)?.let { (it.parent as? ViewGroup)?.removeView(it) } }
+        toys?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        toys = if (p.pets) PetToysView(this, world).also { root.addView(it, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) } else null
+        if (!p.pets) world.toys.clear()
         buddyVoice.enabled = state.buddySounds; buddyVoice.volume = state.buddyVolume
-        buddy = b
-        root.addView(b, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        for (who in want) {
+            val b = petViews[who] ?: BuddyView(this, who, buddyVoice, state.buddyLove(who), world).also { petViews[who] = it }
+            (b.parent as? ViewGroup)?.removeView(b)
+            b.sizeScale = state.buddySize * (if (p.pets) 1.6f else 1f)
+            root.addView(b, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        }
     }
 
-    // Mashing: 7 presses within 1.6 s on one side of the screen makes the buddy head-butt that side.
+    /** The Pets layout's toolbar: treats, the ball, and who's playing. */
+    private fun petToolbar(): View {
+        val s = state.scheme
+        fun chip(label: String, on: Boolean = false, click: (TextView) -> Unit) = TextView(this).apply {
+            text = label; textSize = 13f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            fun paint(active: Boolean) {
+                setTextColor(if (active) s.bg else s.text)
+                background = GradientDrawable().apply { setColor(if (active) s.accent else s.surface); cornerRadius = dp(16).toFloat() }
+            }
+            paint(on)
+            setOnClickListener { click(this); if (tag == "toggle") paint(isSelected) }
+        }
+        fun toggleChip(label: String, who: Int) = chip(label, (state.playPets and who) != 0) { v ->
+            val next = state.playPets xor who
+            if (next == 0) { Toast.makeText(this, "Somebody has to play!", Toast.LENGTH_SHORT).show(); return@chip }
+            state.playPets = next; save(); v.isSelected = (next and who) != 0
+            attachPets(state.profile); effects?.bringToFront()
+            petViews[who]?.post { petViews[who]?.showOff() }
+        }.apply { tag = "toggle"; isSelected = (state.playPets and who) != 0 }
+        return LinearLayout(this).apply {
+            val lp = { LinearLayout.LayoutParams(WRAP_CONTENT, dp(34)).apply { marginEnd = dp(8) } }
+            addView(chip("🍎 Treat") { toys?.dropTreat() }, lp())
+            addView(chip("⚽ Ball") { toys?.throwBall() }, lp())
+            addView(toggleChip("Stiffles", BUDDY_STIFFLES), lp())
+            addView(toggleChip("Larry", BUDDY_LARRY), lp())
+            addView(chip("Floaty", state.floatGravity) { v ->
+                state.floatGravity = !state.floatGravity; save(); world.floaty = state.floatGravity; v.isSelected = state.floatGravity
+            }.apply { tag = "toggle"; isSelected = state.floatGravity }, lp())
+            addView(chip("Clear") { toys?.clear() }, lp())
+        }
+    }
+
+    /** Switch to the Pets layout (adding it back if it was deleted). */
+    private fun openPlayground() {
+        var i = state.all.indexOfFirst { it.pets }
+        if (i < 0) { state.profiles.add(Profile.petPlayground()); i = state.all.lastIndex; save() }
+        switchProfile(i)
+    }
+
+    // Mashing: 7 presses within 1.6 s on one side of the screen makes the pets head-butt that side.
     private val mashTimes = ArrayDeque<Pair<Long, Int>>()
     private fun mash(side: Int) {
-        val b = buddy ?: return
+        if (petViews.isEmpty()) return
         val now = android.os.SystemClock.uptimeMillis()
         mashTimes.addLast(now to side)
         while (mashTimes.isNotEmpty() && now - mashTimes.first().first > 1600) mashTimes.removeFirst()
         if (mashTimes.size >= 7) {
             val s = if (mashTimes.sumOf { it.second } < 0) -1 else 1
             mashTimes.clear()
-            b.mashed(s)
+            pets().forEach { it.mashed(s) }
         }
     }
 
@@ -968,8 +1048,8 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         mash(if (left) -1 else 1)
     }
 
-    /** Keep how much the buddy likes you, so they remember next time. */
-    private fun rememberBuddy() { buddy?.let { state.setBuddyLove(it.who, it.brain.affection) } }
+    /** Keep how much each pet likes you, so they remember next time. */
+    private fun rememberPets() { pets().forEach { state.setBuddyLove(it.who, it.brain.affection) } }
 
     override fun onResume() {
         super.onResume()
@@ -979,51 +1059,35 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     override fun onPause() {
         super.onPause()
         if (ready) screenLink?.stop()                 // no streaming in the background
-        if (ready && buddy != null) { rememberBuddy(); state.save(this) }
+        if (ready && petViews.isNotEmpty()) { rememberPets(); state.save(this) }
     }
 
-    private fun buddyDialog() {
+    private fun petSettingsDialog() {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(4), dp(20), 0) }
-        buddy?.let { b ->
-            box.addView(TextView(this).apply {
-                text = "${Puppets.NAMES[b.who].substringBefore(" ")} right now: ${b.describe()}"
-                textSize = 14f; typeface = Typeface.DEFAULT_BOLD; setPadding(0, 0, 0, dp(6))
-            })
-        }
-        box.addView(TextView(this).apply {
-            text = "Tilt the phone and they tumble that way. Tap them, shake the phone, or let a game rumble to see what happens. " +
-                "Taps go straight through them to the touchpad and keys.\n\nThey have moods: scratch their head and they'll warm up to you " +
-                "(they remember), annoy them and they sulk, or worse."
-            textSize = 13f; alpha = 0.8f
+        for (b in pets()) box.addView(TextView(this).apply {
+            text = "${Puppets.NAMES[b.who].substringBefore(" ")}: ${b.describe()}"
+            textSize = 14f; typeface = Typeface.DEFAULT_BOLD; setPadding(0, 0, 0, dp(4))
         })
-        val group = android.widget.RadioGroup(this)
-        Puppets.NAMES.forEachIndexed { i, t ->
-            group.addView(android.widget.RadioButton(this).apply { text = t; id = 600 + i; isChecked = state.buddy == i })
-        }
-        group.setOnCheckedChangeListener { _, id ->
-            rememberBuddy()
-            state.buddy = (id - 600).coerceIn(0, 2)
-            (buddy?.parent as? ViewGroup)?.removeView(buddy)
-            buddy = null
-            attachBuddy()
-            effects?.bringToFront()
-            buddy?.post { buddy?.showOff() }
-        }
-        box.addView(group)
+        box.addView(TextView(this).apply {
+            text = "Tilt the phone and they tumble that way. Scratch their heads and they warm up to you (they remember); " +
+                "annoy them and they sulk, or worse. In the Pets playground you can pick them up and throw them, " +
+                "drop treats and throw a ball."
+            textSize = 13f; alpha = 0.8f; setPadding(0, dp(4), 0, 0)
+        })
         box.addView(android.widget.CheckBox(this).apply {
             text = "Noises"; isChecked = state.buddySounds
-            setOnCheckedChangeListener { _, v -> state.buddySounds = v; buddyVoice.enabled = v; if (v) buddy?.showOff() }
+            setOnCheckedChangeListener { _, v -> state.buddySounds = v; buddyVoice.enabled = v; if (v) pets().firstOrNull()?.showOff() }
         })
         var lastPreview = 0L
         box.addView(Dialogs.slider(this, "Volume", 0f, 1f, state.buddyVolume, { "${(it * 100).toInt()}%" }) { v ->
             state.buddyVolume = v; buddyVoice.volume = v
             val now = android.os.SystemClock.uptimeMillis()
-            if (now - lastPreview > 700) { lastPreview = now; buddy?.showOff() }
+            if (now - lastPreview > 700) { lastPreview = now; pets().firstOrNull()?.showOff() }
         })
         box.addView(Dialogs.slider(this, "Size", 0.5f, 2f, state.buddySize, { "%.1fx".format(it) }) { v ->
-            state.buddySize = v; buddy?.sizeScale = v
+            state.buddySize = v; pets().forEach { it.sizeScale = v * (if (state.profile.pets) 1.6f else 1f) }
         })
-        Dialogs.showTryItDialog(this, "Buddy", box) { save() }
+        Dialogs.showTryItDialog(this, "Pets", box) { save() }
     }
 
     private fun chooseEmojiSet() {
@@ -1042,7 +1106,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     /** Rumble from the PC (via the bridge) or from the test. Returns what vibrated. */
     private fun doRumble(big: Float, small: Float): String {
         if (state.rumbleGlow) effects?.rumble(big, small)
-        buddy?.rumble(big, small)
+        pets().forEach { it.rumble(big, small) }
         return if (state.rumbleVibrate) Rumble.apply(this, state.rumbleTarget, rumbleControllers(), big, small) else "nothing"
     }
 
@@ -1091,7 +1155,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         if (state.bassMode == 0) return
         val l = (level * state.bassSensitivity).coerceIn(0f, 1f)
         effects?.bass(l)
-        buddy?.bass(l)
+        pets().forEach { it.bass(l) }
         if (state.bassMode == 2) {
             // Buzz on bass hits: when the bass jumps up past the threshold (not continuously).
             val now = android.os.SystemClock.uptimeMillis()
@@ -1434,7 +1498,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
 
     private fun refreshWaitingLabel() {
         val w = waitingLabel ?: return
-        w.visibility = if (lastConnected || editing) View.GONE else View.VISIBLE
+        w.visibility = if (lastConnected || editing || state.profile.pets) View.GONE else View.VISIBLE   // Pet World needs no PC
         w.text = when {
             state.connectionMode == MODE_WIFI -> when {
                 lastStatus.startsWith("Allow this phone") -> "⏳ Approve this phone on the PC"
@@ -1456,7 +1520,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
 
     override fun onStatus(text: String, connected: Boolean) {
         if (connected && !lastConnected) effects?.shimmer()       // a sweep of light when the PC connects
-        if (connected != lastConnected && ready) buddy?.connectedChanged(connected)
+        if (connected != lastConnected && ready) pets().forEach { it.connectedChanged(connected) }
         lastStatus = text; lastConnected = connected
         refreshWaitingLabel()
         // Important problems pop up; normal status stays in the drawer.
@@ -1643,12 +1707,12 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
 
     override fun onInputDeviceAdded(id: Int) {
         if (!ready) return
-        InputDevice.getDevice(id)?.takeIf { !it.isVirtual && ControllerReader.isGamepad(it.sources) }?.let { buddy?.controllerConnected(true) }
+        InputDevice.getDevice(id)?.takeIf { !it.isVirtual && ControllerReader.isGamepad(it.sources) }?.let { pets().forEach { b -> b.controllerConnected(true) } }
         reader.forgetDevices(); applyControllerFilter(); refreshPadLabel()
     }
     override fun onInputDeviceRemoved(id: Int) {
         if (!ready) return
-        if (knownPads.remove(id)) buddy?.controllerConnected(false)
+        if (knownPads.remove(id)) pets().forEach { it.controllerConnected(false) }
         router.releaseAll(); reader.reset(); reader.forgetDevices()
         forgetMissingExtras(); applyControllerFilter(); refreshPadLabel()
     }

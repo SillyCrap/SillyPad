@@ -14,7 +14,7 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /** What the companion is reacting to; each has its own noise. */
-enum class BuddySound { TAP, HAPPY, STARTLED, LAUGH, BONK, DIZZY, SNORE, CHEER, SAD, SLURP, CHARGE, PURR, FART, HMPH }
+enum class BuddySound { TAP, HAPPY, STARTLED, LAUGH, BONK, DIZZY, SNORE, CHEER, SAD, SLURP, CHARGE, PURR, FART, HMPH, MUNCH, YAWN, BOING }
 
 /**
  * Goat and llama noises, synthesized: a buzzy "throat" (sawtooth plus a little breath noise)
@@ -197,6 +197,31 @@ object BuddySynth {
                 val bp = BandPass(2800.0, 1500.0)
                 for (i in 0 until (0.15 * RATE).toInt()) if (at + i < out.size)
                     out[at + i] += bp.run(rng.bi()) * 3.0 * exp(-i.toDouble() / RATE * 22) * min(1.0, i.toDouble() / RATE / 0.004)
+            }
+            BuddySound.MUNCH -> for (bite in 0 until 4) {
+                // crunchy bites: a burst of crunch noise, then a little chew
+                val at = (bite * 0.2 * RATE).toInt()
+                val bp = BandPass(if (bite % 2 == 0) 1800.0 else 1300.0, 1400.0)
+                for (i in 0 until (0.09 * RATE).toInt()) {
+                    val k = at + i
+                    if (k < out.size) out[k] += bp.run(rng.bi()) * 2.4 * exp(-i.toDouble() / RATE * 30) * (0.5 + 0.5 * (if (rng.next() < 0.3) 1.0 else 0.2))
+                }
+                if (bite == 3) { if (goat) bleat(0.62, 0.18, 420.0, 470.0, EH, 9.0, 0.5) else bleat(0.62, 0.2, 230.0, 260.0, MM, 5.0, 0.5) }
+            }
+            BuddySound.YAWN -> if (goat) {
+                voice(out, 0, 0.75, rng, listOf(Formant(700.0, 150.0, 1.0), Formant(1100.0, 200.0, 0.6)),
+                    { t -> p * (380 - 120 * t / 0.75) }, env(0.75, 0.1, 0.3), 5.0, 0.25, 0.2)
+            } else {
+                voice(out, 0, 0.8, rng, listOf(Formant(650.0, 150.0, 1.0), Formant(1000.0, 200.0, 0.6)),
+                    { t -> p * (230 - 90 * t / 0.8) }, env(0.8, 0.12, 0.3), 4.0, 0.15, 0.2)
+            }
+            BuddySound.BOING -> {
+                var ph = 0.0
+                for (i in 0 until (0.35 * RATE).toInt()) {
+                    val t = i.toDouble() / RATE
+                    ph += (220 + 380 * exp(-t * 9) + 30 * sin(2 * PI * 14 * t)) / RATE
+                    out[i] += sin(2 * PI * ph) * exp(-t * 7)
+                }
             }
             BuddySound.SNORE -> {
                 // breathe in through a rattle, breathe out softly

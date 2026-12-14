@@ -1,0 +1,144 @@
+package com.sillypad
+
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.Build
+import android.os.SystemClock
+import android.view.Surface
+import android.view.WindowManager
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.sqrt
+
+/** A toy in the pet playground: a ball to chase, or a treat to eat. Screen pixels. */
+class Toy(val kind: Int, var x: Float, var y: Float, val r: Float, val look: String) {
+    var vx = 0f; var vy = 0f; var spin = 0f
+    var alive = true
+    var held = false
+    val born = SystemClock.uptimeMillis()
+    companion object { const val BALL = 0; const val TREAT = 1 }
+}
+
+/**
+ * Everything the pets share: which way is down (from the phone's tilt), shakes, the toys,
+ * and each other. One per screen.
+ */
+class PetWorld(private val ctx: Context) : SensorEventListener {
+
+    companion object {
+        const val FLOATY = 0.12f
+
+        /**
+         * The phone's accelerometer reading (device axes) -> the pull of gravity on screen
+         * (x right, y down, m/s²) for the screen's [rotation]. The reading points *up*
+         * (away from the ground), so gravity is the opposite.
+         * ROTATION_90 is landscape with the phone's top on the left: its +x axis points up the screen.
+         */
+        fun screenGravity(ax: Float, ay: Float, rotation: Int): Pair<Float, Float> = when (rotation) {
+            Surface.ROTATION_90 -> ay to ax
+            Surface.ROTATION_180 -> ax to -ay
+            Surface.ROTATION_270 -> -ay to -ax
+            else -> -ax to ay
+        }
+
+        /** Lying flat, the tilt barely pulls: add a gentle pull to the bottom so they still settle on the "floor". */
+        fun withFloor(gx: Float, gy: Float): Pair<Float, Float> {
+            val g = hypot(gx, gy)
+            return if (g >= 5f) gx to gy else gx to gy + (5f - g)
+        }
+    }
+
+    /** Gravity on screen (m/s²), smoothed. Starts as "down" so they fall before the sensor speaks. */
+    private var rawGx = 0f
+    private var rawGy = 9.8f
+    /** Floaty gravity: they drift about like they're on the moon. */
+    var floaty = false
+    val gx get() = rawGx * (if (floaty) FLOATY else 1f)
+    val gy get() = rawGy * (if (floaty) FLOATY else 1f)
+    /** The floor sits this far up from the bottom edge (Pet World's grass). */
+    var floorInset = 0f
+
+    val pets = ArrayList<BuddyView>()
+    val toys = ArrayList<Toy>()
+
+    /** Pet playground: pets can be picked up and thrown, and there are toys. */
+    var playground = false
+
+    var onShake: (() -> Unit)? = null
+
+    private val sensors = ctx.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+    private var gravitySensor = false
+    private var listening = 0
+    private var lastShake = 0L
+    private var shakes = 0
+
+    fun attach() {
+        if (listening++ > 0) return
+        val grav = sensors.getDefaultSensor(Sensor.TYPE_GRAVITY)
+        gravitySensor = grav != null
+        grav?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+        sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+    }
+
+    fun detach() {
+        if (--listening > 0) return
+        listening = 0
+        sensors.unregisterListener(this)
+    }
+
+    /** Tests: pretend the screen is turned this way. */
+    internal var rotationOverride: Int? = null
+
+    private fun rotation(): Int = rotationOverride ?: runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) ctx.display?.rotation ?: Surface.ROTATION_0
+        else @Suppress("DEPRECATION") (ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay.rotation
+    }.getOrDefault(Surface.ROTATION_0)
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    override fun onSensorChanged(e: SensorEvent) {
+        val ax = e.values[0]; val ay = e.values[1]; val az = e.values[2]
+        val isGravity = e.sensor.type == Sensor.TYPE_GRAVITY
+        if (e.sensor.type == Sensor.TYPE_ACCELEROMETER) {
+            // Shake: the reading jumps far from steady gravity, a few times in quick succession.
+            val jolt = abs(sqrt(ax * ax + ay * ay + az * az) - 9.81f)
+            val now = SystemClock.uptimeMillis()
+            if (jolt > 11f && now - lastShake > 120) {
+                shakes = if (now - lastShake < 600) shakes + 1 else 1
+                lastShake = now
+                if (shakes >= 3) { shakes = 0; onShake?.invoke(); pets.forEach { it.shaken() } }
+            }
+            if (gravitySensor) return                       // the gravity sensor gives a cleaner "down"
+        }
+        if (!isGravity && e.sensor.type != Sensor.TYPE_ACCELEROMETER) return
+        val (sx, sy) = withFloor(screenGravity(ax, ay, rotation()).first, screenGravity(ax, ay, rotation()).second)
+        val k = if (isGravity) 0.5f else 0.2f
+        rawGx += (sx - rawGx) * k; rawGy += (sy - rawGy) * k
+    }
+
+    // ---- toys
+
+    fun ball(): Toy? = toys.firstOrNull { it.alive && it.kind == Toy.BALL }
+    fun treats() = toys.filter { it.alive && it.kind == Toy.TREAT }
+
+    /** Toys fall and bounce like the pets do. */
+    fun stepToys(dt: Float, w: Float, h: Float, pxPerMs2: Float) {
+        for (t in toys) {
+            if (!t.alive || t.held) continue
+            t.vx += gx * pxPerMs2 * dt; t.vy += gy * pxPerMs2 * dt
+            val drag = kotlin.math.exp((if (floaty) -0.15f else -0.4f) * dt); t.vx *= drag; t.vy *= drag
+            t.x += t.vx * dt; t.y += t.vy * dt
+            val bounce = if (t.kind == Toy.BALL) 0.7f else 0.25f
+            if (t.x < t.r) { t.x = t.r; if (t.vx < 0) t.vx = -t.vx * bounce }
+            if (t.x > w - t.r) { t.x = w - t.r; if (t.vx > 0) t.vx = -t.vx * bounce }
+            if (t.y < t.r) { t.y = t.r; if (t.vy < 0) t.vy = -t.vy * bounce }
+            val floor = h - floorInset
+            if (t.y > floor - t.r) { t.y = floor - t.r; if (t.vy > 0) t.vy = -t.vy * bounce; t.vx *= kotlin.math.exp(-2f * dt) }
+            t.spin += t.vx / t.r * dt
+        }
+        toys.removeAll { !it.alive }
+    }
+}

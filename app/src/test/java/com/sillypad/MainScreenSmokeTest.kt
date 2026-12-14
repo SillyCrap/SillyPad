@@ -24,14 +24,14 @@ class MainScreenSmokeTest {
         assumeTrue(System.getProperty("buddyFrames") != null)
         val dir = File("build/buddy-frames").apply { mkdirs() }
         val ctx = org.robolectric.RuntimeEnvironment.getApplication()
-        for ((i, who) in listOf(0 to BUDDY_STIFFLES, 4 to BUDDY_LARRY, 1 to BUDDY_STIFFLES)) {
-            AppState().apply { current = i; buddy = who; menuDiscovered = true; setupOffered = true }.save(ctx)
+        for ((i, who) in listOf(0 to BUDDY_STIFFLES, 4 to BUDDY_LARRY, 5 to PETS_BOTH, 1 to BUDDY_NONE)) {
+            AppState().apply { current = i; playPets = if (who == BUDDY_NONE) PETS_BOTH else who; petsEverywhere = who != BUDDY_NONE; menuDiscovered = true; setupOffered = true }.save(ctx)
             val ctl = Robolectric.buildActivity(MainActivity::class.java).setup()
             val act = ctl.get()
-            repeat(90) { ShadowSystemClock.advanceBy(Duration.ofMillis(16)); shadowOf(Looper.getMainLooper()).idle() }
             val root = act.window.decorView
             val bmp = Bitmap.createBitmap(root.width.coerceAtLeast(1), root.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-            root.draw(Canvas(bmp))
+            val canvas = Canvas(bmp)
+            repeat(150) { ShadowSystemClock.advanceBy(Duration.ofMillis(16)); shadowOf(Looper.getMainLooper()).idle(); root.draw(canvas) }
             File(dir, "main_layout$i.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
             ctl.pause().stop().destroy()
         }
