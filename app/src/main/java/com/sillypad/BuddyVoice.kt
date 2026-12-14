@@ -15,7 +15,7 @@ import kotlin.math.sin
 
 /** What the companion is reacting to; each has its own noise. */
 enum class BuddySound { TAP, HAPPY, STARTLED, LAUGH, BONK, DIZZY, SNORE, CHEER, SAD, SLURP, CHARGE, PURR, FART, HMPH, MUNCH, YAWN, BOING, SNEEZE, SPIT, SHAKE,
-    TAG, HELLO, EW, HEY, WHOOSH, POW, YIPPEE, POWERUP, POWERDOWN }
+    TAG, HELLO, EW, HEY, WHOOSH, POW, YIPPEE, POWERUP, POWERDOWN, BELL }
 
 /**
  * Goat and llama noises, synthesized: a buzzy "throat" (sawtooth plus a little breath noise)
@@ -330,6 +330,13 @@ object BuddySynth {
                 for (j in 0 until (0.6 * RATE).toInt()) {
                     if (j % 64 == 0) bp = BandPass(2000.0 + 4000.0 * j / (0.6 * RATE), 1500.0)
                     out[j] += bp.run(rng.bi()) * 0.5 * sin(PI * j / (0.6 * RATE))
+                }
+            }
+            BuddySound.BELL -> for (k in 0 until 3) {                          // the boxing bell: ding ding ding
+                val at = (k * 0.22 * RATE).toInt()
+                for (j in 0 until (0.3 * RATE).toInt()) {
+                    val t = j.toDouble() / RATE; val i = at + j
+                    if (i < out.size) out[i] += (sin(2 * PI * 1320 * t) + 0.6 * sin(2 * PI * 2980 * t) + 0.3 * sin(2 * PI * 4400 * t)) * exp(-t * 9) * 0.45
                 }
             }
             BuddySound.POWERDOWN -> {                                         // a sad sliding "wah-wah"

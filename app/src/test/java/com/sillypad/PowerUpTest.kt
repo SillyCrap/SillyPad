@@ -81,4 +81,23 @@ class PowerUpTest {
         run(8f) { if (goat.flung) knocked = true }
         assertTrue("Larry, rainbow-powered, should charge Stiffles and knock him flying", knocked)
     }
+
+    @Test fun aBoxingMatchEndsInAKnockout() {
+        setUp(); run(2f)
+        goat.startPower(PowerUp.BOXING)
+        var bothGloved = false; var ko = false; val goatAnims = HashSet<String>(); val llamaAnims = HashSet<String>()
+        var mostHits = 0
+        run(16f) {
+            if (goat.gloves && llama.gloves) bothGloved = true
+            goatAnims.add(goat.anim3d); llamaAnims.add(llama.anim3d)
+            mostHits = maxOf(mostHits, goat.punchesTaken, llama.punchesTaken)
+            if (goat.punchesTaken >= 3 || llama.punchesTaken >= 3) ko = true
+        }
+        assertTrue("the other one gloves up too", bothGloved)
+        assertTrue("they box: $goatAnims / $llamaAnims", "box" in goatAnims && "box" in llamaAnims)
+        assertTrue("and throw punches", (goatAnims + llamaAnims).any { it == "jab" || it == "hook" })
+        assertTrue("three clean hits and it's a K.O. (most hits taken: $mostHits)", ko)
+        run(3f)
+        assertTrue("gloves off after the match", !goat.gloves && !llama.gloves)
+    }
 }

@@ -58,7 +58,7 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         private val FILES = mapOf(BUDDY_STIFFLES to "pets/stiffles.glb", BUDDY_LARRY to "pets/larry.glb")
 
         /** Clips that play once and hold their last frame, rather than loop. */
-        private val ONCE = setOf("startled", "hop", "sneeze", "spit")
+        private val ONCE = setOf("startled", "hop", "sneeze", "spit", "jab", "hook")
         /** How far the jaw swings up from the sculpted (wide open) mouth to close it, per pet (degrees). */
         private val CLOSE = mapOf(BUDDY_STIFFLES to 38f, BUDDY_LARRY to 22f)
         /** How open the mouth is in each clip (0 closed .. 1 as sculpted); anything else rests closed. */
@@ -66,7 +66,7 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
             "laugh" to 1f, "startled" to 1f, "yawn" to 1f, "sneeze" to 1f, "spit" to 1f, "brace" to 1f, "held" to 0.9f,
             "run" to 0.8f, "headbutt" to 0.7f, "air" to 0.6f, "leap" to 0.7f, "rear" to 0.7f, "tailchase" to 0.6f,
             "happy" to 0.5f, "dance" to 0.5f, "playbow" to 0.5f, "wave" to 0.4f, "dizzy" to 0.5f, "eat" to 0.35f,
-            "scoot" to 0.4f, "crouch" to 0.2f, "shake" to 0.3f,
+            "scoot" to 0.4f, "crouch" to 0.2f, "shake" to 0.3f, "box" to 0.15f, "jab" to 0.6f, "hook" to 0.6f,
         )
         /** Played by where the pet is in its jump (take-off, top, landing), not by the clock. */
         private val BY_JUMP = setOf("air", "leap")
@@ -118,6 +118,7 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         var lastTurn = 0f
         var ax = 0f; var ay = 0f                     // the body's acceleration, smoothed (raw is spiky frame to frame)
         var open = 0f                                // how open the mouth is (eased)
+        var gloves = IntArray(0); var glovesOn = true
         var lastMouth = 0f
         var inScene = false
         var clip = -1; var time = 0f
@@ -217,7 +218,14 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         fun e(n: String) = asset.getFirstEntityByName(n)
         val soft = Soft(e("chest"), e("hips"), e("neck"), e("head"),
             intArrayOf(e("FL_upper"), e("FL_lower"), e("FR_upper"), e("FR_lower"), e("BL_upper"), e("BL_lower"), e("BR_upper"), e("BR_lower")))
-        Model(asset, animator, clips, jiggles, e("jaw"), box.center.copyOf(), box.halfExtent.copyOf(), soft).also { models[who] = it }
+        Model(asset, animator, clips, jiggles, e("jaw"), box.center.copyOf(), box.halfExtent.copyOf(), soft).also { m ->
+            // the gloves' renderables: the node itself, or its child that carries the mesh
+            m.gloves = listOf("glove_L", "glove_R").flatMap { n -> asset.getEntitiesByName(n).toList() }
+                .flatMap { ent -> listOf(ent) + engine.transformManager.getChildren(engine.transformManager.getInstance(ent), null).toList() }
+                .filter { engine.renderableManager.hasComponent(it) }.toIntArray()
+            showGloves(m, null)
+            models[who] = m
+        }
     }.onFailure { Log.w(TAG, "couldn't load pet $who: $it") }.getOrNull()
 
     override fun onAttachedToWindow() {
@@ -298,6 +306,7 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
             val pd = md.animator.getAnimationDuration(md.prevClip).coerceAtLeast(0.01f)
             md.animator.applyCrossFade(md.prevClip, md.prevTime % pd, 1f - md.fade)
         }
+        showGloves(md, pet)
         talk(md, pet, dt)                                           // the jaw first: the tongue swings from where it ends up
         soften(md, pet, dt)                                         // then the spine and floppy legs: the bell and mug hang from there
         swing(md, pet, dt)
@@ -313,6 +322,18 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         val md = models[pet.who] ?: return 1f
         val pxPerUnit = pet.heightPx * 1.15f / (md.half[1] * 2f)
         return (abs(pet.vxPx) / pxPerUnit / ground).coerceIn(0.4f, 3f)
+    }
+
+    /** The boxing gloves (in the model, on the front hooves) show only during a boxing match. */
+    private fun showGloves(md: Model, pet: BuddyView?) {
+        val on = pet?.gloves ?: false
+        if (on == md.glovesOn) return
+        md.glovesOn = on
+        val rm = engine.renderableManager
+        for (e in md.gloves) {
+            val inst = rm.getInstance(e); if (inst == 0) continue
+            rm.setLayerMask(inst, 0xFF, if (on) 0x01 else 0x00)
+        }
     }
 
     private fun bend(tm: com.google.android.filament.TransformManager, entity: Int, deg: Float, x: Float, z: Float) {

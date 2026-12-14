@@ -96,6 +96,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         IDLE, HAPPY, STARTLED, LAUGH, DIZZY, SLEEP, SAD, CHEER, LICK, CHARGE, LOOK, ENJOY, FART, SULK, DANCE,
         SCRATCH, ZOOMIES, ROLL, SNIFF, STRETCH, YAWN, EAT, HELD,
         SIT, SHAKEOFF, SNEEZE, REAR, GROOM, TAILCHASE, WAVE, PLAYBOW, SPIT, PREEN, SCOOT, FROLIC, POWERING,
+        BOXING, PUNCH,
     }
 
     // How far each gait carries them, in body heights per second at normal playback (measured from the 3D rig,
@@ -138,6 +139,65 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         dust(6, 0f, 2f, 1.3f)
         if (p == PowerUp.GIANT) say(BuddySound.CHARGE, force = true) else say(BuddySound.CHEER, force = true)
         nextThink = 0L
+        if (p == PowerUp.BOXING) {                                       // a boxing match: the other one gloves up too
+            hitsTaken = 0; nextPunch = now + 900
+            friend()?.takeIf { it.power == null && it.mood != Mood.SLEEP }?.let { f -> f.postDelayed({ f.joinFight() }, 500) }
+        }
+    }
+
+    // ---- boxing (the STRENGTH power-up): up on the hind legs, gloves on, three clean hits and it's a K.O.
+    private var hitsTaken = 0
+    private var nextPunch = 0L
+    private var punchLeft = true
+    /** The 3D view shows the boxing gloves while this is true. */
+    val gloves get() = power == PowerUp.BOXING
+
+    private fun joinFight() {
+        val now = SystemClock.uptimeMillis()
+        power = PowerUp.BOXING; powerUntil = now + PowerUp.BOXING.seconds * 1000L
+        hitsTaken = 0; nextPunch = now + 1200
+        setMood(Mood.BOXING, 800); activity()
+        fx(FxKind.WORD, px, py - radius * 1.6f, 0f, -dp(50f), 1000L, dp(24f), (rnd() - 0.5f) * 12f, "FIGHT!", Color.rgb(255, 200, 40))
+        say(BuddySound.CHARGE, force = true)
+    }
+
+    private fun throwPunch(f: BuddyView?, now: Long) {
+        punchLeft = !punchLeft
+        setMood(Mood.PUNCH, 380)
+        say(BuddySound.HMPH)
+        if (f != null) facing = if (f.px > px) 1f else -1f
+        val dir = facing
+        postDelayed({
+            if (power != PowerUp.BOXING || f == null || !f.shown) return@postDelayed
+            val reach = (radius + f.radius) * 1.15f
+            if (abs(f.px - px) > reach || abs(f.py - py) > radius * 1.5f) return@postDelayed   // whiffed: too far
+            if (f.mood == Mood.PUNCH && Math.random() < 0.4 || Math.random() < 0.18) {            // ducked it
+                f.hop(dp(200f)); f.vx += dir * dp(220f)
+                fx(FxKind.WORD, f.px, f.py - f.radius * 1.4f, 0f, -dp(40f), 600L, dp(15f), 0f, "miss!", Color.WHITE)
+                return@postDelayed
+            }
+            f.punched(dir, this)
+        }, 160)
+    }
+
+    private fun punched(dir: Float, by: BuddyView) {
+        hitsTaken++
+        activity(); brain.on(BuddyEvent.BONK)
+        val (hx, hy) = onScreen(puppet.mouthX, puppet.mouthY)
+        if (hitsTaken >= 3) {                                                 // K.O.!
+            knocked(dir)
+            setMood(Mood.DIZZY, 3500)
+            fx(FxKind.WORD, px, py - radius * 2f, 0f, -dp(30f), 1600L, dp(40f), (rnd() - 0.5f) * 10f, "K.O.!", Color.rgb(255, 60, 60))
+            impact(hx, hy, null, 1.6f)
+            voice?.play(who, BuddySound.BELL)
+            by.postDelayed({ by.setMood(Mood.CHEER, 1600); by.say(BuddySound.CHEER, force = true); by.hop(by.dp(420f)) }, 350)
+            val now = SystemClock.uptimeMillis()                              // match over: gloves off soon
+            powerUntil = now + 1800; by.powerUntil = now + 1800
+            return
+        }
+        vx += dir * dp(300f); hop(dp(160f)); kickAll(10f); squash = 0.2f
+        impact(hx, hy, listOf("POW!", "BAM!", "WHACK!", "BIFF!").random(), 1f)
+        setMood(Mood.STARTLED, 350); say(BuddySound.STARTLED)
     }
 
     private fun endPower() {
@@ -188,6 +248,19 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
                 if (idle && onGround) act(BuddyAct.FROLIC, now)
                 if (!onGround && now - lastPowerFx > 80) { lastPowerFx = now
                     fx(FxKind.SPARKLE, px + (rnd() - 0.5f) * radius * 2f, py + radius * 0.6f, 0f, dp(20f), 700L, dp(6f + rnd() * 5f) * sizeScale) }
+            }
+            PowerUp.BOXING -> {
+                if (mood == Mood.IDLE && !grabbed) setMood(Mood.BOXING, 600)       // the stance, between punches
+                if (mood == Mood.BOXING && onGround && !grabbed) {
+                    val target = f?.takeIf { it.shown }
+                    if (target != null) {
+                        val dx = target.px - px
+                        facing = if (dx > 0) 1f else -1f
+                        val reach = (radius + target.radius) * 1.05f
+                        if (abs(dx) > reach) { vx += (sign(dx) * max(walkSpeed * 1.5f, runSpeed * 0.45f) - vx) * min(1f, 6f * dt); driving = true }   // shuffle in
+                        else if (now > nextPunch) { nextPunch = now + 450 + (Math.random() * 500).toLong(); throwPunch(target, now) }
+                    } else if (now > nextPunch) { nextPunch = now + 700; throwPunch(null, now) }              // shadowboxing
+                }
             }
             PowerUp.RAINBOW -> {
                 if (idle && f != null) { goalAct = BuddyAct.PLAY_TAG; tagWith = f; goalX = f.px; goalY = f.py; goalUntil = now + 4000 }
@@ -282,7 +355,27 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         }
     }
 
+    private val glovePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private fun drawGloves2D(c: Canvas, now: Long) {
+        if (!gloves || render3d || !placed || away) return
+        val (mx, my) = onScreen(puppet.mouthX, puppet.mouthY)
+        val t = (now - moodStart) / 1000f
+        val ext = if (mood == Mood.PUNCH) sin(PI.toFloat() * min(1f, t / 0.38f)) else 0f
+        val r = radius * 0.32f
+        for (k in 0..1) {
+            val lead = (k == 0) == punchLeft
+            val out = if (lead) ext else 0f
+            val bob = sin(now / 120f + k * 2f) * r * 0.2f
+            val gx = mx + facing * (radius * (0.15f + 0.25f * k) + out * radius * 0.9f)
+            val gy = my + radius * (0.55f + 0.15f * k) + bob - out * radius * 0.2f
+            glovePaint.color = Color.rgb(200, 20, 20); c.drawCircle(gx, gy, r, glovePaint)
+            glovePaint.color = Color.argb(150, 255, 255, 255); c.drawCircle(gx - r * 0.3f, gy - r * 0.35f, r * 0.3f, glovePaint)
+            glovePaint.color = Color.rgb(240, 240, 230); c.drawRect(gx - facing * r * 1.1f - r * 0.25f, gy - r * 0.45f, gx - facing * r * 1.1f + r * 0.25f, gy + r * 0.45f, glovePaint)
+        }
+    }
+
     private fun drawFx(c: Canvas, now: Long) {
+        drawGloves2D(c, now)
         val pw = power
         if ((pw != null || mood == Mood.POWERING) && placed && !away) {          // a glowing aura while powered up
             val left = if (pw != null) (powerUntil - now) / 1000f else 9f
@@ -1244,7 +1337,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         // A treat dropped or the ball thrown: they notice straight away.
         val treatNow = world.treats().isNotEmpty(); val ballNow = world.ball() != null
         val powerNow = world.powerUps().isNotEmpty() && power == null
-        if (mood == Mood.IDLE && goalX.isNaN() && !held && (now > nextThink || (treatNow && goalAct != BuddyAct.EAT && now - lastFrameThink > 600)
+        if (mood == Mood.IDLE && goalX.isNaN() && !held && power != PowerUp.BOXING && (now > nextThink || (treatNow && goalAct != BuddyAct.EAT && now - lastFrameThink > 600)
                 || (powerNow && goalAct != BuddyAct.GET_POWER && now - lastFrameThink > 400))) {
             lastFrameThink = now
             nextThink = now + 1600 + (Math.random() * 2200).toLong()
@@ -1598,6 +1691,8 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         mood == Mood.HAPPY || mood == Mood.CHEER || mood == Mood.ENJOY -> "happy"
         mood == Mood.SCOOT -> "scoot"
         mood == Mood.POWERING -> "happy"
+        mood == Mood.BOXING -> "box"
+        mood == Mood.PUNCH -> if (punchLeft) "jab" else "hook"
         mood == Mood.FROLIC -> if (onGround) "happy" else "leap"
         !onGround -> "hop"
         // sliding along without walking: for Larry, that's a bum scoot; Stiffles just stands and skids to a stop
@@ -1641,6 +1736,8 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         val hps = when (anim3d) { "walk" -> walkHps; "sniff" -> walkHps * 0.3f; "run", "headbutt" -> runHps; "scoot" -> scootHps; else -> return 0f }
         return abs(vx) / (hps * heightPx)
     }
+    /** Tests: clean punches taken in the current boxing match. */
+    internal val punchesTaken get() = hitsTaken
     /** Tests: a little shove sideways (px/s). */
     internal fun nudgeForTest(dvx: Float) { vx += dvx }
     /** Tests: picked up / standing on the floor. */
@@ -1794,6 +1891,8 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
             Mood.EAT -> when (piece) { "head" -> 0.35f + 0.15f * sin(t * 16f); "tail" -> 0.4f * sin(t * 20f); else -> 0f }
             // dangling from your finger, legs flailing
             Mood.HELD -> when (piece) { "legs_front" -> 0.35f + 0.3f * sin(t * 14f); "legs_back" -> 0.35f + 0.3f * sin(t * 14f + 1.5f); "tail" -> 0.6f * sin(t * 10f); "head" -> -0.2f; else -> 0f }
+            Mood.BOXING -> when (piece) { "legs_front" -> -0.9f + 0.12f * sin(t * 12f); "head" -> 0.1f; "tail" -> 0.2f * sin(t * 10f); else -> 0f }
+            Mood.PUNCH -> when (piece) { "legs_front" -> -1.25f * sin(PI.toFloat() * min(1f, t / 0.38f)) - 0.4f; "head" -> 0.15f; else -> 0f }
             Mood.POWERING -> when (piece) { "head" -> -0.3f + 0.05f * sin(t * 30f); "legs_front" -> -0.3f; "tail" -> -0.6f + 0.2f * sin(t * 30f); else -> 0.05f * sin(t * 40f) }
             Mood.FROLIC -> if (!onGround) when (piece) { "legs_front" -> -0.55f; "legs_back" -> 0.55f; "head" -> -0.25f; "tail" -> -0.6f; else -> 0f }
                 else when (piece) { "legs_front" -> 0.2f; "legs_back" -> -0.2f; "tail" -> 0.4f * sin(t * 25f); else -> 0f }
@@ -2098,6 +2197,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
             Mood.PREEN -> { val ph = (t * 0.8f) % 1f; glyph("♥", hx + dp(14f) * facing, hy - up * 0.4f - ph * dp(30f), 16f, Color.rgb(255, 120, 150), 1f - ph) }
             Mood.SHAKEOFF -> glyph("brrr", hx - dp(16f) * facing, hy - up * 0.5f, 12f, Color.rgb(200, 230, 255), 0.85f)
             Mood.IDLE, Mood.LICK, Mood.ROLL, Mood.STRETCH, Mood.SIT, Mood.REAR, Mood.GROOM, Mood.WAVE, Mood.SPIT, Mood.SCOOT -> {}
+            Mood.BOXING, Mood.PUNCH -> {}
             Mood.POWERING -> glyph("✦", hx + dp(8f) * facing, hy - up * 0.6f, 22f + 6f * sin(t * 20f), Color.rgb(255, 240, 150))
             Mood.FROLIC -> { val ph = (t * 1.4f) % 1f; glyph("♪", hx + dp(14f) * facing, hy - up * 0.5f - ph * dp(36f), 17f, Color.rgb(255, 230, 120), 1f - ph) }
         }

@@ -29,6 +29,7 @@ enum class PowerUp(val icon: String, val title: String, val jp: String, val colo
     TINY("🤏", "ITTY BITTY!!", "ちっちゃい", 0xFF19B6B0.toInt(), 0xFF8CF5E4.toInt(), 10),
     MOON("🌙", "MOON JUMP!!", "ムーンジャンプ", 0xFF4B2C9E.toInt(), 0xFFB98CFF.toInt(), 11),
     RAINBOW("🌈", "RAINBOW POWER!!", "無敵", 0xFFFF3FA4.toInt(), 0xFF3FD0FF.toInt(), 9),
+    BOXING("🥊", "STRENGTH!!", "怪力", 0xFFC62828.toInt(), 0xFFFFC107.toInt(), 14),
 }
 
 /**

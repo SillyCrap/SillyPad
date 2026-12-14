@@ -149,6 +149,44 @@ def measure_feet(verts, floor, height):
 TEXTURE = None
 
 
+def make_gloves(arm, leg_len):
+    """Red boxing gloves with white cuffs, one on each front hoof, riding the lower front leg bones
+    ("glove_L" on FL_lower, "glove_R" on FR_lower). Hidden in the app until a boxing match."""
+    import mathutils
+    red = bpy.data.materials.new("glove_red"); red.use_nodes = True
+    bsdf = red.node_tree.nodes["Principled BSDF"]
+    bsdf.inputs["Base Color"].default_value = (0.75, 0.04, 0.04, 1); bsdf.inputs["Roughness"].default_value = 0.35
+    white = bpy.data.materials.new("glove_cuff"); white.use_nodes = True
+    white.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (0.92, 0.92, 0.88, 1)
+    out = []
+    bpy.ops.object.mode_set(mode='OBJECT')
+    if arm.animation_data:
+        arm.animation_data.action = None
+    for b in arm.pose.bones:                    # attach them to the bones at rest, not in the last clip's pose
+        b.rotation_euler = (0, 0, 0); b.location = (0, 0, 0); b.scale = (1, 1, 1)
+    bpy.context.view_layer.update()
+    for side, bone in (("L", "FL_lower"), ("R", "FR_lower")):
+        pb = arm.pose.bones[bone]
+        tip = arm.matrix_world @ pb.bone.tail_local
+        r = 0.23 * leg_len
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=20, ring_count=12, radius=r, location=tip + mathutils.Vector((0, -0.2 * r, 0.25 * r)))
+        fist = bpy.context.object; fist.scale = (0.9, 1.15, 1.0)
+        fist.data.materials.append(red)
+        bpy.ops.mesh.primitive_cylinder_add(vertices=16, radius=0.62 * r, depth=0.45 * r, location=tip + mathutils.Vector((0, 0, 1.05 * r)))
+        cuff = bpy.context.object; cuff.data.materials.append(white)
+        bpy.ops.object.select_all(action='DESELECT')
+        fist.select_set(True); cuff.select_set(True); bpy.context.view_layer.objects.active = fist
+        bpy.ops.object.join()
+        bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+        g = bpy.context.object; g.name = f"glove_{side}"; g.data.name = f"glove_{side}"
+        mw = g.matrix_world.copy()
+        g.parent = arm; g.parent_type = 'BONE'; g.parent_bone = bone
+        g.matrix_world = mw
+        out.append(g)
+    bpy.ops.object.select_all(action='DESELECT')
+    return out
+
+
 def build(src, out, who):
     c = CHARACTERS[who]
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -357,6 +395,9 @@ def build(src, out, who):
 
     bpy.ops.object.select_all(action='DESELECT')
     mesh.select_set(True); arm.select_set(True)
+    gloves = make_gloves(arm, leg_len)          # boxing gloves on the front hooves (the app shows them in a fight)
+    for o in [mesh, arm] + gloves:
+        o.select_set(True)
     if TEXTURE:                                 # the full-detail texture from the original model (same UV layout)
         full = bpy.data.images.load(TEXTURE)
         for m in mesh.data.materials:
@@ -915,6 +956,23 @@ def animate(arm, who, leg_len, floor):
         plant("BL", rest_foot["BL"].y - 0.12 * leg_len, rest_foot["BL"].z)
         plant("BR", rest_foot["BR"].y - 0.12 * leg_len, rest_foot["BR"].z)
     action("brace", 16, brace, ground=True)
+
+    # box: up on the hind legs like a boxer (weight back over them), fists up in front of the chest, bobbing
+    def box_pose(t, punch_l=0.0, punch_r=0.0):
+        pb["root"].location.y -= 0.2 * leg_len
+        lift(-0.12 * leg_len + 0.02 * leg_len * S(TAU * 2 * t))
+        rx("hips", HIP * 38)
+        rx("neck", NECK * 8); rx("head", NECK * 6); jaw(2)
+        rz("chest", SIDE * 6 * (punch_l - punch_r))
+        for leg, p, ph in (("FL", punch_l, 0.0), ("FR", punch_r, math.pi)):
+            bob = 6 * S(TAU * 2 * t + ph)
+            rx(f"{leg}_upper", LEG * (55 + bob + 45 * p)); rx(f"{leg}_lower", -LEG * (110 * (1 - p) + 10))
+        rz("tail", 15 * S(TAU * 2 * t))
+    action("box", 24, lambda t: box_pose(t), ground=True)
+
+    # jab (left) and hook (right): the fist shoots out and comes back, the body turning into it
+    action("jab", 12, lambda t: box_pose(t * 0.25, punch_l=min(1.0, S(math.pi * t) * 1.2)), ground=True)
+    action("hook", 12, lambda t: (box_pose(t * 0.25, punch_r=min(1.0, S(math.pi * t) * 1.2)), rz("FR_upper", -SIDE * 25 * S(math.pi * t))), ground=True)
 
     # scoot (Larry): sat on his bottom, hauling himself along with his front legs, bum wiggling
     S_STRIDE, S_DUTY, S_FRAMES = 0.7 * leg_len, 0.55, 24
