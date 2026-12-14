@@ -53,6 +53,30 @@ def red(c): return (c[:, 0] > 0.35) & (c[:, 1] < 0.2) & (c[:, 2] < 0.2) & (c[:, 
 def fur(c): return c.min(axis=1) > 0.55          # Larry's cream wool
 
 
+def main_pieces(mesh, sel):
+    """Keep only the part's main connected piece(s) of mesh: drops stray vertices elsewhere that just
+    happen to share its colour (they would stretch into spikes when the part swings)."""
+    idx = np.nonzero(sel)[0]
+    if len(idx) == 0:
+        return sel
+    e = np.empty(len(mesh.data.edges) * 2, dtype=np.int64); mesh.data.edges.foreach_get("vertices", e); e = e.reshape(-1, 2)
+    e = e[sel[e[:, 0]] & sel[e[:, 1]]]
+    parent = {int(i): int(i) for i in idx}
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]; x = parent[x]
+        return x
+    for a, b in e:
+        ra, rb = find(int(a)), find(int(b))
+        if ra != rb: parent[ra] = rb
+    roots = np.array([find(int(i)) for i in idx])
+    ids, counts = np.unique(roots, return_counts=True)
+    keep_roots = set(ids[counts >= 0.25 * counts.max()].tolist())
+    out = np.zeros_like(sel)
+    out[idx[np.isin(roots, list(keep_roots))]] = True
+    return out
+
+
 def vertex_colours(mesh):
     """Each vertex's colour, from the base-colour texture at its UVs."""
     img = next(i for i in bpy.data.images if i.size[0] > 0)
@@ -130,7 +154,7 @@ def build(src, out, who):
     colours = vertex_colours(mesh)
     jiggle = []
     for name, parent, select, pin in c.get("jiggle", []):
-        sel = select(verts, colours)
+        sel = main_pieces(mesh, select(verts, colours))
         if sel.sum() < 10:
             print("JIGGLE skipped (not found)", name); continue
         pts = verts[sel]; mid = pts.mean(axis=0)

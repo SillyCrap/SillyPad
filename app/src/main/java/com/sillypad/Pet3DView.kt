@@ -133,12 +133,12 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         fun j(name: String, k: Float, c: Float, lim: Float, gain: Float, flutter: Float = 0f) =
             asset.getFirstEntityByName(name).takeIf { it != 0 }?.let { Jiggle(it, k, c, lim, gain, flutter) }
         val jiggles = listOfNotNull(
-            j("bell", 38f, 2.2f, 55f, 1.1f),
-            j("mug", 26f, 2.0f, 65f, 1.3f),
-            j("scarf", 55f, 4.5f, 40f, 0.8f, flutter = 9f),
-            j("tongue", 80f, 5f, 30f, 0.7f, flutter = 3f),
-            j("bag_L", 140f, 9f, 14f, 0.35f),
-            j("bag_R", 140f, 9f, 14f, 0.35f),
+            j("bell", 38f, 2.2f, 40f, 1.1f),
+            j("mug", 26f, 2.0f, 45f, 1.3f),
+            j("scarf", 55f, 4.5f, 28f, 0.8f, flutter = 7f),
+            j("tongue", 90f, 5f, 10f, 0.5f, flutter = 2f),
+            j("bag_L", 140f, 9f, 8f, 0.3f),
+            j("bag_R", 140f, 9f, 8f, 0.3f),
         )
         val box = asset.boundingBox
         Model(asset, animator, clips, jiggles, box.center.copyOf(), box.halfExtent.copyOf()).also { models[who] = it }
