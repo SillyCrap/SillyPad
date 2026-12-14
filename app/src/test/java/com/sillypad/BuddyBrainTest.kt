@@ -26,11 +26,20 @@ class BuddyBrainTest {
     }
 
     @Test fun boredomLeadsToWanderingAndLicking() {
-        val b = BuddyBrain(BUDDY_STIFFLES)
+        val b = BuddyBrain(BUDDY_LARRY)
         repeat(120) { b.tick(1f, asleep = false, busy = false, bass = 0f) }
         assertTrue(b.boredom > 0.9f)
         val c = counts(b)
-        assertTrue((c[BuddyAct.WANDER] ?: 0) + (c[BuddyAct.LICK] ?: 0) > 1000)
+        assertTrue("$c", (c[BuddyAct.WANDER] ?: 0) + (c[BuddyAct.LICK] ?: 0) > 700)
+    }
+
+    @Test fun stifflesIsLazy() {
+        val goat = BuddyBrain(BUDDY_STIFFLES); val llama = BuddyBrain(BUDDY_LARRY)
+        repeat(120) { goat.tick(1f, asleep = false, busy = false, bass = 0f); llama.tick(1f, asleep = false, busy = false, bass = 0f) }
+        assertTrue("tires sooner", goat.energy < llama.energy)
+        fun lazy(c: Map<BuddyAct, Int>) = (c[BuddyAct.REST] ?: 0) + (c[BuddyAct.SIT] ?: 0) + (c[BuddyAct.NAP] ?: 0) + (c[BuddyAct.YAWN] ?: 0)
+        assertTrue("rests, sits and naps more", lazy(counts(goat)) > lazy(counts(llama)))
+        assertTrue("wanders less", (counts(goat)[BuddyAct.WANDER] ?: 0) < (counts(llama)[BuddyAct.WANDER] ?: 0))
     }
 
     @Test fun tiredBuddiesNapAndSleepRefills() {
