@@ -93,7 +93,7 @@ def test_the_trackpad_is_the_pcs_mouse():
         link.send_mouse(0, wheel=2)                                             # release, and a scroll
         assert wait_for(lambda: sum(e[1] for e, _ in routed if e[0] == "move") == 300)
         assert sum(e[2] for e, _ in routed if e[0] == "move") == -20
-        assert (("button", 0, True), 1) in routed and (("button", 0, False), 1) in routed
+        assert wait_for(lambda: (("button", 0, True), 1) in routed and (("button", 0, False), 1) in routed)
         assert wait_for(lambda: any(e[0] == "wheel" and e[1] == 2 for e, _ in routed))
         link.stop()
     finally:
