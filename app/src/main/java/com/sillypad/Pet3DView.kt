@@ -41,7 +41,7 @@ import kotlin.math.sin
  * mug) with springs driven by how the body moves.
  */
 @SuppressLint("ViewConstructor")
-class Pet3DView(ctx: Context, private val world: PetWorld) : TextureView(ctx), Choreographer.FrameCallback {
+class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy: () -> Unit = {}) : TextureView(ctx), Choreographer.FrameCallback {
 
     companion object {
         private const val TAG = "Pet3DView"
@@ -85,6 +85,7 @@ class Pet3DView(ctx: Context, private val world: PetWorld) : TextureView(ctx), C
     private val m = FloatArray(16)
     private val tmp = FloatArray(16)
     private var running = false
+    private var framesDrawn = 0                                 // after a few seconds of frames, 3D works on this phone
 
     init {
         isOpaque = false
@@ -194,6 +195,7 @@ class Pet3DView(ctx: Context, private val world: PetWorld) : TextureView(ctx), C
         if (renderer.beginFrame(sc, frameTimeNanos)) {
             renderer.render(view)
             renderer.endFrame()
+            if (showing.isNotEmpty() && ++framesDrawn == 180) onHealthy()
         }
     }
 

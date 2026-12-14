@@ -984,10 +984,28 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         buddyVoice.enabled = state.buddySounds; buddyVoice.volume = state.buddyVolume
         // Pet World in 3D: one see-through 3D layer draws the pets; the pet views keep the physics and glyphs.
         pets3d?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        // A phone whose graphics can't run it crashes in native code (no exception to catch). So: note that we're
+        // trying, clear the note once frames have drawn (or the 3D view closes normally), and if the app starts with
+        // the note still there, 3D crashed last time: switch this phone to the cardboard pets.
+        val guard = getSharedPreferences("pets3d", MODE_PRIVATE)
+        if (p.pets && state.pets3d && guard.getBoolean("trying", false)) {
+            state.pets3d = false; state.save(this)
+            guard.edit().putBoolean("trying", false).commit()
+            Toast.makeText(this, "3D pets didn't work on this phone, so Pet World uses the cardboard ones. " +
+                "You can try 3D again in Menu → Pets.", Toast.LENGTH_LONG).show()
+        }
         val use3d = p.pets && state.pets3d && Pet3DView.available()
-        pets3d = if (use3d) runCatching { Pet3DView(this, world) }.getOrNull()?.also {
-            root.addView(it, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        if (use3d) guard.edit().putBoolean("trying", true).commit()
+        pets3d = if (use3d) runCatching {
+            Pet3DView(this, world) { guard.edit().putBoolean("trying", false).apply() }
+        }.getOrNull()?.also { v ->
+            root.addView(v, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            v.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {}
+                override fun onViewDetachedFromWindow(v: View) { guard.edit().putBoolean("trying", false).apply() }
+            })
         } else null
+        if (use3d && pets3d == null) guard.edit().putBoolean("trying", false).apply()
         for (who in want) {
             val b = petViews[who] ?: BuddyView(this, who, buddyVoice, state.buddyLove(who), world).also { petViews[who] = it }
             (b.parent as? ViewGroup)?.removeView(b)
