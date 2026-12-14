@@ -1492,7 +1492,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         mood == Mood.CHARGE -> "headbutt"
         mood == Mood.DANCE -> "dance"
         mood == Mood.YAWN -> "yawn"
-        mood == Mood.SNIFF -> if (abs(vx) > walkSpeed * 0.6f) "walk" else "sniff"     // still slowing down from a walk
+        mood == Mood.SNIFF -> if (abs(vx) > walkHps * 0.3f * heightPx * 2.8f) "walk" else "sniff"   // still slowing down from a walk
         mood == Mood.SIT -> "sit"
         mood == Mood.SHAKEOFF -> "shake"
         mood == Mood.SNEEZE -> "sneeze"

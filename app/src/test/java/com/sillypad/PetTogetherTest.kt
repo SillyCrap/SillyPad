@@ -78,6 +78,8 @@ class PetTogetherTest {
         run(2f)
         var worst = 0f; var moving = 0; var scooted = 0; var worstWhat = ""
         for (round in 0 until 4) {
+            var tries = 0
+            while (!llama.standing && tries++ < 300) run(1f / 60f)            // between hops
             goat.perform(BuddyAct.WANDER); llama.perform(if (round % 2 == 0) BuddyAct.WANDER else BuddyAct.SCOOT)
             run(4f) {
                 for (p in listOf(goat, llama)) if (p.standing && p.legRate > 0f) {

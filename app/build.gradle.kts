@@ -18,6 +18,8 @@ android {
         unitTests.all {
             if (project.hasProperty("buddyFrames")) it.systemProperty("buddyFrames", "1")
             if (project.hasProperty("screenE2E")) it.systemProperty("screenE2E", "1")
+            // the app against the real Python bridge (second screen, co-op controllers): -PbridgeE2E runs them all
+            if (project.hasProperty("bridgeE2E")) { it.systemProperty("screenE2E", "1"); it.systemProperty("bridgeE2E", "1") }
             System.getenv("ROBOLECTRIC_REPO")?.let { url -> it.systemProperty("robolectric.dependency.repo.url", url) }
         }
     }

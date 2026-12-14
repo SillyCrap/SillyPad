@@ -1790,7 +1790,10 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         super.onWindowFocusChanged(hasFocus)
         if (!ready) return
         if (hasFocus) runCatching { hideSystemBars() }
-        else { router.releaseAll(); reader.reset(); keyboard?.reset(); controllerView?.reset(); Rumble.stopAll(this, gamepads()) }  // nothing stuck
+        else {                                                                                  // nothing stuck
+            router.releaseAll(); reader.reset(); keyboard?.reset(); controllerView?.reset(); Rumble.stopAll(this, gamepads())
+            for (x in extras.values) { x.reader.reset(); net.sendExtraPad(x.sub, GamepadState().toReport()) }   // the extra players too
+        }
     }
 
     override fun onDestroy() {
