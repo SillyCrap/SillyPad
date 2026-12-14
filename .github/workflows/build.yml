@@ -24,6 +24,9 @@ jobs:
       # GitHub's Ubuntu runners include the Android SDK; Gradle fetches the Android 16 platform it needs.
       - uses: gradle/actions/setup-gradle@v4
       - name: Build APK
+        env:
+          # Robolectric fetches Android itself at test time; Google's Maven Central mirror rate-limits less
+          ROBOLECTRIC_REPO: https://maven-central.storage-download.googleapis.com/maven2/
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon testDebugUnitTest assembleDebug
