@@ -37,6 +37,8 @@ SDL_BUTTONS = {
     pygame.CONTROLLER_BUTTON_START: "start", pygame.CONTROLLER_BUTTON_LEFTSTICK: "l3",
     pygame.CONTROLLER_BUTTON_RIGHTSTICK: "r3", pygame.CONTROLLER_BUTTON_GUIDE: "guide",
 }
+MOUSE_BITS = {1: 1, 3: 2, 2: 4}          # SDL: 1 left, 2 middle, 3 right -> SillyPad mouse button bits
+
 SDL_DPAD = {
     pygame.CONTROLLER_BUTTON_DPAD_UP: "up", pygame.CONTROLLER_BUTTON_DPAD_DOWN: "down",
     pygame.CONTROLLER_BUTTON_DPAD_LEFT: "left", pygame.CONTROLLER_BUTTON_DPAD_RIGHT: "right",
@@ -64,6 +66,7 @@ class App:
         self.screen = pygame.display.set_mode((1280, 800) if not fullscreen else (0, 0), flags)
         pygame.display.set_caption("SillyPad Handheld")
         pygame.mouse.set_visible(False)
+        pygame.event.set_grab(True)                # the trackpad's pointer stays ours: endless relative motion
         self.big = pygame.font.SysFont(None, 260)
         self.mid = pygame.font.SysFont(None, 56)
         self.small = pygame.font.SysFont(None, 34)
@@ -77,6 +80,8 @@ class App:
         self.prev_buttons, self.prev_dpad = None, set()
         self.focused = True
         self.hold_off = False                     # View + Menu still held after stopping: don't quit too
+        self.mdx = self.mdy = 0.0; self.mwheel = 0; self.mbuttons = 0     # the trackpad's mouse, since last frame
+        self.mouse_speed = 1.5
 
     # --- the PC ---
     # Nothing is controlled until the user picks a PC and presses A: jumping on the Deck to play a game in
@@ -98,6 +103,7 @@ class App:
 
     def stop_controlling(self):
         if self.link:
+            self.link.send_mouse(0, force=True)
             self.link.stop()                       # the PC lets go of this player's buttons
         self.link = None
         self.connected, self.player = False, -1
@@ -139,6 +145,15 @@ class App:
                 self.pad = None; self.prev_buttons = None
             if e.type == pygame.KEYDOWN and e.key == pygame.K_ESCAPE:
                 return False
+            # The Deck's right trackpad (Steam's "Gamepad with Mouse Trackpad" layout) moves a mouse here:
+            # while controlling, it's the PC's mouse
+            if e.type == pygame.MOUSEMOTION:
+                self.mdx += e.rel[0]; self.mdy += e.rel[1]
+            elif e.type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP) and e.button in MOUSE_BITS:
+                bit = MOUSE_BITS[e.button]
+                self.mbuttons = self.mbuttons | bit if e.type == pygame.MOUSEBUTTONDOWN else self.mbuttons & ~bit
+            elif e.type == pygame.MOUSEWHEEL:
+                self.mwheel += e.y
             # Steam button, the overlay, or another game in front: let go of everything until we're back
             if e.type in (pygame.WINDOWFOCUSLOST, pygame.WINDOWMINIMIZED):
                 self.focused = False
@@ -169,7 +184,10 @@ class App:
             if self.controlling:
                 if self.focused and not self.hold_off:
                     self.link.send_pad(core.pad_report(s))
+                    self.link.send_mouse(self.mbuttons, int(self.mdx * self.mouse_speed), int(self.mdy * self.mouse_speed), self.mwheel)
+                self.mdx = self.mdy = 0.0; self.mwheel = 0
             else:                                                          # the menu: pick a PC, A to start
+                self.mdx = self.mdy = 0.0; self.mwheel = 0; self.mbuttons = 0   # the trackpad does nothing here
                 if self.bridges:
                     if "down" in dpad_pressed: self.which = (self.which + 1) % len(self.bridges)
                     if "up" in dpad_pressed: self.which = (self.which - 1) % len(self.bridges)

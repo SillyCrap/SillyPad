@@ -82,6 +82,24 @@ def test_found_approved_plays_and_rumbles():
         srv.stop()
 
 
+def test_the_trackpad_is_the_pcs_mouse():
+    srv, routed, trust = server()
+    try:
+        players = []
+        link = h.Link("127.0.0.1", srv.port, on_player=players.append, dev_id="deckm", name="Deck").start()
+        assert wait_for(lambda: players == [1])
+        link.send_mouse(0, 300, -20)                                            # a big swipe: split into steps
+        link.send_mouse(1)                                                      # click (trackpad press)
+        link.send_mouse(0, wheel=2)                                             # release, and a scroll
+        assert wait_for(lambda: sum(e[1] for e, _ in routed if e[0] == "move") == 300)
+        assert sum(e[2] for e, _ in routed if e[0] == "move") == -20
+        assert (("button", 0, True), 1) in routed and (("button", 0, False), 1) in routed
+        assert wait_for(lambda: any(e[0] == "wheel" and e[1] == 2 for e, _ in routed))
+        link.stop()
+    finally:
+        srv.stop()
+
+
 def test_a_deck_and_a_phone_are_players_1_and_2_and_can_swap():
     srv, routed, trust = server()
     try:

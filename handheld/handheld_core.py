@@ -18,7 +18,7 @@ import uuid
 VERSION = "2.2.1"
 PORT = 47800
 DISCOVER = b"SILLYPAD_DISCOVER 1"
-ID_PING, ID_GAMEPAD, ID_RUMBLE, ID_PLAYER = 0, 3, 4, 10
+ID_PING, ID_MOUSE, ID_GAMEPAD, ID_RUMBLE, ID_PLAYER = 0, 2, 3, 4, 10
 # Button bits in the gamepad report, in SillyPad's order (the bridge maps them to Xbox buttons).
 BUTTONS = ["a", "b", "x", "y", "lb", "rb", "back", "start", "l3", "r3", "guide"]
 
@@ -127,6 +127,20 @@ class Link:
             return
         self.last_report = report
         self._send(bytes([ID_GAMEPAD]) + report)
+
+    def send_mouse(self, buttons, dx=0, dy=0, wheel=0, pan=0, force=False):
+        """The PC's mouse (from the Deck's trackpad): buttons bit 0 left, 1 right, 2 middle; moves split into
+        steps the protocol can carry (-127..127 each)."""
+        changed = buttons != getattr(self, "mouse_buttons", 0)
+        self.mouse_buttons = buttons
+        steps = max(1, -(-max(abs(dx), abs(dy), abs(wheel), abs(pan)) // 127))
+        if not (dx or dy or wheel or pan or changed or force):
+            return
+        sent = [0, 0, 0, 0]
+        for i in range(1, steps + 1):
+            part = [int(round(v * i / steps)) - p for v, p in zip((dx, dy, wheel, pan), sent)]
+            sent = [p + q for p, q in zip(sent, part)]
+            self._send(bytes([ID_MOUSE, buttons & 0x1F]) + struct.pack("bbbb", *part))
 
     def _send(self, payload):
         with self.lock:
