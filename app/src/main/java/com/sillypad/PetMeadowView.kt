@@ -61,6 +61,23 @@ class PetMeadowView(ctx: Context, private val world: PetWorld, private val schem
     private val orb = Paint(Paint.ANTI_ALIAS_FLAG)
     private var lastTint = 0
 
+    private val moonPath = android.graphics.Path()
+    private val biteP = android.graphics.Path()
+
+    private fun drawOrb(c: Canvas, ox: Float, oy: Float, r: Float, glow: Int, body: Int, alpha: Float, crescent: Boolean) {
+        for (k in 3 downTo 1) {
+            orb.color = glow; orb.alpha = (30 / k * alpha).toInt()
+            c.drawCircle(ox, oy, r * (1 + k * 0.5f), orb)
+        }
+        orb.color = body; orb.alpha = (255 * alpha).toInt()
+        if (!crescent) { c.drawCircle(ox, oy, r, orb); return }
+        // a crescent cut out of the disc (not painted over in sky colour), so it fades cleanly
+        moonPath.reset(); moonPath.addCircle(ox, oy, r, android.graphics.Path.Direction.CW)
+        biteP.reset(); biteP.addCircle(ox + r * 0.44f, oy - r * 0.25f, r * 0.81f, android.graphics.Path.Direction.CW)
+        moonPath.op(biteP, android.graphics.Path.Op.DIFFERENCE)
+        c.drawPath(moonPath, orb)
+    }
+
     override fun onDraw(c: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
         // day and night: the sky's colours, stars, the sun or moon, and the grass in the same light
@@ -77,20 +94,18 @@ class PetMeadowView(ctx: Context, private val world: PetWorld, private val schem
                 c.drawCircle(sx, sy, dp(0.8f + rnd.nextFloat() * 1.2f), starPaint)
             }
         }
-        val ox = day.sunX * w; val oy = day.sunY * h * 0.8f
-        for (k in 3 downTo 1) {
-            orb.color = if (day.moon) 0xFFDDE6FF.toInt() else 0xFFFFE9A0.toInt(); orb.alpha = 30 / k
-            c.drawCircle(ox, oy, dp(if (day.moon) 16f else 22f) * (1 + k * 0.5f), orb)
-        }
-        orb.color = if (day.moon) 0xFFEEF2FF.toInt() else 0xFFFFF1B8.toInt(); orb.alpha = 255
-        c.drawCircle(ox, oy, dp(if (day.moon) 16f else 22f), orb)
-        if (day.moon) { orb.color = day.skyTop; c.drawCircle(ox + dp(7f), oy - dp(4f), dp(13f), orb) }        // a crescent
+        // the sun and the moon rise up from behind the hills, cross the sky, and sink back down (fading while low);
+        // the grass, drawn after, hides them below the horizon. At dusk the moon is coming up as the sun goes down.
+        val horizon = h - grassHeight * 0.55f
+        fun orbY(up: Float, r: Float) = horizon + r * 1.4f - up * (horizon + r * 1.4f - h * 0.14f)
+        if (day.sunA > 0f) drawOrb(c, day.sunX * w, orbY(day.sunUp, dp(22f)), dp(22f), 0xFFFFE9A0.toInt(), 0xFFFFF1B8.toInt(), day.sunA, false)
+        if (day.moonA > 0f) drawOrb(c, day.moonX * w, orbY(day.moonUp, dp(16f)), dp(16f), 0xFFDDE6FF.toInt(), 0xFFEEF2FF.toInt(), day.moonA, true)
         if (day.tint != lastTint) {
             lastTint = day.tint
             val f = android.graphics.LightingColorFilter(day.tint, 0)
             ground.colorFilter = f; blade.colorFilter = f; flower.colorFilter = f
         }
-        val base = h - grassHeight * 0.55f
+        val base = horizon
         c.drawRect(0f, base, w, h, ground)
         val t = SystemClock.uptimeMillis() / 1000f
         for (i in 0 until blades.size / 4) {

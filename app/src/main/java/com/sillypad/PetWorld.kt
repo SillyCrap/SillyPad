@@ -190,15 +190,36 @@ class PetWorld(private val ctx: Context) : SensorEventListener {
  * skip ahead (the 🌗 button).
  */
 object DayCycle {
-    var offsetHours = 0f
+    /** Hours added to the phone's clock (🌗 skips ahead). Changes glide over [GLIDE_MS] instead of jumping. */
+    var offsetHours: Float
+        get() = glideTo
+        set(v) { glideFrom = shownOffset(); glideTo = v; glideStart = android.os.SystemClock.uptimeMillis() }
+    private var glideFrom = 0f
+    private var glideTo = 0f
+    private var glideStart = 0L
+    private const val GLIDE_MS = 2500f
 
+    /** Skip ahead: dusk fades into night as the hours roll by, rather than a cut. */
+    fun skip(hours: Float) { offsetHours = glideTo + hours }
+
+    private fun shownOffset(): Float {
+        if (glideStart == 0L) return glideTo
+        val t = ((android.os.SystemClock.uptimeMillis() - glideStart) / GLIDE_MS).coerceIn(0f, 1f)
+        return glideFrom + (glideTo - glideFrom) * ease(t)
+    }
+
+    /** sunX / moonX: across the sky (0 left .. 1 right). sunUp / moonUp: how high (0 just under the horizon, so it
+     *  rises up from behind the hills, 1 the top of its arc). sunA / moonA: how bright (a soft fade at the horizon). */
     class Look(val skyTop: Int, val skyBottom: Int, val tint: Int, val light: Float, val stars: Float,
-               val sunX: Float, val sunY: Float, val moon: Boolean)
+               val sunX: Float, val sunUp: Float, val sunA: Float, val moonX: Float, val moonUp: Float, val moonA: Float) {
+        val moon get() = moonA > sunA
+    }
 
     // hour, sky top, sky bottom, tint on the pets, brightness
     private val keys = arrayOf(
         floatArrayOf(0f, c(0x0B1030), c(0x2A2F5C), c(0x7078B8), 0.35f),
-        floatArrayOf(4.5f, c(0x0E1436), c(0x33305E), c(0x7078B8), 0.35f),
+        floatArrayOf(4.3f, c(0x0E1436), c(0x33305E), c(0x7078B8), 0.35f),
+        floatArrayOf(5.2f, c(0x222A62), c(0x7A4A7A), c(0x9C8CC8), 0.45f),          // first light: purple before the pink
         floatArrayOf(6f, c(0x3B4A8C), c(0xF29A7A), c(0xE8B4A8), 0.6f),
         floatArrayOf(7.5f, c(0x6AA3E0), c(0xFFD9A8), c(0xFFE6CC), 0.85f),
         floatArrayOf(10f, c(0x5FA8E8), c(0xC4E6FF), c(0xFFFFFF), 1f),
@@ -210,11 +231,13 @@ object DayCycle {
     )
     private fun c(rgb: Int) = java.lang.Float.intBitsToFloat(rgb)       // colours ride along in the float table
     private fun rgb(f: Float) = java.lang.Float.floatToRawIntBits(f)
+    private fun ease(t: Float) = t * t * (3 - 2 * t)
 
     fun hour(): Float {
         val cal = java.util.Calendar.getInstance()
-        val h = cal.get(java.util.Calendar.HOUR_OF_DAY) + cal.get(java.util.Calendar.MINUTE) / 60f
-        return ((h + offsetHours) % 24f + 24f) % 24f
+        val h = cal.get(java.util.Calendar.HOUR_OF_DAY) + cal.get(java.util.Calendar.MINUTE) / 60f +
+            cal.get(java.util.Calendar.SECOND) / 3600f
+        return ((h + shownOffset()) % 24f + 24f) % 24f
     }
 
     private fun mix(a: Int, b: Int, t: Float): Int {
@@ -222,15 +245,24 @@ object DayCycle {
         return (0xFF shl 24) or ch(16) or ch(8) or ch(0)
     }
 
+    /** A body that rises at [rise] and sets at [set] (hours, may wrap past midnight): across, up, and how bright.
+     *  It climbs out from behind the horizon and sinks back behind it, a little faded while it's low. */
+    private fun arc(h: Float, rise: Float, set: Float): FloatArray {
+        val len = (set - rise + 24f) % 24f
+        val p = ((h - rise + 24f) % 24f) / len                 // 0 at rising, 1 at setting, more when it's down
+        if (p > 1f) return floatArrayOf(0f, 0f, 0f)            // below the horizon: not drawn
+        val a = ease((minOf(p, 1f - p) / (0.5f / len)).coerceIn(0f, 1f))   // the half hour nearest the horizon
+        return floatArrayOf(0.08f + 0.84f * p, kotlin.math.sin(Math.PI.toFloat() * p), a)
+    }
+
     fun look(h: Float = hour()): Look {
         val i = (0 until keys.size - 1).first { h >= keys[it][0] && h <= keys[it + 1][0] }
         val a = keys[i]; val b = keys[i + 1]
-        val t = ((h - a[0]) / (b[0] - a[0])).coerceIn(0f, 1f)
+        val t = ease(((h - a[0]) / (b[0] - a[0])).coerceIn(0f, 1f))     // each change of light eases in and out
         val light = a[4] + (b[4] - a[4]) * t
-        // the sun crosses the sky from 6 to 19; the moon from 19 round to 6
-        val day = h in 6f..19f
-        val p = if (day) (h - 6f) / 13f else ((h - 19f + 24f) % 24f) / 11f
+        val sun = arc(h, 5.6f, 19.4f)
+        val moon = arc(h, 18.6f, 6.4f)                         // the moon is up a little before the sun has gone
         return Look(mix(rgb(a[1]), rgb(b[1]), t), mix(rgb(a[2]), rgb(b[2]), t), mix(rgb(a[3]), rgb(b[3]), t), light,
-            ((0.75f - light) / 0.4f).coerceIn(0f, 1f), 0.1f + 0.8f * p, 0.75f - 0.6f * kotlin.math.sin(Math.PI.toFloat() * p), !day)
+            ease(((0.75f - light) / 0.4f).coerceIn(0f, 1f)), sun[0], sun[1], sun[2], moon[0], moon[1], moon[2])
     }
 }

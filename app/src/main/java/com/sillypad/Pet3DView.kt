@@ -70,6 +70,8 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         )
         /** Played by where the pet is in its jump (take-off, top, landing), not by the clock. */
         private val BY_JUMP = setOf("air", "leap")
+        /** Clips with a way in: played once, then they loop from this far through (rear: up, then paddling). */
+        private val HOLD_FROM = mapOf("rear" to 0.5f)
         /** How fast a planted hoof moves back in each gait (model units/s, measured by store/rig_pets.py):
          *  walk and run play at the speed that matches how fast the pet is really going, so hooves don't skate.
          *  The head-down charge uses the run's legs. */
@@ -294,17 +296,24 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         val dur = md.animator.getAnimationDuration(md.clip).coerceAtLeast(0.01f)
         val once = pet.anim3d in ONCE
         md.time += dt * playbackRate(pet)
+        val from = HOLD_FROM[pet.anim3d]
         val t = when {
             pet.anim3d in BY_JUMP -> pet.airPhase * (dur - 0.001f)
             once -> min(md.time, dur - 0.001f)
-            else -> md.time % dur
+            from != null -> {                                            // the way in once, then loop the rest
+                val f = from * dur
+                if (md.time >= dur) md.time = f + (md.time - f) % (dur - f)
+                md.time
+            }
+            else -> { md.time %= dur; md.time }                         // kept small: hours of idling stay smooth
         }
         md.animator.applyAnimation(md.clip, t)
         if (md.fade < 1f && md.prevClip >= 0) {
             md.fade = min(1f, md.fade + dt / 0.22f)
             md.prevTime += dt
             val pd = md.animator.getAnimationDuration(md.prevClip).coerceAtLeast(0.01f)
-            md.animator.applyCrossFade(md.prevClip, md.prevTime % pd, 1f - md.fade)
+            md.prevTime %= pd
+            md.animator.applyCrossFade(md.prevClip, md.prevTime, 1f - md.fade)
         }
         showGloves(md, pet)
         talk(md, pet, dt)                                           // the jaw first: the tongue swings from where it ends up
@@ -409,7 +418,7 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
      */
     private fun talk(md: Model, pet: BuddyView, dt: Float) {
         if (md.jaw == 0) return
-        val want = OPEN[pet.anim3d] ?: 0f
+        val want = if (pet.licking) 0.6f else OPEN[pet.anim3d] ?: 0f
         md.open += (want - md.open) * min(1f, 8f * dt)
         val noise = pet.mouthOpen
         val open = maxOf(md.open, noise)

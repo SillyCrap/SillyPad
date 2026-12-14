@@ -1690,6 +1690,8 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         mood == Mood.PREEN -> "eat"
         mood == Mood.HAPPY || mood == Mood.CHEER || mood == Mood.ENJOY -> "happy"
         mood == Mood.SCOOT -> "scoot"
+        mood == Mood.LICK -> "sniff"                                        // nose down to the glass, tongue out (Pet3DView)
+        (mood == Mood.SAD || mood == Mood.SULK) && moodUntil - moodStart >= 1500 && onGround -> "sit"   // a good long pout
         mood == Mood.POWERING -> "happy"
         mood == Mood.BOXING -> "box"
         mood == Mood.PUNCH -> if (punchLeft) "jab" else "hook"
@@ -1736,6 +1738,8 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         val hps = when (anim3d) { "walk" -> walkHps; "sniff" -> walkHps * 0.3f; "run", "headbutt" -> runHps; "scoot" -> scootHps; else -> return 0f }
         return abs(vx) / (hps * heightPx)
     }
+    /** Licking the screen: the 3D mouth hangs open so the floppy tongue comes out. */
+    val licking get() = mood == Mood.LICK
     /** Tests: clean punches taken in the current boxing match. */
     internal val punchesTaken get() = hitsTaken
     /** Tests: a little shove sideways (px/s). */
