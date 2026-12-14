@@ -25,9 +25,11 @@ class PetMotionTest {
     private lateinit var pet: BuddyView
     private val canvas = Canvas(Bitmap.createBitmap(1600, 720, Bitmap.Config.ARGB_8888))
 
+    private lateinit var world: PetWorld
+
     private fun setUp(who: Int) {
         val act = Robolectric.buildActivity(Activity::class.java).setup().get()
-        val world = PetWorld(act).apply { playground = true }
+        world = PetWorld(act).apply { playground = true }
         val box = FrameLayout(act)
         pet = BuddyView(act, who, null, 0.5f, world).apply { render3d = true }
         box.addView(pet, FrameLayout.LayoutParams(-1, -1)); act.setContentView(box)
@@ -70,6 +72,19 @@ class PetMotionTest {
             assertTrue("$who: lands in a crouch: $seen", seen.drop(firstJump).contains("crouch"))
             assertTrue("$who: the jump plays from take-off to landing: ${phases.take(3)}..${phases.takeLast(3)}",
                 phases.first() < 0.25f && phases.maxOrNull()!! > 0.8f)
+        }
+    }
+
+    @Test fun slidingDownATiltTheyBraceAndDragTheirHooves() {
+        for (who in listOf(BUDDY_STIFFLES, BUDDY_LARRY)) {
+            setUp(who); run(2f); standStill()
+            world.setDownForTest(4.5f, 8.7f)                                    // the phone tipped about 27 degrees
+            val seen = HashSet<String>(); val x0 = pet.px
+            run(1.5f) { seen.add(pet.anim3d) }
+            assertTrue("$who slid: ${pet.px - x0}", pet.px - x0 > 30f)
+            assertTrue("$who braces while sliding: $seen", "brace" in seen)
+            world.setDownForTest(0f, 9.8f); run(1.5f)                          // level again
+            assertTrue("$who stops bracing on the level: ${pet.anim3d}", pet.anim3d != "brace")
         }
     }
 }

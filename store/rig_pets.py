@@ -903,6 +903,19 @@ def animate(arm, who, leg_len, floor):
             rx("tail", TAIL * 30 * up); rz("tail", 20 * S(TAU * 2 * t))
     action("leap", 18, leap)
 
+    # brace: sliding down a tilted phone, digging the hooves in: front legs stiff and reaching ahead, hind legs
+    # bent under, leaning back, head up, mouth open; the front hooves scrabble a little
+    def brace(t):
+        rx("chest", -CHEST * 6); rx("hips", HIP * 8); rx("neck", -NECK * 16); jaw(18)
+        front_on_ground(0.88)                    # sink until the stiff front legs reach the ground
+        rx("tail", TAIL * 30); rz("tail", 12 * S(TAU * 2 * t))
+        sc = 0.04 * leg_len * S(TAU * 3 * t)
+        plant("FL", rest_foot["FL"].y - 0.28 * leg_len + sc, rest_foot["FL"].z)
+        plant("FR", rest_foot["FR"].y - 0.25 * leg_len - sc, rest_foot["FR"].z)
+        plant("BL", rest_foot["BL"].y - 0.12 * leg_len, rest_foot["BL"].z)
+        plant("BR", rest_foot["BR"].y - 0.12 * leg_len, rest_foot["BR"].z)
+    action("brace", 16, brace, ground=True)
+
     # scoot (Larry): sat on his bottom, hauling himself along with his front legs, bum wiggling
     S_STRIDE, S_DUTY, S_FRAMES = 0.7 * leg_len, 0.55, 24
     def scoot(t):

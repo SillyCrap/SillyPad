@@ -1380,6 +1380,17 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         if (onGround && airSince == 0L && prevAir > 0.25f) landCrouchUntil = now + 150                     // ...soaked up with bent legs
         if (pendingJump > 0f && now >= jumpAt) { val sp = pendingJump; pendingJump = 0f; if (onGround && !grabbed) hop(sp) }
         if (grabbed) pendingJump = 0f
+        // Sliding down a tilted phone without walking: they brace and drag their hooves (dust flying), "whoa!"
+        run {
+            val g = hypot(dgx, dgy)
+            val slope = if (g > 3f) min(abs(dgx), abs(dgy)) / g else 0f
+            val was = bracing
+            bracing = onGround && !driving && !grabbed && mood != Mood.SLEEP && slope > 0.14f && hypot(vx, vy) > walkSpeed * 0.35f
+            if (bracing) {
+                if (!was && now - lastWhoa > 4000) { lastWhoa = now; shout("whoa!", 700) }
+                if (now - lastDust > 55) { lastDust = now; dust(1, sign(vx), 0.5f, 0.9f) }       // hooves throwing dirt
+            }
+        }
         squash *= exp(-9f * dt)
 
         prevAir = secondsInAir
@@ -1531,6 +1542,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         val a = when {
             grabbed -> raw
             onGround && (pendingJump > 0f || now < landCrouchUntil) -> "crouch"   // winding up / soaking up a landing
+            bracing && raw in LOCO + "scoot" -> "brace"                            // dragging down a tilt
             airborne && raw in JUMPY -> "air"
             !airborne && raw == "hop" -> lastLoco                                  // ground contact flickered: ignore
             else -> raw
@@ -1552,6 +1564,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
     }
     private var takeoffUp = 0f
     private var pendingJump = 0f; private var jumpAt = 0L; private var landCrouchUntil = 0L
+    private var bracing = false; private var lastWhoa = 0L
 
     /** A deliberate jump: in 3D, a quick crouch first (anticipation), then up. Startles and knocks stay instant. */
     private fun jump(speed: Float) {
@@ -1748,6 +1761,9 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
     /** Where the mood wants each piece (radians from its drawn pose). */
     private fun goalFor(piece: String, t: Float): Float {
         val head = piece == "head"
+        if (bracing) return when (piece) {                                   // sliding down a tilt: hooves dug in
+            "legs_front" -> -0.6f + 0.08f * sin(t * 30f); "legs_back" -> 0.35f; "head" -> -0.25f; "tail" -> -0.4f; else -> 0f
+        }
         return when (mood) {
             Mood.LAUGH -> when (piece) { "head" -> 0.22f * sin(t * 38f); "legs_front" -> 0.3f * sin(t * 38f + 1); else -> 0f }
             Mood.STARTLED -> when (piece) { "head" -> -0.25f; "legs_front" -> -0.6f; "legs_back" -> 0.5f; "tail" -> -0.7f; else -> 0f }
