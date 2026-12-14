@@ -80,6 +80,13 @@ def test_update_check_and_outdated_phones():
     assert t.Settings(os.path.join(tempfile.mkdtemp(), "s.json"))["update_check"] is True
 
 
+def test_player_order_menu():
+    e = t.player_order_entries([(1, "Dad's phone", 0), (2, "Kid's Deck", 0), (3, "Dad's phone", 1)])
+    assert [label for label, _ in e] == ["Player 1: Dad's phone", "Player 2: Kid's Deck", "Player 3: Dad's phone (controller 2)"]
+    assert e[1][1] == [("Make player 1", 2, 1), ("Make player 3", 2, 3), ("Make player 4", 2, 4)]
+    assert t.player_order_entries([]) == []
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

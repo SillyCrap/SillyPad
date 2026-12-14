@@ -105,10 +105,17 @@ jobs:
         run: |
           pip install -r bridge/requirements.txt pyinstaller
           pyinstaller --onefile --noconsole --name SillyPadBridge --icon bridge/sillypad.ico --collect-all vgamepad --hidden-import pystray._win32 --hidden-import pyaudiowpatch --hidden-import mss --paths bridge bridge/sillypad_bridge.py
+      - name: Test and build SillyPadHandheld.exe (ROG Ally X and other Windows handhelds)
+        run: |
+          python handheld/test_handheld.py
+          pip install pygame
+          pyinstaller --onefile --noconsole --name SillyPadHandheld --icon bridge/sillypad.ico --paths handheld handheld/sillypad_handheld.py
       - uses: actions/upload-artifact@v4
         with:
           name: SillyPadBridge-windows
-          path: dist/SillyPadBridge.exe
+          path: |
+            dist/SillyPadBridge.exe
+            dist/SillyPadHandheld.exe
 
   bridge-linux:
     runs-on: ubuntu-latest
@@ -125,10 +132,18 @@ jobs:
           mkdir -p SillyPadBridge-SteamDeck
           cp bridge/linux/sillypad_bridge_linux.py bridge/sillypad_net.py bridge/linux/install.sh bridge/linux/uninstall.sh SillyPadBridge-SteamDeck/
           tar czf SillyPadBridge-SteamDeck.tar.gz SillyPadBridge-SteamDeck
+      - name: SillyPad Handheld for the Steam Deck (as a controller for a PC)
+        run: |
+          python3 handheld/test_handheld.py
+          mkdir -p SillyPadHandheld-SteamDeck
+          cp handheld/handheld_core.py handheld/sillypad_handheld.py handheld/install_steamdeck.sh SillyPadHandheld-SteamDeck/
+          tar czf SillyPadHandheld-SteamDeck.tar.gz SillyPadHandheld-SteamDeck
       - uses: actions/upload-artifact@v4
         with:
           name: SillyPadBridge-SteamDeck
-          path: SillyPadBridge-SteamDeck.tar.gz
+          path: |
+            SillyPadBridge-SteamDeck.tar.gz
+            SillyPadHandheld-SteamDeck.tar.gz
 
   release:
     if: startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/V')
@@ -144,6 +159,8 @@ jobs:
             SillyPad.apk
             SillyPadBridge.exe
             SillyPadBridge-SteamDeck.tar.gz
+            SillyPadHandheld-SteamDeck.tar.gz
+            SillyPadHandheld.exe
           append_body: true        # keep the notes written on GitHub; add the download guide below them
           body: |
 
@@ -152,6 +169,9 @@ jobs:
             - **SillyPadBridge.exe**: for Windows. Open it once: it installs itself, lives in the taskbar and starts with Windows.
               For the controller, also install the free [ViGEmBus driver](https://github.com/nefarius/ViGEmBus/releases).
             - **SillyPadBridge-SteamDeck.tar.gz**: for Steam Deck / Linux. Extract it and run `bash install.sh` in Desktop Mode, once.
+            - **SillyPadHandheld-SteamDeck.tar.gz**: turns a Steam Deck into a controller for your PC (each Deck is its own player).
+              Extract it and run `bash install_steamdeck.sh` in Desktop Mode, once; then start it from Game Mode.
+            - **SillyPadHandheld.exe**: the same for a ROG Ally X or other Windows handheld.
 
 
             Tip: the app can hand the Bridge to your computer directly. In SillyPad, open the menu → **Set up your PC**.

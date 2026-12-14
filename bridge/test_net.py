@@ -391,6 +391,26 @@ def test_two_phones_with_the_same_id_dont_knock_each_other_off():
         srv.stop()
 
 
+def test_changing_the_player_order():
+    srv, *_ = make_server()
+    try:
+        srv.trust.trust("a", "A"); srv.trust.trust("b", "B")
+        a = Phone(srv.port, "a", "Alice"); a.line(); assert bytes([10, 1]) in a.frames(0.5)
+        b = Phone(srv.port, "b", "Bob"); b.line(); assert bytes([10, 2]) in b.frames(0.5)
+        assert [(p, name) for p, name, _ in srv.players()] == [(1, "Alice"), (2, "Bob")]
+        assert srv.swap_players(1, 2)
+        assert bytes([10, 2]) in a.frames(0.6) and bytes([10, 1]) in b.frames(0.6)   # each is told its new number
+        assert wait_for(lambda: (("player_gone",), 1) in srv.routed and (("player_gone",), 2) in srv.routed)  # nothing stuck
+        b.send(bytes([3]) + bytes(13))
+        assert wait_for(lambda: (("pad", bytes(13)), 1) in srv.routed)              # Bob's controller is player 1 now
+        a.s.close()
+        a2 = Phone(srv.port, "a", "Alice"); a2.line()
+        assert bytes([10, 2]) in a2.frames(0.6)                                       # and it sticks across a reconnect
+        assert not srv.swap_players(1, 1) and not srv.swap_players(0, 5)
+    finally:
+        srv.stop()
+
+
 def test_extra_controllers_on_one_phone_become_more_players():
     srv, *_ = make_server()
     try:

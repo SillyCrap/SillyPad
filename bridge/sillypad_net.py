@@ -429,6 +429,10 @@ class NetServer:
         self.running = False
         for s in (self.udp, self.tcp):
             try:
+                s.shutdown(socket.SHUT_RDWR)          # wakes the threads waiting on it, so the port is really free
+            except (OSError, AttributeError):
+                pass
+            try:
                 s.close()
             except (OSError, AttributeError):
                 pass
@@ -472,6 +476,39 @@ class NetServer:
                 self.player_of[key] = p
             client.subs[sub] = p
             return p
+
+    # --- player order ---
+    def players(self):
+        """[(player, device name, extra controller number or 0)] in player order, for the tray's Player order menu."""
+        with self.lock:
+            out = [(p, c.name, s) for c in self.clients.values() for s, p in c.subs.items() if p]
+        return sorted(out)
+
+    def swap_players(self, a, b):
+        """Swap two players' numbers (who is player 1, 2, 3, 4). Both controllers let go of everything first,
+        the virtual controllers stay plugged in (games don't lose anyone), and the devices are told their new
+        numbers. A free number works too: then it's a move."""
+        if a == b or not (1 <= a <= MAX_PLAYERS and 1 <= b <= MAX_PLAYERS):
+            return False
+        with self.lock:
+            for c in self.clients.values():
+                for s, p in list(c.subs.items()):
+                    if p == a:
+                        c.subs[s] = b
+                    elif p == b:
+                        c.subs[s] = a
+            for k, p in list(self.player_of.items()):           # and remembered that way for reconnects
+                if p == a:
+                    self.player_of[k] = b
+                elif p == b:
+                    self.player_of[k] = a
+            told = [c for c in self.clients.values() if c.subs.get(0) in (a, b)]
+        self._deliver([("player_gone",)], a)
+        self._deliver([("player_gone",)], b)
+        for c in told:
+            self._send(bytes([ID_PLAYER, c.player]), c)
+        self.log(f"Player order: players {a} and {b} swapped.")
+        return True
 
     # --- outgoing ---
     def send_rumble(self, big, small, player=1):

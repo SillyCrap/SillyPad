@@ -230,6 +230,15 @@ def make_icon(color):
 COLORS = {"waiting": (128, 128, 140, 255), "approve": (240, 170, 40, 255), "connected": (60, 190, 100, 255)}
 
 
+def player_order_entries(players, max_players=4):
+    """[(player, name, extra controller number)] -> [(label, [(menu text, from, to)])] for the Player order menu."""
+    out = []
+    for p, name, sub in players:
+        label = f"Player {p}: {name}" + (f" (controller {sub + 1})" if sub else "")
+        out.append((label, [(f"Make player {n}", p, n) for n in range(1, max_players + 1) if n != p]))
+    return out
+
+
 class TrayApp:
     """The taskbar icon and its menu. `bridge` is a sillypad_bridge.Bridge."""
 
@@ -253,6 +262,7 @@ class TrayApp:
         return P.Menu(
             P.MenuItem(lambda item: self.status_text(), None, enabled=False),
             P.Menu.SEPARATOR,
+            P.MenuItem("Player order", P.Menu(lambda: self.player_order_items())),
             P.MenuItem("Controller type (default)", P.Menu(pad_item("x360"), pad_item("ds4"))),
             P.MenuItem("Game rules…", lambda: self.open_window(self.rules_window)),
             P.MenuItem("Approved phones…", lambda: self.open_window(self.phones_window)),
@@ -266,6 +276,17 @@ class TrayApp:
             P.MenuItem("Open log", lambda: os.startfile(self.h["log_path"]())),
             P.MenuItem("Quit SillyPad Bridge", self.quit),
         )
+
+    def player_order_items(self):
+        """The Player order menu: each connected controller, with "Make player N" to swap places."""
+        P = self.pystray
+        server = self.bridge.server
+        entries = player_order_entries(server.players() if server is not None else [])
+        if not entries:
+            return [P.MenuItem("Nobody connected yet", None, enabled=False)]
+        def swap(a, b):
+            return lambda: server.swap_players(a, b)
+        return [P.MenuItem(label, P.Menu(*[P.MenuItem(text, swap(a, b)) for text, a, b in moves])) for label, moves in entries]
 
     def status_text(self):
         st, text = self.bridge.status()
