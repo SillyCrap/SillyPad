@@ -45,6 +45,18 @@ android {
         release {
             isMinifyEnabled = false
             signingConfig = signingConfigs.findByName("release")
+            manifestPlaceholders["appLabel"] = "SillyPad"
+        }
+        debug {
+            manifestPlaceholders["appLabel"] = "SillyPad"
+        }
+        // A test build that installs next to the real SillyPad (its own app id and name), for trying new things.
+        create("preview") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".preview"
+            versionNameSuffix = "-preview"
+            manifestPlaceholders["appLabel"] = "SillyPad Preview"
+            matchingFallbacks += listOf("debug")
         }
     }
     compileOptions {
