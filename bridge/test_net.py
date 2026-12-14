@@ -370,6 +370,27 @@ def test_reconnecting_phone_keeps_its_player_number():
         srv.stop()
 
 
+def test_two_phones_with_the_same_id_dont_knock_each_other_off():
+    """A phone set up by copying another carries the same id: both must stay connected, as two players."""
+    srv, events, logs, trust = make_server()
+    try:
+        trust.trust("same", "Phone")
+        a = Phone(srv.port, "same", "Phone A"); a.line()
+        assert wait_for(lambda: len(srv.phones()) == 1)
+        # the second phone comes from another address (127.0.0.2 is still this machine)
+        b_sock = socket.create_connection(("127.0.0.1", srv.port), timeout=5, source_address=("127.0.0.2", 0))
+        b = Phone.__new__(Phone); b.s = b_sock; b.buf = b""
+        b.s.sendall(b"HELLO 1 same v=2.2.0 Phone B\n"); b.line()
+        a.send(bytes([0]))                                              # A is alive
+        assert wait_for(lambda: len(srv.phones()) == 2), srv.phones()
+        time.sleep(1.5)
+        a.send(bytes([0])); b.send(bytes([0]))
+        assert sorted(p for _, p, _, _ in srv.phones()) == [1, 2]       # still both there, players 1 and 2
+        assert any("share an id" in l for l in logs)
+    finally:
+        srv.stop()
+
+
 def test_extra_controllers_on_one_phone_become_more_players():
     srv, *_ = make_server()
     try:

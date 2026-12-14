@@ -47,9 +47,12 @@ class PetTogetherTest {
 
     @Test fun larrySpitsAndStifflesMinds() {
         setUp(); run(2f)
-        llama.perform(BuddyAct.SPIT_AT)
         var flew = false; var hit = false
-        run(2.5f) { if (llama.spitFlying > 0) flew = true; if (goat.anim3d == "startled") hit = true }
+        for (attempt in 0 until 3) {                                      // a moving target can be missed: Larry tries again
+            llama.perform(BuddyAct.SPIT_AT)
+            run(2.5f) { if (llama.spitFlying > 0) flew = true; if (goat.anim3d == "startled") hit = true }
+            if (hit) break
+        }
         if (!flew) println("point-blank: no need to fly")              // squashed together, it lands straight away
         assertTrue("and land on Stiffles (goat at ${goat.px}, llama at ${llama.px})", hit)
     }

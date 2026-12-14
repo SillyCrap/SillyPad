@@ -46,7 +46,7 @@ ID_PLAYER, ID_EXTRA_PAD, ID_EXTRA_RUMBLE = 10, 11, 12
 MAX_PLAYERS = 4                 # Windows' Xbox (XInput) controllers: 4 players
 
 # The bridge's version. Must match the app's versionName (a CI test checks this).
-VERSION = "2.2.0"
+VERSION = "2.2.1"
 
 
 def version_tuple(v):
@@ -366,6 +366,7 @@ class _Client:
         self.wants_bass = False
         self.send_lock = threading.Lock()
         self.drop_reason = ""
+        self.last_rx = time.monotonic()
 
     @property
     def player(self):
@@ -558,9 +559,15 @@ class NetServer:
                     sock.sendall(b"DENIED not allowed\n")
                     return
             sock.sendall(f"OK {self.name}\tv={VERSION}\n".encode())
-            client = _Client(sock, phone_id, phone_name, version, addr)
             with self.lock:
                 old = self.clients.get(phone_id)
+                # Two phones with the same id (one was set up by copying the other) would keep knocking each
+                # other off: a second, live phone from another address is its own phone, not a reconnect.
+                if old is not None and old.addr[0] != addr[0] and time.monotonic() - old.last_rx < 3.0:
+                    self.log(f"Two phones share an id (\"{old.name}\" and \"{phone_name}\"): keeping both connected.")
+                    phone_id = f"{phone_id}@{addr[0]}"
+                    old = self.clients.get(phone_id)
+                client = _Client(sock, phone_id, phone_name, version, addr)
                 self.clients[phone_id] = client
             if old is not None:                      # the same phone reconnected (e.g. new IP): newest wins
                 try:
@@ -657,7 +664,7 @@ class NetServer:
             if not data:
                 client.drop_reason = "the phone closed the connection"
                 return
-            last_rx = time.monotonic()
+            last_rx = client.last_rx = time.monotonic()
             for payload in reader.feed(data):
                 events = client.decoder.decode(payload)
                 if events:

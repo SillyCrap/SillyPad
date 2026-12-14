@@ -276,6 +276,7 @@ class AppState(
     var screenQuality: String = "balanced",  // second screen: sharp / balanced / fast
     var screenSmooth: Boolean = false,       // second screen: smooth scaling (off = crisp pixels)
     var petsOnPads: Boolean = false,         // the pets on the on-screen gamepad layouts too (cardboard pets, mash-chaos)
+    var idDevice: String = "",               // the device [phoneId] was made on (copied to another phone: make a new one)
 ) {
     fun buddyLove(who: Int) = if (who == BUDDY_LARRY) loveLarry else loveStiffles
     fun setBuddyLove(who: Int, v: Float) { if (who == BUDDY_LARRY) loveLarry = v else if (who == BUDDY_STIFFLES) loveStiffles = v }
@@ -288,13 +289,41 @@ class AppState(
 
     companion object {
         private const val PREFS = "sillypad"; private const val KEY = "state"
+        private const val KEY_GOOD = "state_last_good"; private const val KEY_BROKEN = "state_unreadable"
 
-        fun load(ctx: Context): AppState {
-            val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null) ?: return AppState()
+        /** This device (Android's per-device, per-app id). */
+        private fun deviceTag(ctx: Context): String = runCatching {
+            android.provider.Settings.Secure.getString(ctx.contentResolver, android.provider.Settings.Secure.ANDROID_ID)
+        }.getOrNull() ?: ""
+
+        fun load(ctx: Context): AppState = loadRaw(ctx).also { st ->
+            // The PC tells phones apart by phoneId. If this app's data was copied from another phone (setting up a
+            // new phone by transferring from an old one), both would share it and knock each other off the PC:
+            // a phone whose id was made elsewhere gets its own.
+            val dev = deviceTag(ctx)
+            if (dev.isNotEmpty() && st.idDevice != dev) {
+                if (st.idDevice.isNotEmpty()) st.phoneId = java.util.UUID.randomUUID().toString().replace("-", "").take(16)
+                st.idDevice = dev
+                runCatching { st.save(ctx) }
+            }
+        }
+
+        /** Settings survive every update: a copy of the last settings that loaded fine is kept, and used if the
+         *  saved ones can't be read; one unreadable layout is skipped rather than costing everything. */
+        private fun loadRaw(ctx: Context): AppState {
+            val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val raw = prefs.getString(KEY, null) ?: return AppState()
+            parse(raw)?.let { st -> prefs.edit().putString(KEY_GOOD, raw).apply(); return st }
+            // couldn't read them: keep that copy to one side (never overwrite it) and fall back to the last good one
+            prefs.edit().putString(KEY_BROKEN, raw).apply()
+            return prefs.getString(KEY_GOOD, null)?.let { parse(it) } ?: AppState()
+        }
+
+        private fun parse(raw: String): AppState? {
             return runCatching {
                 val o = JSONObject(raw)
                 val list = mutableListOf<Profile>()
-                o.optJSONArray("profiles")?.let { a -> for (i in 0 until a.length()) list.add(Profile.fromJson(a.getJSONObject(i))) }
+                o.optJSONArray("profiles")?.let { a -> for (i in 0 until a.length()) runCatching { list.add(Profile.fromJson(a.getJSONObject(i))) } }
                 AppState(o.optInt("scheme"), o.optDouble("sensitivity", DEFAULT_SPEED.toDouble()).toFloat(),
                     o.optString("controller", ""), o.optInt("current"), list,
                     o.optInt("handleSide", 1), o.optDouble("handleY", 0.4).toFloat(),
@@ -318,7 +347,8 @@ class AppState(
                     o.optDouble("loveStiffles", 0.3).toFloat().coerceIn(0f, 1f), o.optDouble("loveLarry", 0.3).toFloat().coerceIn(0f, 1f),
                     o.optString("screenQuality", "balanced"), o.optBoolean("screenSmooth", false))
                     .also { st ->
-                        st.petsOnPads = o.optBoolean("petsOnPads", st.petsEverywhere)     // before 2.2 one switch did both
+                        st.petsOnPads = o.optBoolean("petsOnPads", st.petsEverywhere)
+                        st.idDevice = o.optString("idDevice", "")     // before 2.2 one switch did both
                         // 2.0 had one setting, "buddy" (0 none, 1 Stiffles, 2 Larry), shown on every layout: keep that choice.
                         if (!o.has("petsEverywhere") && o.has("buddy")) {
                             val b = o.optInt("buddy", BUDDY_NONE)
@@ -340,7 +370,7 @@ class AppState(
                         if (st.starters < 4) { st.profiles.add(Profile.secondScreen()); st.starters = 4 }
                         if (st.starters < 5) { st.profiles.add(Profile.petPlayground()); st.starters = 5 }
                     }
-            }.getOrElse { AppState() }
+            }.getOrNull()
         }
     }
 
@@ -354,7 +384,7 @@ class AppState(
             .put("stickSpeed", stickSpeed.toDouble()).put("bubbleScale", bubbleScale.toDouble())
             .put("setupOffered", setupOffered).put("menuDiscovered", menuDiscovered)
             .put("bassMode", bassMode).put("bassSensitivity", bassSensitivity.toDouble()).put("animations", animations).put("glowStrength", glowStrength.toDouble()).put("splitScreen", splitScreen)
-            .put("petsEverywhere", petsEverywhere).put("petsOnPads", petsOnPads).put("playPets", playPets).put("floatGravity", floatGravity).put("pets3d", pets3d).put("buddySounds", buddySounds).put("buddySize", buddySize.toDouble()).put("buddyVolume", buddyVolume.toDouble())
+            .put("petsEverywhere", petsEverywhere).put("petsOnPads", petsOnPads).put("idDevice", idDevice).put("playPets", playPets).put("floatGravity", floatGravity).put("pets3d", pets3d).put("buddySounds", buddySounds).put("buddySize", buddySize.toDouble()).put("buddyVolume", buddyVolume.toDouble())
             .put("loveStiffles", loveStiffles.toDouble()).put("loveLarry", loveLarry.toDouble()).put("screenQuality", screenQuality).put("screenSmooth", screenSmooth)
             .put("profiles", JSONArray().apply { profiles.forEach { put(it.toJson()) } })
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, o.toString()).apply()
