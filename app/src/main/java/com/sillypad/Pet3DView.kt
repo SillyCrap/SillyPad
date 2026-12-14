@@ -58,7 +58,9 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         private val FILES = mapOf(BUDDY_STIFFLES to "pets/stiffles.glb", BUDDY_LARRY to "pets/larry.glb")
 
         /** Clips that play once and hold their last frame, rather than loop. */
-        private val ONCE = setOf("startled", "hop", "sneeze", "spit", "leap")
+        private val ONCE = setOf("startled", "hop", "sneeze", "spit")
+        /** Played by where the pet is in its jump (take-off, top, landing), not by the clock. */
+        private val BY_JUMP = setOf("air", "leap")
         /** How fast a planted hoof moves back in each gait (model units/s, measured by store/rig_pets.py):
          *  walk and run play at the speed that matches how fast the pet is really going, so hooves don't skate.
          *  The head-down charge uses the run's legs. */
@@ -105,6 +107,7 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
     private class Model(val asset: FilamentAsset, val animator: Animator, val clips: Map<String, Int>, val jiggles: List<Jiggle>,
                         val jaw: Int, val centre: FloatArray, val half: FloatArray, val soft: Soft) {
         var lastTurn = 0f
+        var ax = 0f; var ay = 0f                     // the body's acceleration, smoothed (raw is spiky frame to frame)
         var lastMouth = 0f
         var inScene = false
         var clip = -1; var time = 0f
@@ -273,7 +276,11 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         val dur = md.animator.getAnimationDuration(md.clip).coerceAtLeast(0.01f)
         val once = pet.anim3d in ONCE
         md.time += dt * playbackRate(pet)
-        val t = if (once) min(md.time, dur - 0.001f) else md.time % dur
+        val t = when {
+            pet.anim3d in BY_JUMP -> pet.airPhase * (dur - 0.001f)
+            once -> min(md.time, dur - 0.001f)
+            else -> md.time % dur
+        }
         md.animator.applyAnimation(md.clip, t)
         if (md.fade < 1f && md.prevClip >= 0) {
             md.fade = min(1f, md.fade + dt / 0.22f)
@@ -290,7 +297,7 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
     /** Walk and run play at the pace that matches how fast the pet is moving (hooves don't skate). */
     private fun playbackRate(pet: BuddyView): Float {
         if (pet.windingUp) return 3f                                         // legs a blur on the spot
-        if (pet.anim3d == "leap") return 1.4f                                // one bound, over in about a hop's flight
+
         val gait = pet.anim3d
         val ground = GROUND_SPEED[pet.who]?.get(gait) ?: return 1f
         val md = models[pet.who] ?: return 1f
@@ -311,8 +318,9 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         val tm = engine.transformManager
         val g = 9.8f * 230f * context.resources.displayMetrics.density
         val facing = if (pet.turnDeg in 90f..270f) -1f else 1f
-        val fwd = (pet.accelX * facing / g).coerceIn(-2f, 2f)          // speeding up (+) or braking
-        val up = (-pet.accelY / g).coerceIn(-1.5f, 4f)                   // a landing or a bump from below (+), falling (-)
+        md.ax += (pet.accelX - md.ax) * min(1f, 14f * dt); md.ay += (pet.accelY - md.ay) * min(1f, 14f * dt)
+        val fwd = (md.ax * facing / g).coerceIn(-2f, 2f)                // speeding up (+) or braking
+        val up = (-md.ay / g).coerceIn(-1.5f, 4f)                         // a landing or a bump from below (+), falling (-)
         val turn = ((pet.turnDeg - md.lastTurn).let { if (it > 180f) it - 360f else if (it < -180f) it + 360f else it } / dt.coerceAtLeast(1e-3f) * 0.02f)
             .coerceIn(-14f, 14f)
         val sleepy = pet.anim3d == "sleep"
@@ -388,8 +396,8 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         val facing = if (pet.turnDeg in 90f..270f) -1f else 1f
         val g = 9.8f * 230f * context.resources.displayMetrics.density                  // the pets' gravity in px/s² (see BuddyView)
         // pendulum targets: tilt the way a hanging thing does when its pivot accelerates
-        val fwd = Math.toDegrees(kotlin.math.atan2(-pet.accelX * facing, g).toDouble()).toFloat()
-        val side = Math.toDegrees(kotlin.math.atan2(-pet.accelY, g).toDouble()).toFloat()
+        val fwd = Math.toDegrees(kotlin.math.atan2(-md.ax * facing, g).toDouble()).toFloat()
+        val side = Math.toDegrees(kotlin.math.atan2(-md.ay, g).toDouble()).toFloat()
         val turnRate = (pet.turnDeg - md.lastTurn).let { if (it > 180f) it - 360f else if (it < -180f) it + 360f else it } / dt
         md.lastTurn = pet.turnDeg
         val now = System.nanoTime() / 1e9f

@@ -658,6 +658,30 @@ def animate(arm, who, leg_len, floor):
         lift(-0.05 * crouch * leg_len); rx("neck", -10 * air); jaw(18 * air); rx("tail", 25 * air)
     action("hop", 24, hop)
 
+    # crouch: winding up for a jump (and soaking up a landing): body down on bent legs, head low, tail up
+    def crouch(t):
+        lift(-0.2 * leg_len)
+        rx("chest", CHEST * 6); rx("hips", -HIP * 4); rx("neck", NECK * 10); jaw(4)
+        rx("tail", TAIL * 20)
+    action("crouch", 10, crouch, ground=True)
+
+    # air: one whole jump, scrubbed by where they are in it (0 take-off, 0.5 the top, 1 landing), not by time:
+    # hind legs pushing off behind, everything tucked at the top, front legs reaching down to land;
+    # nose up going up, level at the top, nose down coming down
+    def air(t):
+        push = max(0.0, 1 - t / 0.3); tuck = S(math.pi * t); reach = max(0.0, (t - 0.6) / 0.4)
+        for leg in ("FL", "FR"):
+            rx(f"{leg}_upper", LEG * (10 * push + 30 * tuck + 30 * reach))
+            rx(f"{leg}_lower", -LEG * (10 * push + 85 * tuck * (1 - reach) + 10 * reach))
+        for leg in ("BL", "BR"):
+            rx(f"{leg}_upper", -LEG * (45 * push) + LEG * (25 * tuck * (1 - push)))
+            rx(f"{leg}_lower", LEG * (10 * push + 75 * tuck))
+        rx("chest", -CHEST * 10 * push + CHEST * 10 * reach)
+        rx("hips", HIP * 8 * push - HIP * 6 * reach)
+        rx("neck", -NECK * 14 * push + NECK * 10 * reach); jaw(8 + 14 * tuck)
+        rx("tail", TAIL * (20 + 25 * tuck)); rz("tail", 15 * S(TAU * 2 * t))
+    action("air", 30, air)
+
     # eat: head down to the ground, really chewing
     def eat(t):
         rx("neck", 40); rx("head", 20 + 5 * S(TAU * 3 * t)); jaw(4 + 14 * max(0.0, S(TAU * 3 * t)))

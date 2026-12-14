@@ -605,7 +605,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         val now = SystemClock.uptimeMillis()
         if (zone == "butt" && !wasAsleep && Math.random() < 0.35 && now - lastFart > 2500) { lastFart = now; fart(now); return }
         lastTaps.addLast(now); while (lastTaps.isNotEmpty() && now - lastTaps.first() > 1500) lastTaps.removeFirst()
-        hop(dp(380f)); kickAll(6f)
+        jump(dp(380f)); kickAll(6f)
         when {
             lastTaps.size >= 3 -> { setMood(Mood.LAUGH, 1400); say(BuddySound.LAUGH, force = true); lastTaps.clear() }
             wasAsleep -> { setMood(Mood.STARTLED, 900); say(BuddySound.STARTLED, force = true) }
@@ -733,7 +733,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         if (away) return                                          // off screen: can't see or hear it
         val now = SystemClock.uptimeMillis()
         if (level > 0.6f && bassLevel <= 0.6f && now - lastBassHop > 350 && onGround && mood != Mood.SLEEP && !grabbed) {
-            lastBassHop = now; hop(dp(160f) * level)
+            lastBassHop = now; jump(dp(160f) * level)
             if (headIdx >= 0) angVel[headIdx] += 5f * level
         }
         bassLevel = level
@@ -1122,7 +1122,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
             }
             BuddyAct.PLAY_TAG -> tagWith?.let { tagged(it, now) }
             BuddyAct.GET_POWER -> world.powerUps().firstOrNull()?.let { t ->      // right under it: jump and grab it
-                if (onGround) { hop(dp(560f) * (if (power == null) 1f else 0.6f)); vx += (t.x - px) * 3f; squash = 0.2f; dust(2, 0f) }
+                if (onGround) { jump(dp(560f) * (if (power == null) 1f else 0.6f)); vx += (t.x - px) * 3f; squash = 0.2f; dust(2, 0f) }
             }
             BuddyAct.FLEE -> { setMood(Mood.HAPPY, 500); say(BuddySound.TAP); goalAct = BuddyAct.FLEE }   // a cheeky taunt, then off again
             else -> {}
@@ -1280,7 +1280,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
                 else if (who != BUDDY_LARRY && Math.random() < 0.35) facing = -facing          // Stiffles zigzags
                 val goat = who != BUDDY_LARRY                                             // goat: high jumper; llama: low and fast
                 vx = facing * runSpeed * (if (goat) 0.4f else 1.0f)
-                hop(dp(if (goat) 760f else 380f)); spinVel = 0f; driving = true
+                jump(dp(if (goat) 760f else 380f)); spinVel = 0f; driving = true
                 squash = 0.25f; dust(2, -facing, 0.6f, 0.8f)
                 if (Math.random() < 0.3) { val (fx0, fy0) = feet(); fx(FxKind.WORD, fx0, fy0 - radius, 0f, -dp(40f), 600L, dp(15f), (rnd() - 0.5f) * 20f, "boing!", Color.rgb(255, 230, 120)); say(BuddySound.BOING) }
                 nextLeap = now + if (goat) 260 else 40
@@ -1352,10 +1352,17 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
             if (impact > dp(1300f) && mood != Mood.DIZZY) { setMood(Mood.DIZZY, 1600); activity() }
         }
         if (onGround && airSince == 0L && prevAir > 0.18f && impact <= dp(650f)) { squash = max(squash, 0.18f); dust(2, 0f, 1.2f, 0.8f) }  // a little landing
+        if (onGround && airSince == 0L && prevAir > 0.25f) landCrouchUntil = now + 150                     // ...soaked up with bent legs
+        if (pendingJump > 0f && now >= jumpAt) { val sp = pendingJump; pendingJump = 0f; if (onGround && !grabbed) hop(sp) }
+        if (grabbed) pendingJump = 0f
         squash *= exp(-9f * dt)
 
         prevAir = secondsInAir
-        if (onGround) { airSince = 0L; flung = false } else if (airSince == 0L) airSince = now
+        if (onGround) { airSince = 0L; flung = false } else if (airSince == 0L) {
+            airSince = now
+            val g = hypot(dgx, dgy); val ux = if (g > 2f) dgx / g else 0f; val uy = if (g > 2f) dgy / g else 1f
+            takeoffUp = max(-(vx * ux + vy * uy), 0f)                                // how fast they left the ground
+        }
         bumpPets(now)
         playWithToys(now, dt)
         stepGlobs(now, dt)
@@ -1369,6 +1376,8 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         val g = hypot(dgx, dgy)
         val target = if (g > 3f) atan2(-dgx, dgy) else tilt
         tilt += wrap(target - tilt) * min(1f, 6f * dt)
+        if (abs(wrap(target - tilt3dTarget)) > 0.05f) tilt3dTarget = target                 // ~3 degrees: ignore less
+        tilt3d += wrap(tilt3dTarget - tilt3d) * min(1f, 3f * dt)
         // Tumbling springs back upright once they land (the short way round).
         spin = wrap(spin)
         if (mood == Mood.ROLL) spinVel = 7f * facing
@@ -1407,10 +1416,13 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         }
     }
     private var lastFrameThink = 0L
+    private var shownFacing = 1f; private var pendingFacing = 1f; private var pendingFacingSince = 0L
 
     /** Turning round and tipping: springs towards the way they face, with twirls when thrown and a sway when held. */
     private fun turn(dt: Float, now: Long) {
-        var target = if (facing > 0) BASE_YAW else 180f - BASE_YAW
+        if (facing != pendingFacing) { pendingFacing = facing; pendingFacingSince = now }
+        if (shownFacing != facing && (now - pendingFacingSince > 180 || grabbed)) shownFacing = facing    // no flip-flopping
+        var target = if (shownFacing > 0) BASE_YAW else 180f - BASE_YAW
         if (grabbed) target += sin(now / 430f) * 40f                       // dangling: slowly twisting
         if (mood == Mood.LOOK) target += sin(now / 300f) * 25f
         var diff = (target - yaw) % 360f
@@ -1423,7 +1435,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         yaw = (yaw + yawVel * dt) % 360f
         val airborne = !onGround && !grabbed
         var pTarget = BASE_PITCH
-        if (airborne) pTarget += (vy / dp(1500f) * 25f).coerceIn(-30f, 30f)
+        if (airborne) pTarget += (vy / dp(1500f) * (if (render3d) 8f else 25f)).coerceIn(-30f, 30f)   // 3D: the jump clip does it
         if (grabbed) pTarget += sin(now / 610f) * 15f
         if (mood == Mood.LICK) pTarget -= 12f                               // nose to the glass
         pitchVel += ((pTarget - pitch) * 60f - pitchVel * 12f) * dt
@@ -1477,10 +1489,49 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
     }
 
     // ---- for the 3D view (Pet3DView), which draws this pet as a 3D model instead of cardboard
+    private companion object Anim {
+        val LOCO = setOf("idle", "walk", "run")
+        val JUMPY = setOf("hop", "happy", "idle", "walk", "run", "laugh", "startled", "dance")   // in the air: the jump pose
+    }
     /** Drawn by Pet3DView: this view then only draws the shadow, marks and mood glyphs. */
     var render3d = false
     /** Which 3D animation fits what they're doing right now. */
-    val anim3d: String get() = when {
+    val anim3d: String get() {
+        val now = SystemClock.uptimeMillis()
+        val raw = rawAnim3d
+        val airborne = !onGround && !grabbed && secondsInAir > 0.08f            // a one-frame bump isn't a jump
+        val a = when {
+            grabbed -> raw
+            onGround && (pendingJump > 0f || now < landCrouchUntil) -> "crouch"   // winding up / soaking up a landing
+            airborne && raw in JUMPY -> "air"
+            !airborne && raw == "hop" -> lastLoco                                  // ground contact flickered: ignore
+            else -> raw
+        }
+        if (a !in LOCO) { pendingLoco = a; return a }
+        // idle / walk / run: only switch once the new one has held a moment (no flicker at the thresholds)
+        if (a != pendingLoco) { pendingLoco = a; pendingLocoSince = now }
+        // speeding up switches at once (the legs must keep up); settling to idle waits a moment (no flicker)
+        val faster = (lastLoco == "idle" && a != "idle") || (lastLoco == "walk" && a == "run")
+        if (a != lastLoco && (faster || now - pendingLocoSince > 110)) lastLoco = a
+        return lastLoco
+    }
+    private var lastLoco = "idle"; private var pendingLoco = "idle"; private var pendingLocoSince = 0L
+    /** Where they are in a jump: 0 take-off, 0.5 the top, 1 landing (plays the air / leap clip by it). */
+    val airPhase: Float get() {
+        val g = hypot(dgx, dgy); val ux = if (g > 2f) dgx / g else 0f; val uy = if (g > 2f) dgy / g else 1f
+        val up = -(vx * ux + vy * uy)
+        return (0.5f - 0.5f * up / takeoffUp.coerceAtLeast(dp(120f))).coerceIn(0f, 1f)
+    }
+    private var takeoffUp = 0f
+    private var pendingJump = 0f; private var jumpAt = 0L; private var landCrouchUntil = 0L
+
+    /** A deliberate jump: in 3D, a quick crouch first (anticipation), then up. Startles and knocks stay instant. */
+    private fun jump(speed: Float) {
+        if (render3d && onGround && !grabbed) { if (pendingJump == 0f) { pendingJump = speed; jumpAt = SystemClock.uptimeMillis() + 110 } }
+        else hop(speed)
+    }
+
+    private val rawAnim3d: String get() = when {
         grabbed -> "held"
         mood == Mood.SLEEP -> "sleep"
         mood == Mood.EAT -> "eat"
@@ -1520,7 +1571,8 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
     val tipDeg get() = pitch - BASE_PITCH
     val rollDeg get() = Math.toDegrees((tilt + spin).toDouble()).toFloat()
     /** In 3D they don't cartwheel: just stand the way "down" is. */
-    val rollDeg3d get() = Math.toDegrees(tilt.toDouble()).toFloat()
+    val rollDeg3d get() = Math.toDegrees(tilt3d.toDouble()).toFloat()
+    private var tilt3d = 0f; private var tilt3dTarget = 0f
     /** Height of the character on screen, in pixels. */
     val heightPx get() = puppet.h * unit
     /** Body acceleration (screen px/s²), for the swinging parts. */
@@ -1548,6 +1600,8 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         val hps = when (anim3d) { "walk" -> walkHps; "sniff" -> walkHps * 0.3f; "run", "headbutt" -> runHps; "scoot" -> scootHps; else -> return 0f }
         return abs(vx) / (hps * heightPx)
     }
+    /** Tests: a little shove sideways (px/s). */
+    internal fun nudgeForTest(dvx: Float) { vx += dvx }
     /** Tests: picked up / standing on the floor. */
     internal val isHeld get() = grabbed
     internal val standing get() = onGround

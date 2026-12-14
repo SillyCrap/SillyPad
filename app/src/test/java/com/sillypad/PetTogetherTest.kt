@@ -61,7 +61,7 @@ class PetTogetherTest {
         setUp(); run(2f)
         llama.perform(BuddyAct.PLAY_TAG)
         var most = 0; var goatRan = false
-        run(12f) { most = maxOf(most, llama.tagCount, goat.tagCount); if (goat.anim3d == "walk" || goat.anim3d == "run" || goat.anim3d == "hop") goatRan = true }
+        run(12f) { most = maxOf(most, llama.tagCount, goat.tagCount); if (goat.anim3d in setOf("walk", "run", "hop", "air", "crouch")) goatRan = true }
         assertTrue("Larry should catch Stiffles at least once", most >= 1)
         assertTrue("Stiffles should run for it", goatRan)
     }
