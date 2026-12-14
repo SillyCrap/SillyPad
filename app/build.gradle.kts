@@ -28,8 +28,8 @@ android {
         applicationId = "io.github.sillycrap.sillypad"
         minSdk = 28          // BluetoothHidDevice requires Android 9+
         targetSdk = 36       // Google Play requires Android 16 (API 36) for new apps and updates
-        versionCode = 9
-        versionName = "2.1.0"
+        versionCode = 10
+        versionName = "2.1.1"
     }
     signingConfigs {
         if (keystoreProps.isNotEmpty()) create("release") {

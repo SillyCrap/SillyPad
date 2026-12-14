@@ -46,7 +46,7 @@ ID_PLAYER, ID_EXTRA_PAD, ID_EXTRA_RUMBLE = 10, 11, 12
 MAX_PLAYERS = 4                 # Windows' Xbox (XInput) controllers: 4 players
 
 # The bridge's version. Must match the app's versionName (a CI test checks this).
-VERSION = "2.1.0"
+VERSION = "2.1.1"
 
 
 def version_tuple(v):
@@ -391,6 +391,7 @@ class NetServer:
         self.on_screen = on_screen
         self.port, self.host = port, host
         self.clients = {}               # phone id -> _Client
+        self.pending = {}               # phone id -> approval in progress: {"done": Event, "ok": bool}
         self.player_of = {}             # (phone id, sub) -> player, remembered across reconnects
         self.lock = threading.Lock()
         self.reported_errors = set()
@@ -553,12 +554,9 @@ class NetServer:
             phone_id, phone_name, version = hello
             if not self.trust.trusted(phone_id):
                 sock.sendall(b"WAIT\n")
-                self.log(f"New phone \"{phone_name}\" ({addr[0]}) wants to connect.")
-                if not self.approve(phone_id, phone_name):
-                    self.log(f"Refused \"{phone_name}\".")
+                if not self._ask(phone_id, phone_name, addr):
                     sock.sendall(b"DENIED not allowed\n")
                     return
-                self.trust.trust(phone_id, phone_name)
             sock.sendall(f"OK {self.name}\tv={VERSION}\n".encode())
             client = _Client(sock, phone_id, phone_name, version, addr)
             with self.lock:
@@ -585,6 +583,30 @@ class NetServer:
                 sock.close()
             except OSError:
                 pass
+
+    def _ask(self, phone_id, phone_name, addr):
+        """Ask once whether a new phone may connect. If the phone retries while the question is still
+        on screen (it gives up waiting after a minute), the retry waits for the same answer: one pop-up, not a pile."""
+        with self.lock:
+            p = self.pending.get(phone_id)
+            asking = p is None
+            if asking:
+                p = self.pending[phone_id] = {"done": threading.Event(), "ok": False}
+        if not asking:
+            p["done"].wait()
+            return p["ok"]
+        try:
+            self.log(f"New phone \"{phone_name}\" ({addr[0]}) wants to connect.")
+            p["ok"] = bool(self.approve(phone_id, phone_name))
+            if p["ok"]:
+                self.trust.trust(phone_id, phone_name)
+            else:
+                self.log(f"Refused \"{phone_name}\".")
+            return p["ok"]
+        finally:
+            p["done"].set()
+            with self.lock:
+                self.pending.pop(phone_id, None)
 
     def _screen(self, sock, line):
         """A phone's second-screen connection: 'SCREEN 1 <phone id>'. Only for phones already allowed."""

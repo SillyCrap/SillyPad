@@ -437,6 +437,52 @@ def test_trust_store_persists():
     assert t2.bridge_id == t1.bridge_id and t2.trusted("p")
 
 
+def test_one_question_per_phone_even_when_it_retries():
+    """The phone gives up waiting after a minute and reconnects: that must not open another pop-up."""
+    asked = []
+    answer = threading.Event()
+
+    def approve(pid, name):
+        asked.append(pid)
+        answer.wait(5)                     # the question sits on the PC screen
+        return True
+    srv, events, logs, trust = make_server(approve)
+    try:
+        socks = []
+        for _ in range(3):                 # the first try, then two retries while the question is still up
+            c = socket.create_connection(("127.0.0.1", srv.port), timeout=5)
+            c.sendall(b"HELLO 1 phoneX v=2.1.0 Pixel\n")
+            assert c.recv(5) == b"WAIT\n"
+            socks.append(c)
+            time.sleep(0.2)
+        assert asked == ["phoneX"], asked  # asked once
+        answer.set()                       # you click Yes
+        for c in socks:
+            line = c.recv(100)
+            assert line.startswith(b"OK"), line
+        assert trust.trusted("phoneX")
+        for c in socks:
+            c.close()
+    finally:
+        srv.stop()
+
+
+def test_retry_after_a_no_asks_again():
+    """After "No", a later attempt (you tapped to try again) gets a fresh question."""
+    asked = []
+    srv, events, logs, trust = make_server(lambda pid, name: asked.append(pid) or False)
+    try:
+        for _ in range(2):
+            c = socket.create_connection(("127.0.0.1", srv.port), timeout=5)
+            c.sendall(b"HELLO 1 phoneY Pixel\n")
+            assert c.recv(5) == b"WAIT\n"
+            assert c.recv(100).startswith(b"DENIED")
+            c.close()
+        assert asked == ["phoneY", "phoneY"]
+    finally:
+        srv.stop()
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
