@@ -746,6 +746,11 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         postDelayed({
             if (mood != Mood.SPIT || !isAttachedToWindow) return@postDelayed
             val (mx, my) = onScreen(puppet.mouthX, puppet.mouthY)
+            if (hypot(f.px - mx, f.py - my) < f.radius * 1.6f && f.shown) {     // point-blank: straight in the face
+                f.spatOn(facing); shout("ptoo!", 700)
+                postDelayed({ if (mood == Mood.IDLE || mood == Mood.SPIT) { setMood(Mood.LAUGH, 1300); say(BuddySound.LAUGH, force = true) } }, 250)
+                return@postDelayed
+            }
             val t = 0.45f                                                    // time of flight
             val dx = f.px - mx; val dy = f.py - my
             val g = world.gy * pxPerG                       // the same pull the glob will feel
