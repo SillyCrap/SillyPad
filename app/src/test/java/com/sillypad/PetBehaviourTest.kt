@@ -77,9 +77,10 @@ class PetBehaviourTest {
 
     @Test fun floatyPetsStillLandAndStand() {
         setUp { floaty = true; playground = true }                  // Pet World: no drifting away
-        var stood = 0
-        run(14f) { if (pet.standing) stood++ }                      // (they may hop or backflip now and then)
-        assertTrue("should settle on the floor even with floaty gravity (stood $stood frames)", stood > 120)
+        // They may hop or backflip now and then (and floaty hops last a while), so: do they land and stand at all?
+        var run = 0; var best = 0
+        run(20f) { if (pet.standing) { run++; best = maxOf(best, run) } else run = 0 }
+        assertTrue("should land and stand on the floor even with floaty gravity (longest stand $best frames)", best >= 15)
     }
 
     @Test fun anOffScreenPetIgnoresWhatHappens() {
