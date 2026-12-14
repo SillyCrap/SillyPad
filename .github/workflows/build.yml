@@ -132,16 +132,20 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/V')
     needs: [android, bridge, bridge-linux]
     runs-on: ubuntu-latest
+    env:
+      HAS_DOWNLOADS_TOKEN: ${{ secrets.DOWNLOADS_TOKEN != '' }}
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           merge-multiple: true
+          path: dist
       - uses: softprops/action-gh-release@v2
         with:
           files: |
-            SillyPad.apk
-            SillyPadBridge.exe
-            SillyPadBridge-SteamDeck.tar.gz
+            dist/SillyPad.apk
+            dist/SillyPadBridge.exe
+            dist/SillyPadBridge-SteamDeck.tar.gz
           append_body: true        # keep the notes written on GitHub; add the download guide below them
           body: |
 
@@ -153,3 +157,10 @@ jobs:
 
 
             Tip: the app can hand the Bridge to your computer directly. In SillyPad, open the menu → **Set up your PC**.
+      # Public downloads live in SillyPad-downloads, so this code repo can be private.
+      - name: Publish the downloads (SillyPad-downloads)
+        if: env.HAS_DOWNLOADS_TOKEN == 'true'
+        env:
+          DOWNLOADS_TOKEN: ${{ secrets.DOWNLOADS_TOKEN }}
+          SOURCE_TOKEN: ${{ github.token }}
+        run: .github/scripts/publish-downloads.sh "${{ github.ref_name }}" dist

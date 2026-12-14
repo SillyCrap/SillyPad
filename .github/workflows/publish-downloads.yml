@@ -1,0 +1,36 @@
+name: Publish downloads (SillyPad-downloads)
+
+# One click: copies a release's downloads (and notes, README, privacy policy) to the public
+# SillyPad-downloads repo. New releases do this by themselves; use this for an existing one.
+# Actions tab -> "Publish downloads (SillyPad-downloads)" -> Run workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (empty = the latest release)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch the release's files
+        id: get
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ github.event.inputs.tag }}"
+          [ -n "$tag" ] || tag="$(gh release view -R "$GITHUB_REPOSITORY" --json tagName -q .tagName)"
+          mkdir dist
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" -D dist -p SillyPad.apk -p SillyPadBridge.exe -p SillyPadBridge-SteamDeck.tar.gz
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Publish
+        env:
+          DOWNLOADS_TOKEN: ${{ secrets.DOWNLOADS_TOKEN }}
+          SOURCE_TOKEN: ${{ github.token }}
+        run: .github/scripts/publish-downloads.sh "${{ steps.get.outputs.tag }}" dist
