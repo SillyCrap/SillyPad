@@ -9,6 +9,7 @@ enum class BuddyAct {
     REST, WANDER, LICK, LOOK, NAP, FOLLOW, INVESTIGATE, SULK, DANCE, SHOW_OFF,
     SCRATCH, ZOOMIES, ROLL, SNIFF, STRETCH, YAWN,          // little things they do on their own
     SIT, SNEEZE, REAR, GROOM, TAIL_CHASE, WAVE, SHAKE_OFF,  // more of their own
+    SCOOT,                                                 // Larry's bum scoot
     CHASE_BALL, EAT, PLAY_FRIEND,                          // only when there's a ball, a treat, or the other pet
     PLAY_TAG, SPIT_AT, GROOM_FRIEND, SNIFF_FRIEND, NAP_TOGETHER,   // only with the other pet around
     FLEE,                                                  // running from whoever's "it" (never chosen: tag starts it)
@@ -147,6 +148,7 @@ class BuddyBrain(val who: Int, affection: Float = 0.3f, private val random: () -
             BuddyAct.TAIL_CHASE to (0.05f + boredom * 0.3f + excitement * 0.3f) * energy,
             BuddyAct.WAVE to if (c.fingerNear && affection > 0.5f) affection * 0.7f else 0f,
             BuddyAct.SHAKE_OFF to 0.05f,
+            BuddyAct.SCOOT to if (who == BUDDY_LARRY) 0.14f + boredom * 0.25f else 0f,          // only Larry has the moves
             BuddyAct.PLAY_TAG to if (c.friend && !c.friendAsleep && !grumpy) (0.1f + boredom * 0.5f + excitement * 0.4f) * energy else 0f,
             // Larry, cross, spits. Stiffles has no such talent.
             BuddyAct.SPIT_AT to if (c.friend && who == BUDDY_LARRY && grumpy) annoyance * 1.4f else 0f,

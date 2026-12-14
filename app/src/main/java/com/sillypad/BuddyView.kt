@@ -94,8 +94,18 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
     private enum class Mood {
         IDLE, HAPPY, STARTLED, LAUGH, DIZZY, SLEEP, SAD, CHEER, LICK, CHARGE, LOOK, ENJOY, FART, SULK, DANCE,
         SCRATCH, ZOOMIES, ROLL, SNIFF, STRETCH, YAWN, EAT, HELD,
-        SIT, SHAKEOFF, SNEEZE, REAR, GROOM, TAILCHASE, WAVE, PLAYBOW, SPIT, PREEN,
+        SIT, SHAKEOFF, SNEEZE, REAR, GROOM, TAILCHASE, WAVE, PLAYBOW, SPIT, PREEN, SCOOT,
     }
+
+    // How far each gait carries them, in body heights per second at normal playback (measured from the 3D rig,
+    // store/rig_pets.py). They move at a pace their legs can keep up with, so hooves don't skate.
+    private val walkHps = if (who == BUDDY_LARRY) 0.385f else 0.335f
+    private val runHps = if (who == BUDDY_LARRY) 1.978f else 1.339f
+    private val scootHps = 0.491f
+    private val walkSpeed get() = walkHps * heightPx * 1.8f               // a brisk walk
+    private val runSpeed get() = runHps * heightPx * 2.0f
+    /** Pushing themselves along this frame (walking, running, scooting): no braking friction then. */
+    private var driving = false
 
     /** A glob of llama spit in flight (screen px, px/s), aimed at [target]. */
     private class Glob(var x: Float, var y: Float, var vx: Float, var vy: Float, val target: BuddyView?, val born: Long)
@@ -684,6 +694,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
             BuddyAct.TAIL_CHASE -> if (onGround) { setMood(Mood.TAILCHASE, 2200 + (Math.random() * 1200).toLong()); say(BuddySound.LAUGH) }
             BuddyAct.WAVE -> { facing = if (lastTouchX > px) 1f else -1f; setMood(Mood.WAVE, 1500); say(BuddySound.TAP, force = true); shout("hi!") }
             BuddyAct.SHAKE_OFF -> shakeOff()
+            BuddyAct.SCOOT -> if (onGround) { setMood(Mood.SCOOT, 2500 + (Math.random() * 1800).toLong()); say(BuddySound.PURR) }
             BuddyAct.PLAY_TAG -> friend()?.let { f ->
                 facing = if (f.px > px) 1f else -1f
                 setMood(Mood.PLAYBOW, 900); say(BuddySound.HAPPY, force = true)
@@ -756,12 +767,23 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         val dir = if (along > 0) 1f else -1f
         if (abs(tx) > 0.3f) facing = if (dir * tx > 0) 1f else -1f
         if (!onGround) return
-        if (brain.personality.hops) {
+        driving = true
+        if (brain.personality.hops && !render3d) {                        // cardboard Stiffles hops along
             if (now > nextStep) {
                 nextStep = now + (420 / fast).toLong()
                 vx += tx * dir * dp(240f) * fast; vy += ty * dir * dp(240f) * fast; hop(dp(200f)); kickAll(3f)
             }
-        } else { vx += tx * dir * dp(1100f) * fast * dt; vy += ty * dir * dp(1100f) * fast * dt }
+        } else {
+            // walk (or run, after a toy or in a game) at the gait's own pace, picking up speed quickly
+            val pace = when (goalAct) {
+                BuddyAct.CHASE_BALL, BuddyAct.EAT, BuddyAct.PLAY_TAG, BuddyAct.FLEE -> runSpeed
+                BuddyAct.GROOM_FRIEND, BuddyAct.NAP_TOGETHER, BuddyAct.SNIFF_FRIEND -> walkSpeed * 0.8f
+                else -> walkSpeed
+            }
+            val va = vx * tx + vy * ty
+            val dv = (dir * pace - va) * min(1f, 8f * dt)
+            vx += tx * dv; vy += ty * dv
+        }
     }
 
     private fun arrived(now: Long) {
@@ -932,17 +954,23 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
             vx = (nx - px) / dt; vy = (ny - py) / dt
             spinVel += (-vx / dp(900f) - spin * 6f - spinVel * 3f) * dt * 10f
         } else {
-            if (isCharging) vx += (chargeSide * dp(1900f) - vx) * min(1f, 10f * dt).also { facing = chargeSide }
+            driving = false
+            if (isCharging) { vx += (chargeSide * runSpeed * 1.4f - vx) * min(1f, 10f * dt); facing = chargeSide; driving = true }
             if (mood == Mood.ZOOMIES) {                                // tear back and forth
                 if (px < w * 0.15f) zoomDir = 1f else if (px > w * 0.85f) zoomDir = -1f
                 facing = zoomDir
-                if (onGround) vx += (zoomDir * dp(900f) * brain.personality.speed - vx) * min(1f, 6f * dt)
-                if (onGround && brain.personality.hops && now > nextStep) { nextStep = now + 300; hop(dp(220f)) }
+                if (onGround) { vx += (zoomDir * runSpeed * 1.3f - vx) * min(1f, 6f * dt); driving = true }
+                if (onGround && brain.personality.hops && !render3d && now > nextStep) { nextStep = now + 300; hop(dp(220f)) }
             }
-            if (mood == Mood.SNIFF && onGround) vx += facing * dp(120f) * dt
+            if (mood == Mood.SCOOT && onGround) {                     // Larry, sat down, hauling himself along on his bum
+                if (px < w * 0.12f) facing = 1f else if (px > w * 0.88f) facing = -1f
+                vx += (facing * scootHps * heightPx * 1.3f - vx) * min(1f, 6f * dt); driving = true
+            }
+            if (mood == Mood.SNIFF && onGround) { vx += (facing * walkSpeed * 0.3f - vx) * min(1f, 4f * dt); driving = true }
             vx += gx * k * dt * (if (isCharging) 0.2f else 1f); vy += gy * k * dt
             if (stickX != 0f || stickY != 0f) {
                 vx += stickX * dp(900f) * dt; vy += stickY * dp(500f) * dt
+                if (abs(stickX) > 0.2f) driving = true
                 if (!isCharging) facing = if (stickX > 0.3f) 1f else if (stickX < -0.3f) -1f else facing
             }
             walk(now, dt)
@@ -968,7 +996,8 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
                 spinVel += vt / (hh * 6f)
                 val gn = dgx * -nx + dgy * -ny
                 if (gn > 3f) onGround = true
-                val f = exp(-5f * dt); vx = vx * (1 - abs(tx)) + vx * abs(tx) * f; vy = vy * (1 - abs(ty)) + vy * abs(ty) * f
+                // hooves grip: they stop where they stop, unless they're pushing themselves along
+                val f = exp(-(if (driving) 0f else 14f) * dt); vx = vx * (1 - abs(tx)) + vx * abs(tx) * f; vy = vy * (1 - abs(ty)) + vy * abs(ty) * f
             } else if (dgx * -nx + dgy * -ny > 3f) onGround = true
         }
         val floor = h - world.floorInset
@@ -976,7 +1005,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
             if (px < -hw * 2 || px > w + hw * 2 || py < -hh * 2 || py > h + hh * 2) startAway(now, w, h)
         } else if (!grabbed) { wall(px - hw, 1f, 0f); wall(w - hw - px, -1f, 0f); wall(py - hh, 0f, 1f); wall(floor - hh - py, 0f, -1f) }
         else { px = px.coerceIn(hw * 0.5f, w - hw * 0.5f); py = py.coerceIn(hh * 0.5f, floor - hh * 0.5f) }
-        if (mood == Mood.CHARGE && impact > dp(500f) && now - moodStart > 300) {   // the head-butt lands on the wall
+        if (mood == Mood.CHARGE && impact > dp(150f) && now - moodStart > 300) {   // the head-butt lands on the wall
             lastBonk = now; squash = 0.35f; kickAll(20f)
             val (_, my) = onScreen(puppet.mouthX, puppet.mouthY)
             marks.add(Mark(if (chargeSide > 0) w - dp(3f) else dp(3f), my, true, now, (Math.random() * 360).toFloat(), dp(46f) * sizeScale))
@@ -1138,9 +1167,13 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         mood == Mood.SPIT -> "spit"
         mood == Mood.PREEN -> "eat"
         mood == Mood.HAPPY || mood == Mood.CHEER || mood == Mood.ENJOY -> "happy"
+        mood == Mood.SCOOT -> "scoot"
         !onGround -> "hop"
-        abs(vx) > dp(420f) -> "run"
-        abs(vx) > dp(40f) -> "walk"
+        // sliding along without walking: for Larry, that's a bum scoot; Stiffles just stands and skids to a stop
+        !driving && who == BUDDY_LARRY && abs(vx) > walkSpeed * 0.4f -> "scoot"
+        !driving -> "idle"
+        abs(vx) > walkSpeed * 1.6f -> "run"
+        abs(vx) > walkSpeed * 0.2f -> "walk"
         else -> "idle"
     }
     /** Turn (degrees; ~16 facing right, ~164 facing left), tip toward / away, and roll in the screen's plane. */
@@ -1160,6 +1193,11 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
     /** Tests: how many times "it" has changed hands in the current game of tag; spit in the air. */
     internal val tagCount get() = tagRounds
     internal val spitFlying get() = globs.size
+    /** How many times normal speed the 3D legs must play to keep up with the body (the 3D view plays up to 3x). */
+    internal val legRate: Float get() {
+        val hps = when (anim3d) { "walk", "sniff" -> walkHps; "run", "headbutt" -> runHps; "scoot" -> scootHps; else -> return 0f }
+        return abs(vx) / (hps * heightPx)
+    }
     /** Tests: picked up / standing on the floor. */
     internal val isHeld get() = grabbed
     internal val standing get() = onGround
@@ -1300,6 +1338,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
             Mood.EAT -> when (piece) { "head" -> 0.35f + 0.15f * sin(t * 16f); "tail" -> 0.4f * sin(t * 20f); else -> 0f }
             // dangling from your finger, legs flailing
             Mood.HELD -> when (piece) { "legs_front" -> 0.35f + 0.3f * sin(t * 14f); "legs_back" -> 0.35f + 0.3f * sin(t * 14f + 1.5f); "tail" -> 0.6f * sin(t * 10f); "head" -> -0.2f; else -> 0f }
+            Mood.SCOOT -> when (piece) { "legs_back" -> -0.6f; "legs_front" -> -0.3f + 0.35f * sin(t * 12f); "head" -> -0.15f; "tail" -> 0.4f * sin(t * 12f); else -> 0f }
             Mood.SIT -> when (piece) { "legs_back" -> -0.6f; "head" -> -0.18f + 0.03f * sin(t * 2f); "tail" -> 0.35f + 0.1f * sin(t * 3f); else -> 0f }
             Mood.SHAKEOFF -> { val e = sin(PI.toFloat() * min(1f, t)); (if (head) 0.4f else 0.25f) * sin(t * 42f + piece.length) * e }
             Mood.SNEEZE -> if (head) (if (t < 0.52f) -0.35f * t / 0.52f else 0.45f * max(0f, 1f - (t - 0.52f) * 2.5f))
@@ -1585,7 +1624,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
             Mood.PLAYBOW -> glyph("!", hx + dp(12f) * facing, hy - up * 0.6f, 22f, Color.rgb(255, 220, 90))
             Mood.PREEN -> { val ph = (t * 0.8f) % 1f; glyph("♥", hx + dp(14f) * facing, hy - up * 0.4f - ph * dp(30f), 16f, Color.rgb(255, 120, 150), 1f - ph) }
             Mood.SHAKEOFF -> glyph("brrr", hx - dp(16f) * facing, hy - up * 0.5f, 12f, Color.rgb(200, 230, 255), 0.85f)
-            Mood.IDLE, Mood.LICK, Mood.ROLL, Mood.STRETCH, Mood.SIT, Mood.REAR, Mood.GROOM, Mood.WAVE, Mood.SPIT -> {}
+            Mood.IDLE, Mood.LICK, Mood.ROLL, Mood.STRETCH, Mood.SIT, Mood.REAR, Mood.GROOM, Mood.WAVE, Mood.SPIT, Mood.SCOOT -> {}
         }
         if (now < shoutUntil) {                                   // "tag!", "ACHOO!": pops up and fades
             val left = (shoutUntil - now) / 900f

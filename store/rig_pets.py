@@ -175,9 +175,23 @@ def build(src, out, who):
         else:                                           # "back": the end nearest the body (largest Y)
             pivot = np.array([mid[0], pts[:, 1].max(), pts[:, 2].max()])
         tip = mid if np.linalg.norm(mid - pivot) > 0.03 else pivot + np.array([0, 0, -0.08])
-        bone(name, pivot, tip, parent)
         reach = max(0.02, float(np.percentile(np.linalg.norm(pts - pivot, axis=1), 90)))
-        jiggle.append((name, sel, pivot, reach))
+        if name == "tongue":
+            # A floppy tongue: a chain of 3 bones down its middle (following its curve), each swinging on its own.
+            d = np.linalg.norm(pts - pivot, axis=1)
+            far = float(np.percentile(d, 97))
+            nodes = [pivot]
+            for k in (1, 2, 3):
+                band = (d > far * (k - 0.5) / 3) & (d <= far * (k + 0.5) / 3) if k < 3 else d > far * 2.5 / 3
+                nodes.append(pts[band].mean(axis=0) if band.sum() > 3 else pivot + (tip - pivot) * k / 1.5)
+            chain = ["tongue", "tongue_2", "tongue_3"]
+            for k, bn in enumerate(chain):
+                bone(bn, nodes[k], nodes[k + 1], parent if k == 0 else chain[k - 1], k > 0)
+            jiggle.append((name, sel, pivot, reach, (np.linalg.norm(verts - pivot, axis=1) / max(far, 1e-3)).clip(0, 1)))
+            print("JIGGLE tongue chain", int(sel.sum()), "verts", [np.round(nn, 2).tolist() for nn in nodes])
+            continue
+        bone(name, pivot, tip, parent)
+        jiggle.append((name, sel, pivot, reach, None))
         print("JIGGLE", name, int(sel.sum()), "verts, pin", np.round(pivot, 2).tolist())
     segments = {b.name: (np.array(b.head[:]), np.array(b.tail[:])) for b in eb}
     bpy.ops.object.mode_set(mode='OBJECT')
@@ -231,7 +245,21 @@ def build(src, out, who):
     # (A part belongs only to itself and what it hangs from: the bell to the head, the mug to the tail...
     # never to the body around it, or it stretches when the head moves.)
     parent_of = {name: parent for name, parent, _, _ in c.get("jiggle", [])}
-    for jn, sel, pivot, reach in jiggle:
+    for jn, sel, pivot, reach, along in jiggle:
+        if along is not None:                      # the tongue chain: blend down the chain by distance from the root
+            u = along * 3.0                        # 0 at the root (jaw), 1, 2, 3 at the ends of each bone
+            owners = [parent_of[jn], "tongue", "tongue_2", "tongue_3"]
+            for bn in owners[1:]:
+                names.append(bn); W = np.hstack([W, np.zeros((n, 1))])
+            W[sel] = 0.0
+            us = u[sel]
+            lo = np.clip(np.floor(us).astype(int), 0, 2); fr = np.clip(us - lo, 0, 1)
+            rows = np.nonzero(sel)[0]
+            for node in range(3):
+                m = lo == node
+                W[rows[m], names.index(owners[node])] = 1 - fr[m]
+                W[rows[m], names.index(owners[node + 1])] = fr[m]
+            continue
         names.append(jn)
         k = np.clip(np.linalg.norm(verts - pivot, axis=1) / (0.35 * reach), 0.0, 1.0)
         W = np.hstack([W, np.zeros((n, 1))])
@@ -320,30 +348,143 @@ def animate(arm, who, leg_len, floor):
     def jaw(deg):
         rx("jaw", JAW * deg)
 
-    def leg_cycle(leg, p, amp, knee, duty):
-        """One leg's step: planted and pushing back at an even speed for [duty] of the cycle (so it can grip
-        the ground), then lifted and swung forward with the knee folded."""
+    # ---- feet that really plant: forward kinematics in Python (no scene update needed), and a
+    # two-bone IK per leg, so a hoof on the ground stays put while the body passes over it.
+    from mathutils import Matrix, Vector
+    rest = {b.name: b.bone.matrix_local.copy() for b in pb}
+    rest_inv = {n: m.inverted() for n, m in rest.items()}
+    mw = arm.matrix_world.copy()
+
+    def pose_mat(name, cache):
+        m = cache.get(name)
+        if m is not None: return m
+        b = pb[name]
+        basis = Matrix.Translation(b.location) @ b.rotation_euler.to_matrix().to_4x4()
+        if b.parent: m = pose_mat(b.parent.name, cache) @ rest_inv[b.parent.name] @ rest[name] @ basis
+        else: m = rest[name] @ basis
+        cache[name] = m
+        return m
+
+    def fk_tail(name):
+        return mw @ (pose_mat(name, {}) @ Vector((0, pb[name].bone.length, 0)))
+
+    # FK must agree with Blender's own pose evaluation
+    reset(); pb["chest"].rotation_euler.x = 0.3; pb["FL_upper"].rotation_euler.x = 0.4; pb["FL_lower"].rotation_euler.x = -0.5
+    pb["root"].location.z = 0.05; settle()
+    assert (fk_tail("FL_lower") - world_tail("FL_lower")).length < 1e-4, (fk_tail("FL_lower"), world_tail("FL_lower"))
+    reset(); settle()
+    rest_foot = {l: world_tail(f"{l}_lower").copy() for l in legs}
+    # Knees: front ones fold forward-pointing (the hoof tucks back), hind hocks point backward.
+    IK_MISSES = [0]
+
+    def plane_angle(v):
+        return math.atan2(v.z, v.y)
+
+    def wrap(x):
+        while x > math.pi: x -= 2 * math.pi
+        while x < -math.pi: x += 2 * math.pi
+        return x
+
+    def bone_ends(name):
+        m = mw @ pose_mat(name, {})
+        return m @ Vector((0, 0, 0)), m @ Vector((0, pb[name].bone.length, 0))
+
+    # which way a +X turn of each leg bone swings it, in the side (y-z) plane
+    turn_sign = {}
+    for l in legs:
+        for part in ("upper", "lower"):
+            nm_ = f"{l}_{part}"
+            reset(); h0, t0 = bone_ends(nm_); a0 = plane_angle(t0 - h0)
+            pb[nm_].rotation_euler.x = 0.1; h1, t1 = bone_ends(nm_); a1 = plane_angle(t1 - h1)
+            turn_sign[nm_] = 1.0 if wrap(a1 - a0) > 0 else -1.0
+    reset()
+
+    def plant(leg, ty, tz):
+        """Two-bone IK, solved exactly in the side plane: the hoof goes to (y, z), the knee (front) points
+        forward and the hock (hind) points back, as on the real animal."""
+        up, lo = f"{leg}_upper", f"{leg}_lower"
+        L1, L2 = pb[up].bone.length, pb[lo].bone.length
+        want_fwd = leg[0] == "F"
+        for _ in range(2):                                   # a second pass mops up any twist from the body's pose
+            hip, _k = bone_ends(up)
+            dy, dz = ty - hip.y, tz - hip.z
+            d = math.hypot(dy, dz)
+            if d > (L1 + L2) * 0.999: IK_MISSES[0] += _ == 1
+            d = min(max(d, abs(L1 - L2) + 1e-4), (L1 + L2) * 0.999)
+            phi = math.atan2(dz, dy)
+            alpha = math.acos(max(-1.0, min(1.0, (L1 * L1 + d * d - L2 * L2) / (2 * L1 * d))))
+            best = None
+            for sgn in (1, -1):
+                th = phi + sgn * alpha
+                ky, kz = L1 * math.cos(th), L1 * math.sin(th)
+                fwd = ky * dz - kz * dy                      # > 0: the joint sits forward of the hip-hoof line
+                if (fwd > 0) == want_fwd: best = th
+            th = best if best is not None else phi
+            # turn the upper bone to that angle, then the lower one to point at the target
+            hu, tu = bone_ends(up)
+            pb[up].rotation_euler.x += turn_sign[up] * wrap(th - plane_angle(tu - hu))
+            hl, tl = bone_ends(lo)
+            pb[lo].rotation_euler.x += turn_sign[lo] * wrap(math.atan2(tz - hl.z, ty - hl.y) - plane_angle(tl - hl))
+
+    def foot_path(leg, p, stride, height, duty):
+        """Where the hoof is at phase p: planted and gliding back at an even speed for [duty], then
+        lifted and swung forward (forward is -y), easing in and out."""
+        r = rest_foot[leg]
         p %= 1.0
-        if p < duty:                            # stance: forward -> back, straight leg
-            a = amp * (1 - 2 * p / duty)
-            bend = 0.0
-        else:                                   # swing: back -> forward, knee up
-            q = (p - duty) / (1 - duty)
-            a = amp * (-math.cos(math.pi * q))
-            bend = knee * S(math.pi * q)
-        rx(f"{leg}_upper", LEG * a)
-        rx(f"{leg}_lower", -LEG * bend * (1 if leg[0] == "F" else -1))
+        if p < duty:
+            return r.y - stride / 2 + stride * p / duty, r.z, True
+        q = (p - duty) / (1 - duty)
+        ease = (1 - math.cos(math.pi * q)) / 2
+        return r.y + stride / 2 - stride * ease, r.z + height * S(math.pi * q) * (1.0 if q < 0.5 else 0.85), False
+
+    def gait(t, phases, stride, height, duty, which=None, sway=0.0):
+        """All four legs (or [which]) stepping. Call after the body is posed. [sway]: how far the body
+        shifts its weight over the legs on the ground (its centre of gravity follows its support)."""
+        if sway:
+            ws = xs = 0.0
+            for leg, ph in zip(legs, phases):
+                p = (t + ph) % 1.0
+                if p < duty:
+                    w = S(math.pi * p / duty) + 0.25
+                    ws += w; xs += w * rest_foot[leg].x
+            if ws: pb["root"].location.x -= sway * xs / ws          # the root's local X is the world's -X
+        for leg, ph in zip(legs, phases):
+            if which and leg not in which: continue
+            y, z, _ = foot_path(leg, t + ph, stride, height, duty)
+            plant(leg, y, z)
+
+    def ground_speed(stride, duty, frames):
+        return stride / (duty * frames / FPS)
+
+    # The gaits. Goats walk a 4-beat walk (hind, fore, hind, fore); llamas pace (both legs on a side together).
+    WALK_PH = [0.0, 0.5, 0.05, 0.55] if fast else [0.25, 0.75, 0.0, 0.5]
+    RUN_PH = [0.5, 0.6, 0.0, 0.1]                # a rotary gallop: hinds push, then fronts reach
+    W_STRIDE, W_HEIGHT, W_DUTY, W_FRAMES = 0.8 * leg_len, 0.2 * leg_len, (0.6 if fast else 0.66), 32
+    R_STRIDE, R_HEIGHT, R_DUTY, R_FRAMES = (1.3 if fast else 1.15) * leg_len, 0.38 * leg_len, 0.38, (16 if fast else 20)
+    def crouch_for(stride):
+        """How far the body must sink so a leg can reach half a stride forward and back without going straight."""
+        L = leg_len + 0.04
+        return L - math.sqrt(max(1e-6, L * L - (stride / 2) ** 2)) + 0.04 * leg_len
+    CROUCH = crouch_for(W_STRIDE)
+    R_CROUCH = crouch_for(R_STRIDE)
 
     grounded = set()
 
     def action(name, frames, fn, ground=False):
         act = bpy.data.actions.new(name); act.use_fake_user = True
         arm.animation_data_create(); arm.animation_data.action = act
+        m0 = IK_MISSES[0]
         for f in range(frames + 1):
             t = f / frames                      # 0..1 across the loop
             reset()
             fn(t)
-            if ground:                          # keep the lowest hoof exactly on the floor: real ground contact
+            if ground:
+                # Any leg the move doesn't use stays planted where it stands: the body leans and sways over
+                # its feet (its weight goes where it should) instead of the feet sliding about.
+                for l in legs:
+                    if pb[f"{l}_upper"].rotation_euler.x == 0 and pb[f"{l}_lower"].rotation_euler.x == 0:
+                        plant(l, rest_foot[l].y, rest_foot[l].z)
+                # keep the lowest hoof exactly on the floor: real ground contact
                 settle()
                 lowest = min(world_tail(f"{l}_lower").z for l in legs)
                 lift(floor + 0.02 - lowest)
@@ -351,43 +492,36 @@ def animate(arm, who, leg_len, floor):
                 b.keyframe_insert("rotation_euler", frame=f + 1)
                 b.keyframe_insert("location", frame=f + 1)
         arm.animation_data.action = None
+        if IK_MISSES[0] > m0: print("IK misses in", name, IK_MISSES[0] - m0, "of", (frames + 1) * 4)
         if ground: grounded.add(name)
-
-    def stride(phases, amp, knee, duty):
-        """How far a planted foot travels per cycle (model units): the app plays walk/run at the speed that matches."""
-        ys = []
-        for k in range(21):
-            reset(); leg_cycle("FL", phases[0] + duty * k / 20, amp, knee, duty); settle()
-            ys.append(world_tail("FL_lower").y)
-        reset(); settle()
-        return abs(ys[-1] - ys[0])
 
     # idle: breathing, looking about (left, right, up), a little chew now and then
     def idle(t):
         rx("chest", 2 * S(TAU * t)); rz("neck", 22 * S(TAU * t)); rx("neck", -6 * S(TAU * 2 * t + 1))
         rz("head", 10 * S(TAU * t + 0.5)); ry("head", 6 * S(TAU * t))
-        jaw(6 * max(0.0, S(TAU * 3 * t)) if 0.55 < t < 0.9 else 1.5)
-        rz("tail", 12 * S(TAU * 2 * t)); rx("tail", 6 * S(TAU * t))
+        # chewing the cud: the jaw goes round and round (open, across, shut), with a pause to look about
+        chew = 1.0 if (t < 0.45 or t > 0.7) else 0.0
+        jaw(2 + chew * (5 + 5 * S(TAU * 6 * t))); rz("jaw", chew * 6 * S(TAU * 6 * t + 1.2))
+        rz("tail", 14 * S(TAU * 2 * t)); rx("tail", 6 * S(TAU * t))
     action("idle", 90, idle, ground=True)
 
-    # walk: diagonal pairs; the head bobs with each step; mouth slightly open
-    W_AMP, W_KNEE, W_DUTY = 22, 38, 0.62
+    # walk: real footfalls; the body rises over each planted leg, sways side to side, the head nods with the steps
     def walk(t):
-        for leg, ph in zip(legs, [0, 0.5, 0.5, 0]):
-            leg_cycle(leg, t + ph, W_AMP, W_KNEE, W_DUTY)
+        lift(-CROUCH - 0.02 * leg_len * (1 + S(TAU * 2 * t + 1.2)) / 2)     # dips a little as each foot lands
+        rz("chest", 3 * S(TAU * t)); rz("hips", -3 * S(TAU * t)); ry("chest", 2 * S(TAU * t))
         rx("neck", 7 * S(TAU * 2 * t)); rx("head", -4 * S(TAU * 2 * t + 0.6)); rz("neck", 5 * S(TAU * t))
-        jaw(3 + 2 * S(TAU * 2 * t)); rz("tail", 10 * S(TAU * t)); rx("chest", 2 * S(TAU * 2 * t))
-    action("walk", 32, walk, ground=True)
+        jaw(5 + 5 * S(TAU * 2 * t + 0.4)); rz("jaw", 3 * S(TAU * t)); rz("tail", 14 * S(TAU * t)); rx("chest", 2 * S(TAU * 2 * t))
+        gait(t, WALK_PH, W_STRIDE, W_HEIGHT, W_DUTY, sway=0.45)
+    action("walk", W_FRAMES, walk, ground=True)
 
-    # run (zoomies): a gallop, neck stretched out, mouth open, ears back
-    R_AMP, R_KNEE, R_DUTY = (40 if fast else 34), 60, 0.42
+    # run (zoomies): a gallop, the back flexing, neck stretched out, mouth open
     def run(t):
-        for leg, ph in zip(legs, [0, 0.1, 0.5, 0.6]):
-            leg_cycle(leg, t + ph, R_AMP, R_KNEE, R_DUTY)
-        rx("chest", 7 * S(TAU * t)); rx("hips", -7 * S(TAU * t))
+        lift(-R_CROUCH - 0.05 * leg_len * (1 + S(TAU * t + 0.5)) / 2)
+        rx("chest", CHEST * 5 * S(TAU * t)); rx("hips", HIP * 5 * S(TAU * t + math.pi))
         rx("neck", -12 + 9 * S(TAU * t + 0.8)); rx("head", 6 * S(TAU * t + 1.6))
         jaw(14 + 8 * S(TAU * t)); rx("tail", 25); rz("tail", 10 * S(TAU * t))
-    action("run", 16 if fast else 20, run, ground=True)
+        gait(t, RUN_PH, R_STRIDE, R_HEIGHT, R_DUTY, sway=0.15)
+    action("run", R_FRAMES, run, ground=True)
 
     # hop: crouch, spring, tuck, land (one-shot); mouth open in the air
     def hop(t):
@@ -460,12 +594,42 @@ def animate(arm, who, leg_len, floor):
     # ---- more things to do (2.2): on their own, and with each other
 
     # sit: back end down on folded hind legs, front legs straight, head up, slow tail sweep
-    def sit(t):
+    def front_on_ground(reach=0.93):
+        """Sitting up, the chest rides on straight-ish front legs: lower (or raise) the body so they reach the floor."""
+        shoulder = mw @ (pose_mat("FL_upper", {}) @ Vector((0, 0, 0)))
+        L = pb["FL_upper"].bone.length + pb["FL_lower"].bone.length
+        lift(rest_foot["FL"].z + reach * L - shoulder.z)
+        butt = mw @ (pose_mat("tail", {}) @ Vector((0, 0, 0)))
+        return butt.z - rest_foot["BL"].z                  # how high the rump sits
+
+    SIT_TILT = {}
+    def sit_tilt(chest, reach):
+        """How far to tip the hips so that, sitting up on the front legs, the rump just touches the ground."""
+        key = (chest, reach)
+        if key not in SIT_TILT:
+            best = 28
+            for deg in range(20, 41, 3):                      # no more than 40: past that it's a rear, not a sit
+                reset(); rx("hips", HIP * deg); rx("chest", -CHEST * chest)
+                best = deg
+                if front_on_ground(reach) < 0.07 * leg_len: break
+            reset(); SIT_TILT[key] = best
+            print("SIT tilt", key, best)
+        return SIT_TILT[key]
+
+    def sit_hind():
+        """Sat down properly: the hocks rest on the ground behind, the hind hooves tucked forward under the belly."""
         for leg in ("BL", "BR"):
-            rx(f"{leg}_upper", LEG * 55); rx(f"{leg}_lower", -LEG * 95)
-        rx("hips", HIP * 28); rx("chest", -CHEST * 8); lift(-0.32 * leg_len)
-        rx("neck", -NECK * 10 + 3 * S(TAU * t)); rz("head", 8 * S(TAU * t)); rz("tail", 10 * S(TAU * t)); jaw(2)
+            plant(leg, rest_foot[leg].y - 0.35 * leg_len, rest_foot[leg].z)
+
+    def sit(t):
+        tilt = sit_tilt(8, 0.93)
+        rx("hips", HIP * tilt); rx("chest", -CHEST * 8); rx("neck", NECK * 0.8 * (tilt - 20))   # head back over the feet
+        front_on_ground()
+        rx("neck", -NECK * 10 + 3 * S(TAU * t)); rz("head", 8 * S(TAU * t)); rz("tail", 10 * S(TAU * t)); jaw(2 + 3 * max(0.0, S(TAU * 4 * t)))
         rx("chest", 1.5 * S(TAU * 2 * t))
+        sit_hind()
+        for leg in ("FL", "FR"):                       # front legs straight down, hooves where they were
+            plant(leg, rest_foot[leg].y - 0.05 * leg_len, rest_foot[leg].z)
     action("sit", 60, sit)
 
     # shake: a wet-dog shake from nose to tail
@@ -489,6 +653,8 @@ def animate(arm, who, leg_len, floor):
     # rear: up on the back legs, front hooves paddling, head high
     def rear(t):
         k = min(1.0, t / 0.3)
+        pb["root"].location.y -= 0.18 * leg_len * k        # weight back over the hind legs (root local Y = world -Y)
+        lift(-0.12 * leg_len * k)                         # hind legs crouch to take it
         rx("hips", HIP * 32 * k)                               # pivoting at the hips: rear down = front up
         for i, leg in enumerate(("FL", "FR")):
             rx(f"{leg}_upper", LEG * (40 + 25 * S(TAU * 2 * t + i * 3)) * k); rx(f"{leg}_lower", -LEG * 50 * k)
@@ -522,10 +688,10 @@ def animate(arm, who, leg_len, floor):
 
     # headbutt: a charge with the head down, horns first
     def headbutt(t):
-        for leg, ph in zip(legs, [0, 0.1, 0.5, 0.6]):
-            leg_cycle(leg, t + ph, R_AMP, R_KNEE, R_DUTY)
+        lift(-R_CROUCH - 0.04 * leg_len - 0.04 * leg_len * (1 + S(TAU * t + 0.5)) / 2)
         rx("neck", NECK * 32); rx("head", NECK * 14); rx("chest", CHEST * 6); jaw(6); rx("tail", TAIL * 20)
-    action("headbutt", 16 if fast else 20, headbutt, ground=True)
+        gait(t, RUN_PH, R_STRIDE, R_HEIGHT, R_DUTY)
+    action("headbutt", R_FRAMES, headbutt, ground=True)
 
     # wave: "hi!" with a front hoof
     def wave(t):
@@ -536,10 +702,10 @@ def animate(arm, who, leg_len, floor):
 
     # tailchase: curled round after its own tail (the app spins them round meanwhile)
     def tailchase(t):
-        for leg, ph in zip(legs, [0, 0.5, 0.5, 0]):
-            leg_cycle(leg, t + ph, W_AMP, W_KNEE, W_DUTY)
+        lift(-CROUCH)
         rz("neck", SIDE * 40); rz("chest", SIDE * 14); rz("hips", -SIDE * 14); rz("tail", SIDE * 45)
         rx("neck", NECK * 10); jaw(12 + 8 * S(TAU * 2 * t))
+        gait(t, WALK_PH, W_STRIDE * 0.5, W_HEIGHT, W_DUTY)
     action("tailchase", 16, tailchase, ground=True)
 
     # yawn: neck stretched up, mouth wide
@@ -550,10 +716,10 @@ def animate(arm, who, leg_len, floor):
 
     # sniff: nose to the ground, twitching
     def sniff(t):
+        lift(-CROUCH)
         rx("neck", NECK * 32); rx("head", NECK * (12 + 4 * S(TAU * 4 * t))); jaw(2); rz("head", 8 * S(TAU * t))
-        for leg, ph in zip(legs, [0, 0.5, 0.5, 0]):
-            leg_cycle(leg, t + ph, W_AMP * 0.4, W_KNEE * 0.5, W_DUTY)
         rz("tail", 10 * S(TAU * 2 * t))
+        gait(t, WALK_PH, W_STRIDE * 0.3, W_HEIGHT * 0.6, W_DUTY)
     action("sniff", 32, sniff, ground=True)
 
     # dance: bouncing to the beat, head bopping, stepping side to side
@@ -565,8 +731,26 @@ def animate(arm, who, leg_len, floor):
         rz("tail", 30 * S(TAU * 2 * t)); ry("chest", 8 * S(TAU * t))
     action("dance", 16, dance)
 
-    print("STRIDE walk", round(stride([0], W_AMP, W_KNEE, W_DUTY), 4), "frames", 32,
-          "run", round(stride([0], R_AMP, R_KNEE, R_DUTY), 4), "frames", 16 if fast else 20)
+    # scoot (Larry): sat on his bottom, hauling himself along with his front legs, bum wiggling
+    S_STRIDE, S_DUTY, S_FRAMES = 0.7 * leg_len, 0.55, 24
+    def scoot(t):
+        tilt = sit_tilt(6, 0.88)
+        rx("hips", HIP * tilt); rx("chest", -CHEST * 6); rx("neck", NECK * 0.8 * (tilt - 20))
+        rz("hips", 9 * S(TAU * 2 * t)); ry("hips", 5 * S(TAU * 2 * t))           # the wiggle
+        rx("neck", -NECK * 8 + 4 * S(TAU * 2 * t)); rz("head", 6 * S(TAU * t)); jaw(8 + 6 * S(TAU * 2 * t))
+        rz("tail", 20 * S(TAU * 2 * t + 1))
+        front_on_ground(0.88)                               # a bit lower: the front legs need room to haul
+        sit_hind()
+        gait(t, [0.0, 0.5, 0, 0], S_STRIDE, 0.25 * leg_len, S_DUTY, which=("FL", "FR"))
+    if fast: action("scoot", S_FRAMES, scoot)
+
+    # how fast each gait travels, for the app (in model units/s, and in body heights/s as the app draws them)
+    model_h = max(v.co.z for v in arm.children[0].data.vertices) - min(v.co.z for v in arm.children[0].data.vertices)
+    speeds = {"walk": ground_speed(W_STRIDE, W_DUTY, W_FRAMES), "run": ground_speed(R_STRIDE, R_DUTY, R_FRAMES)}
+    if fast: speeds["scoot"] = ground_speed(S_STRIDE, S_DUTY, S_FRAMES)
+    print("IK misses", IK_MISSES[0])
+    print("GAIT", who, "model_h", round(model_h, 3), {k: round(v, 3) for k, v in speeds.items()},
+          "heights/s", {k: round(v * 1.15 / model_h, 3) for k, v in speeds.items()})
 
 
 if __name__ == "__main__":

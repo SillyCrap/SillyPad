@@ -111,4 +111,11 @@ class BuddyBrainPlayTest {
         assertTrue((counts(b, BuddyContext(friend = true, friendAsleep = true))[BuddyAct.NAP_TOGETHER] ?: 0) > 300)
         assertEquals(0, counts(b, BuddyContext())[BuddyAct.FLEE] ?: 0)          // running away only happens in a game
     }
+
+    @Test fun onlyLarryScootsOnHisBum() {
+        val b = BuddyBrain(BUDDY_LARRY)
+        repeat(60) { b.tick(1f, asleep = false, busy = false, bass = 0f) }
+        assertTrue((counts(b, BuddyContext())[BuddyAct.SCOOT] ?: 0) > 20)
+        assertEquals(0f, BuddyBrain(BUDDY_STIFFLES).scores(BuddyContext())[BuddyAct.SCOOT])
+    }
 }

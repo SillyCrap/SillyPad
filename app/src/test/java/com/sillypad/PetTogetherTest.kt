@@ -72,4 +72,20 @@ class PetTogetherTest {
         run(1.5f) { var d = goat.turnDeg - last; if (d > 180) d -= 360; if (d < -180) d += 360; turned += kotlin.math.abs(d); last = goat.turnDeg }
         assertTrue("should go right round at least once, turned $turned°", turned > 360f)
     }
+
+    @Test fun feetKeepUpWithTheBody() {
+        setUp(); goat.render3d = true; llama.render3d = true
+        run(2f)
+        var worst = 0f; var moving = 0; var scooted = 0
+        for (round in 0 until 4) {
+            goat.perform(BuddyAct.WANDER); llama.perform(if (round % 2 == 0) BuddyAct.WANDER else BuddyAct.SCOOT)
+            run(4f) {
+                for (p in listOf(goat, llama)) if (p.standing && p.legRate > 0f) { moving++; worst = maxOf(worst, p.legRate) }
+                if (llama.anim3d == "scoot") scooted++
+            }
+        }
+        assertTrue("they should get about", moving > 100)
+        assertTrue("hooves skate: the legs would have to play ${worst}x", worst <= 3.05f)
+        assertTrue("Larry should scoot", scooted > 30)
+    }
 }
