@@ -94,7 +94,21 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
     private enum class Mood {
         IDLE, HAPPY, STARTLED, LAUGH, DIZZY, SLEEP, SAD, CHEER, LICK, CHARGE, LOOK, ENJOY, FART, SULK, DANCE,
         SCRATCH, ZOOMIES, ROLL, SNIFF, STRETCH, YAWN, EAT, HELD,
+        SIT, SHAKEOFF, SNEEZE, REAR, GROOM, TAILCHASE, WAVE, PLAYBOW, SPIT, PREEN,
     }
+
+    /** A glob of llama spit in flight (screen px, px/s), aimed at [target]. */
+    private class Glob(var x: Float, var y: Float, var vx: Float, var vy: Float, val target: BuddyView?, val born: Long)
+    private val globs = ArrayList<Glob>()
+
+    // Tag: who they're playing with, and how many times "it" has swapped.
+    private var tagWith: BuddyView? = null
+    private var tagRounds = 0
+    /** Shake it off once this mood's over (after a bonk, a spit, a fart in the face). */
+    private var shakeNext = false
+    /** A word shouted over the head for a moment: "tag!", "ACHOO!", "ew!". */
+    private var shout = ""; private var shoutUntil = 0L
+    private fun shout(s: String, ms: Long = 900) { shout = s; shoutUntil = SystemClock.uptimeMillis() + ms }
 
     /** Something left on the glass: slobber from a lick, a crack from a head-butt, or a cloud. */
     private class Mark(val x: Float, val y: Float, val crack: Boolean, val born: Long, val angle: Float, val len: Float, val cloud: Boolean = false)
@@ -277,6 +291,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
     fun smelled() {
         activity(); brain.on(BuddyEvent.BULLIED)
         setMood(Mood.STARTLED, 900); hop(dp(300f)); vx += -facing * dp(300f); say(BuddySound.STARTLED, force = true)
+        shout("ew!"); shakeNext = true
     }
 
     private fun buttOnScreen(): Pair<Float, Float> {
@@ -476,13 +491,144 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         activity(); brain.on(BuddyEvent.BULLIED); brain.on(BuddyEvent.BONK)
         vx = dirX * dp(1400f); hop(dp(500f)); spinVel += 12f * dirX; kickAll(18f); squash = 0.3f
         yawVel += 700f * dirX
-        setMood(Mood.DIZZY, 2000)
+        setMood(Mood.DIZZY, 2000); shakeNext = true
         say(BuddySound.BONK, force = true)
         postDelayed({ say(BuddySound.DIZZY, force = true) }, 500)
     }
 
     /** A friendly nuzzle with the other pet. */
     fun nuzzled() { activity(); brain.on(BuddyEvent.PLAYED); setMood(Mood.ENJOY, 1500); say(BuddySound.PURR); goalX = Float.NaN }
+
+    /** The other pet is grooming them: lovely. */
+    private fun groomed(by: BuddyView) {
+        if (mood == Mood.SLEEP) return
+        activity(); brain.on(BuddyEvent.PLAYED); brain.on(BuddyEvent.HEAD_PET)
+        facing = if (by.px > px) -1f else 1f                        // turns the itchy side to them
+        setMood(Mood.ENJOY, 2400); goalX = Float.NaN; say(BuddySound.PURR, force = true)
+    }
+
+    /** Spat on. */
+    private fun spatOn(dirX: Float) {
+        activity(); brain.on(BuddyEvent.BULLIED)
+        setMood(Mood.STARTLED, 800); vx += dirX * dp(350f); hop(dp(220f)); kickAll(8f)
+        say(BuddySound.STARTLED, force = true); shout("EW!"); shakeNext = true; goalX = Float.NaN
+    }
+
+    /** Asked to play tag: game on (unless asleep, cross, or being held). Then they run for it. */
+    private fun invitedToTag(by: BuddyView): Boolean {
+        if (mood == Mood.SLEEP || grabbed || away || brain.grumpy || brain.energy < 0.2f) return false
+        activity(); facing = if (by.px > px) 1f else -1f
+        setMood(Mood.PLAYBOW, 700); say(BuddySound.HAPPY, force = true)
+        tagWith = by; tagRounds = by.tagRounds
+        goalAct = BuddyAct.FLEE; goalX = px; goalY = py; goalUntil = SystemClock.uptimeMillis() + 8000
+        return true
+    }
+
+    /** "it" now: a quick crouch, then after them. */
+    private fun becomeIt(other: BuddyView, now: Long) {
+        tagWith = other
+        setMood(Mood.PLAYBOW, 550)
+        goalAct = BuddyAct.PLAY_TAG; goalX = other.px; goalY = other.py; goalUntil = now + 550 + 6000
+    }
+
+    private fun endTag() { tagWith = null; tagRounds = 0; if (goalAct == BuddyAct.PLAY_TAG || goalAct == BuddyAct.FLEE) goalX = Float.NaN }
+
+    /** Caught them: "tag!" Now they're it, and this one runs. */
+    private fun tagged(other: BuddyView, now: Long) {
+        tagRounds++; other.tagRounds = tagRounds
+        shout("tag!"); say(BuddySound.LAUGH, force = true)
+        other.hop(dp(260f)); other.kickAll(8f); other.activity(); other.brain.on(BuddyEvent.PLAYED); brain.on(BuddyEvent.PLAYED)
+        if (tagRounds >= 4 || other.mood == Mood.SLEEP || other.grabbed) {   // enough: both fall about laughing
+            endTag(); other.endTag()
+            setMood(Mood.LAUGH, 1500); other.setMood(Mood.LAUGH, 1500); other.say(BuddySound.LAUGH, force = true)
+            return
+        }
+        other.becomeIt(this, now)
+        goalAct = BuddyAct.FLEE; goalX = px; goalY = py; goalUntil = now + 7000
+        vx += (if (other.px > px) -1f else 1f) * dp(500f); hop(dp(200f))
+    }
+
+    /** Where to run to, away from whoever's it: along the floor, as far as there's room. */
+    private fun fleeFrom(o: BuddyView) {
+        val away = if (o.px > px) -1f else 1f
+        var gx = px + away * width * 0.5f
+        if (gx < width * 0.08f || gx > width * 0.92f) gx = if (away < 0) width * 0.9f else width * 0.1f   // cornered: dodge round
+        goalX = gx.coerceIn(width * 0.08f, width * 0.92f); goalY = py
+    }
+
+    /** Spit: a wind-up, then the glob flies at them. */
+    private fun spitAt(f: BuddyView, now: Long) {
+        facing = if (f.px > px) 1f else -1f
+        setMood(Mood.SPIT, 1300); say(BuddySound.SPIT, force = true)
+        postDelayed({
+            if (mood != Mood.SPIT || !isAttachedToWindow) return@postDelayed
+            val (mx, my) = onScreen(puppet.mouthX, puppet.mouthY)
+            val t = 0.45f                                                    // time of flight
+            val dx = f.px - mx; val dy = f.py - my
+            val g = world.gy * pxPerG                       // the same pull the glob will feel
+            val gxp = world.gx * pxPerG
+            globs.add(Glob(mx, my, dx / t - 0.5f * gxp * t, dy / t - 0.5f * g * t, f, SystemClock.uptimeMillis()))
+            shout("ptoo!", 700)
+            vx -= facing * dp(120f)
+        }, 450)
+    }
+
+    private fun stepGlobs(now: Long, dt: Float) {
+        if (globs.isEmpty()) return
+        val k = pxPerG
+        val it = globs.iterator()
+        while (it.hasNext()) {
+            val gl = it.next()
+            gl.vx += world.gx * k * dt; gl.vy += world.gy * k * dt
+            gl.x += gl.vx * dt; gl.y += gl.vy * dt
+            val tgt = gl.target
+            if (tgt != null && tgt.placed && !tgt.away && hypot(gl.x - tgt.px, gl.y - tgt.py) < tgt.radius * 0.9f) {
+                tgt.spatOn(if (gl.vx > 0) 1f else -1f)
+                for (k2 in 0 until 3) marks.add(Mark(gl.x + (Math.random().toFloat() - 0.5f) * dp(20f), gl.y + (Math.random().toFloat() - 0.5f) * dp(14f),
+                    false, now + k2 * 40L, (Math.random() * 360).toFloat(), dp(8f + k2 * 4f) * sizeScale))
+                it.remove()
+                postDelayed({ if (mood == Mood.IDLE || mood == Mood.SPIT) { setMood(Mood.LAUGH, 1300); say(BuddySound.LAUGH, force = true) } }, 250)
+                continue
+            }
+            if (gl.x < -dp(40f) || gl.x > width + dp(40f) || gl.y < -dp(40f) || gl.y > height + dp(40f) || now - gl.born > 2500) { it.remove(); continue }
+            if (gl.y > height - world.floorInset - dp(4f) && gl.vy > 0) {          // splat on the floor (or the glass)
+                marks.add(Mark(gl.x, gl.y, false, now, (Math.random() * 360).toFloat(), dp(14f) * sizeScale)); it.remove()
+            }
+        }
+    }
+
+    /** Screen px/s² per m/s² of the pull. */
+    private val pxPerG get() = dp(230f)
+
+    private val globPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private fun drawGlobs(c: Canvas) {
+        for (gl in globs) {
+            val sp = hypot(gl.vx, gl.vy).coerceAtLeast(1f)
+            for (k in 1..4) {                                                     // a spray trail
+                globPaint.color = Color.argb(70 - k * 12, 220, 240, 255)
+                c.drawCircle(gl.x - gl.vx / sp * dp(7f) * k, gl.y - gl.vy / sp * dp(7f) * k, dp(5f - k * 0.7f) * sizeScale, globPaint)
+            }
+            globPaint.color = Color.argb(210, 225, 245, 255)
+            c.drawCircle(gl.x, gl.y, dp(6f) * sizeScale, globPaint)
+            globPaint.color = Color.argb(230, 255, 255, 255)
+            c.drawCircle(gl.x - dp(1.8f), gl.y - dp(1.8f), dp(2f) * sizeScale, globPaint)
+        }
+    }
+
+    /** A big sneeze: a jolt back and a spray in front. */
+    private fun sneeze() {
+        setMood(Mood.SNEEZE, 1200); say(BuddySound.SNEEZE, force = true)
+        postDelayed({
+            if (mood != Mood.SNEEZE || !isAttachedToWindow) return@postDelayed
+            val now = SystemClock.uptimeMillis()
+            shout("ACHOO!", 800); kickAll(12f); vx -= facing * dp(260f); squash = 0.2f
+            val (mx, my) = onScreen(puppet.mouthX, puppet.mouthY)
+            for (k in 0 until 5) marks.add(Mark(mx + facing * dp(16f + k * 9f), my + (Math.random().toFloat() - 0.5f) * dp(22f),
+                false, now + k * 25L, (Math.random() * 360).toFloat(), dp(4f + Math.random().toFloat() * 6f) * sizeScale))
+            // sneezed on: the other pet isn't impressed
+            friend()?.let { f -> if (hypot(f.px - (mx + facing * dp(40f)), f.py - my) < f.radius * 1.6f && f.mood != Mood.SLEEP) f.postDelayed({ f.spatOn(facing) }, 120) }
+        }, 520)
+    }
 
     /** What they're feeling, in words (shown in the settings). */
     fun describe(): String {
@@ -531,7 +677,33 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
             BuddyAct.SNIFF -> setMood(Mood.SNIFF, 2300)
             BuddyAct.STRETCH -> setMood(Mood.STRETCH, 1900)
             BuddyAct.YAWN -> { setMood(Mood.YAWN, 1600); say(BuddySound.YAWN, force = true) }
+            BuddyAct.SIT -> if (onGround) setMood(Mood.SIT, 3000 + (Math.random() * 3000).toLong())
+            BuddyAct.SNEEZE -> sneeze()
+            BuddyAct.REAR -> if (onGround) { setMood(Mood.REAR, 1500); say(if (who == BUDDY_LARRY) BuddySound.CHEER else BuddySound.CHARGE, force = true); kickAll(6f) }
+            BuddyAct.GROOM -> { setMood(Mood.GROOM, 2400); say(BuddySound.SLURP, force = true) }
+            BuddyAct.TAIL_CHASE -> if (onGround) { setMood(Mood.TAILCHASE, 2200 + (Math.random() * 1200).toLong()); say(BuddySound.LAUGH) }
+            BuddyAct.WAVE -> { facing = if (lastTouchX > px) 1f else -1f; setMood(Mood.WAVE, 1500); say(BuddySound.TAP, force = true); shout("hi!") }
+            BuddyAct.SHAKE_OFF -> shakeOff()
+            BuddyAct.PLAY_TAG -> friend()?.let { f ->
+                facing = if (f.px > px) 1f else -1f
+                setMood(Mood.PLAYBOW, 900); say(BuddySound.HAPPY, force = true)
+                tagRounds = 0
+                if (f.invitedToTag(this)) { tagWith = f; goalX = f.px; goalY = f.py; goalUntil = now + 900 + 6500 }
+                else postDelayed({ if (mood == Mood.IDLE) { setMood(Mood.SAD, 1200); say(BuddySound.SAD) } }, 950)   // no takers
+            }
+            BuddyAct.SPIT_AT -> friend()?.let { f -> spitAt(f, now) }
+            BuddyAct.GROOM_FRIEND, BuddyAct.NAP_TOGETHER -> friend()?.let { goalX = it.px; goalY = it.py; goalUntil = now + 7000 }
+            BuddyAct.SNIFF_FRIEND -> friend()?.let { val (bx, by) = it.buttOnScreen(); goalX = bx; goalY = by; goalUntil = now + 7000 }
+            BuddyAct.FLEE -> {}
         }
+    }
+
+    private fun shakeOff() {
+        setMood(Mood.SHAKEOFF, 1000); say(BuddySound.SHAKE, force = true); kickAll(14f)
+        // a few drops fly off
+        val now = SystemClock.uptimeMillis()
+        if (marks.size < 40) for (k in 0 until 4) marks.add(Mark(px + (Math.random().toFloat() - 0.5f) * radius * 2.6f, py + (Math.random().toFloat() - 0.7f) * radius,
+            false, now + k * 60L, (Math.random() * 360).toFloat(), dp(4f) * sizeScale))
     }
 
     /** Walk towards the goal: Stiffles hops along, Larry scoots. Lying flat, they just drift over. */
@@ -543,15 +715,34 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
                 val t = world.treats().minByOrNull { hypot(it.x - px, it.y - py) }
                 if (t == null) goalX = Float.NaN else { goalX = t.x; goalY = t.y }
             }
-            BuddyAct.PLAY_FRIEND -> if (!goalX.isNaN()) friend()?.let { goalX = it.px; goalY = it.py } ?: run { goalX = Float.NaN }
+            BuddyAct.PLAY_FRIEND, BuddyAct.GROOM_FRIEND, BuddyAct.NAP_TOGETHER ->
+                if (!goalX.isNaN()) friend()?.let { goalX = it.px; goalY = it.py } ?: run { goalX = Float.NaN }
+            BuddyAct.SNIFF_FRIEND -> if (!goalX.isNaN()) friend()?.let { val (bx, by) = it.buttOnScreen(); goalX = bx; goalY = by } ?: run { goalX = Float.NaN }
+            BuddyAct.PLAY_TAG -> if (!goalX.isNaN()) tagWith?.takeIf { it.shown }?.let { goalX = it.px; goalY = it.py } ?: run { endTag() }
+            BuddyAct.FLEE -> if (!goalX.isNaN()) tagWith?.takeIf { it.shown && it.tagWith === this }?.let { fleeFrom(it) } ?: run { endTag() }
             else -> {}
         }
         if (goalX.isNaN()) return
-        if (now > goalUntil || (mood != Mood.IDLE && mood != Mood.LOOK) || held) { goalX = Float.NaN; return }
+        if (mood == Mood.PLAYBOW && (goalAct == BuddyAct.PLAY_TAG || goalAct == BuddyAct.FLEE) && now < goalUntil) return   // "ready..."
+        if (now > goalUntil || (mood != Mood.IDLE && mood != Mood.LOOK) || held) {
+            if (goalAct == BuddyAct.PLAY_TAG || goalAct == BuddyAct.FLEE) { tagWith?.endTag(); endTag() }
+            goalX = Float.NaN; return
+        }
         val g = hypot(dgx, dgy)
         val dx = goalX - px; val dy = goalY - py
-        val fast = (if (goalAct == BuddyAct.CHASE_BALL || goalAct == BuddyAct.EAT) 1.5f else 1f) * brain.personality.speed
-        val near = if (goalAct == BuddyAct.PLAY_FRIEND) radius * 1.8f else dp(26f)
+        val fast = (when (goalAct) {
+            BuddyAct.CHASE_BALL, BuddyAct.EAT -> 1.5f
+            BuddyAct.PLAY_TAG, BuddyAct.FLEE -> 1.7f
+            BuddyAct.GROOM_FRIEND, BuddyAct.NAP_TOGETHER, BuddyAct.SNIFF_FRIEND -> 0.8f
+            else -> 1f
+        }) * brain.personality.speed
+        val near = when (goalAct) {
+            BuddyAct.PLAY_FRIEND, BuddyAct.GROOM_FRIEND -> radius * 1.8f
+            BuddyAct.PLAY_TAG -> (radius + (tagWith?.radius ?: radius)) * 1.05f      // touching counts
+            BuddyAct.NAP_TOGETHER -> radius * 1.5f
+            BuddyAct.SNIFF_FRIEND -> radius * 0.5f
+            else -> dp(26f)
+        }
         if (g < 3f) {                                                     // floating: swim straight there
             val d = hypot(dx, dy)
             if (d < near) { arrived(now); return }
@@ -585,6 +776,24 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
                     charge(if (f.px > px) 1f else -1f)
                 } else { nuzzled(); f.nuzzled() }
             }
+            BuddyAct.GROOM_FRIEND -> friend()?.let { f ->
+                facing = if (f.px > px) 1f else -1f
+                setMood(Mood.PREEN, 2400); say(BuddySound.SLURP, force = true); f.groomed(this)
+            }
+            BuddyAct.SNIFF_FRIEND -> friend()?.let { f ->
+                facing = if (f.px > px) 1f else -1f
+                setMood(Mood.SNIFF, 1500)
+                postDelayed({
+                    if (!f.shown || f.mood == Mood.SLEEP || f.grabbed) return@postDelayed
+                    if (Math.random() < 0.4 && SystemClock.uptimeMillis() - f.lastFart > 2500) { f.lastFart = SystemClock.uptimeMillis(); f.fart(f.lastFart) }   // answered
+                    else { f.facing = if (px > f.px) 1f else -1f; f.shout("hey!"); f.say(BuddySound.HMPH, force = true); f.brain.on(BuddyEvent.BUTT_POKE) }
+                }, 900)
+            }
+            BuddyAct.NAP_TOGETHER -> friend()?.let { f ->
+                if (f.mood == Mood.SLEEP) { facing = if (f.px > px) 1f else -1f; setMood(Mood.SLEEP, Long.MAX_VALUE / 4); say(BuddySound.YAWN, force = true) }
+            }
+            BuddyAct.PLAY_TAG -> tagWith?.let { tagged(it, now) }
+            BuddyAct.FLEE -> { setMood(Mood.HAPPY, 500); say(BuddySound.TAP); goalAct = BuddyAct.FLEE }   // a cheeky taunt, then off again
             else -> {}
         }
     }
@@ -661,7 +870,14 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
             return
         }
         if (mood != Mood.IDLE && mood != Mood.SLEEP && mood != Mood.HELD && now > moodUntil) {
-            if (mood == Mood.YAWN && brain.sleepy) setMood(Mood.SLEEP, Long.MAX_VALUE / 4) else mood = Mood.IDLE
+            val ended = mood
+            mood = Mood.IDLE
+            when {
+                ended == Mood.YAWN && brain.sleepy -> setMood(Mood.SLEEP, Long.MAX_VALUE / 4)
+                shakeNext && onGround && !grabbed && (ended == Mood.DIZZY || ended == Mood.STARTLED) -> { shakeNext = false; shakeOff() }
+                ended == Mood.SNIFF && Math.random() < 0.2 -> sneeze()                  // dust up the nose
+                ended == Mood.TAILCHASE && Math.random() < 0.45 -> { setMood(Mood.DIZZY, 1300); say(BuddySound.DIZZY) }
+            }
         }
         // The brain: needs drift with time, and every couple of seconds it decides what to do next.
         brain.tick(dt, asleep = mood == Mood.SLEEP, busy = now - lastActivity < 3000, bass = bassLevel)
@@ -679,7 +895,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
                 act(if (Math.random() < 0.6) BuddyAct.FOLLOW else BuddyAct.INVESTIGATE, now)
             else act(brain.choose(BuddyContext(fingerNear = fingers.isNotEmpty() || now - lastTouchAt < 2500,
                 tapRecent = now - lastTouchAt < 6000, bass = bassLevel, ball = ballNow, treat = treatNow,
-                friend = friend() != null)), now)
+                friend = friend() != null, friendAsleep = friend()?.mood == Mood.SLEEP)), now)
         }
         if (mood == Mood.LICK) {                                     // leave slobber where the tongue touches
             val t = (now - moodStart) / 1700f
@@ -707,7 +923,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         }
 
         // Gravity: ~1 g pulls 1 screen height in about half a second.
-        val k = dp(230f)
+        val k = pxPerG
         prevVx = vx; prevVy = vy
         val isCharging = mood == Mood.CHARGE && now - moodStart in 350..1100
         if (grabbed) {                                                // follows the finger, dangling
@@ -778,6 +994,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
 
         bumpPets(now)
         playWithToys(now, dt)
+        stepGlobs(now, dt)
 
         // Face the way they're moving; stand with feet towards "down".
         if (mood != Mood.ZOOMIES && mood != Mood.CHARGE && mood != Mood.SULK && !grabbed) {
@@ -832,9 +1049,11 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         if (mood == Mood.LOOK) target += sin(now / 300f) * 25f
         var diff = (target - yaw) % 360f
         if (diff > 180f) diff -= 360f; if (diff < -180f) diff += 360f
-        val twirling = abs(yawVel) > 240f && !onGround
+        val chasingTail = mood == Mood.TAILCHASE
+        if (chasingTail) yawVel = 560f * facing                             // round and round after that tail
+        val twirling = chasingTail || (abs(yawVel) > 240f && !onGround)
         if (!twirling) yawVel += (diff * 70f - yawVel * 14f) * dt          // about a third of a second to turn round
-        else yawVel *= exp(-1.2f * dt)
+        else if (!chasingTail) yawVel *= exp(-1.2f * dt)
         yaw = (yaw + yawVel * dt) % 360f
         val airborne = !onGround && !grabbed
         var pTarget = BASE_PITCH
@@ -903,8 +1122,22 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         mood == Mood.STARTLED || mood == Mood.FART -> "startled"
         mood == Mood.LAUGH -> "laugh"
         mood == Mood.DIZZY -> "dizzy"
-        mood == Mood.ZOOMIES || mood == Mood.CHARGE -> "run"
-        mood == Mood.HAPPY || mood == Mood.CHEER || mood == Mood.ENJOY || mood == Mood.DANCE -> "happy"
+        mood == Mood.ZOOMIES -> "run"
+        mood == Mood.CHARGE -> "headbutt"
+        mood == Mood.DANCE -> "dance"
+        mood == Mood.YAWN -> "yawn"
+        mood == Mood.SNIFF -> "sniff"
+        mood == Mood.SIT -> "sit"
+        mood == Mood.SHAKEOFF -> "shake"
+        mood == Mood.SNEEZE -> "sneeze"
+        mood == Mood.REAR -> "rear"
+        mood == Mood.GROOM -> "groom"
+        mood == Mood.TAILCHASE -> "tailchase"
+        mood == Mood.WAVE -> "wave"
+        mood == Mood.PLAYBOW || mood == Mood.STRETCH -> "playbow"
+        mood == Mood.SPIT -> "spit"
+        mood == Mood.PREEN -> "eat"
+        mood == Mood.HAPPY || mood == Mood.CHEER || mood == Mood.ENJOY -> "happy"
         !onGround -> "hop"
         abs(vx) > dp(420f) -> "run"
         abs(vx) > dp(40f) -> "walk"
@@ -924,6 +1157,9 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
     val squashAmount get() = squash
     val shown get() = placed && !away
 
+    /** Tests: how many times "it" has changed hands in the current game of tag; spit in the air. */
+    internal val tagCount get() = tagRounds
+    internal val spitFlying get() = globs.size
     /** Tests: picked up / standing on the floor. */
     internal val isHeld get() = grabbed
     internal val standing get() = onGround
@@ -980,6 +1216,16 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
             val push = (minD - d) / 2f
             if (!grabbed) { px -= nx * push; py -= ny * push }
             if (!o.grabbed) { o.px += nx * push; o.py += ny * push }
+            // One landed on the other's back: slide off sideways rather than balance there for ever.
+            val g = hypot(dgx, dgy)
+            if (g > 3f) {
+                val ux = dgx / g; val uy = dgy / g
+                val down = nx * ux + ny * uy                                   // > 0: the other one is underneath
+                val tx = uy; val ty = -ux                                      // along the floor
+                val side = if (nx * tx + ny * ty > 0) -1f else 1f              // away from the one below
+                if (down > 0.55f && !grabbed) { px += tx * side * dp(3f); py += ty * side * dp(3f) }
+                else if (down < -0.55f && !o.grabbed) { o.px -= tx * side * dp(3f); o.py -= ty * side * dp(3f) }
+            }
             val rel = (o.vx - vx) * nx + (o.vy - vy) * ny
             if (rel < 0) {                                             // coming together
                 val j = -rel * 0.65f
@@ -1054,6 +1300,17 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
             Mood.EAT -> when (piece) { "head" -> 0.35f + 0.15f * sin(t * 16f); "tail" -> 0.4f * sin(t * 20f); else -> 0f }
             // dangling from your finger, legs flailing
             Mood.HELD -> when (piece) { "legs_front" -> 0.35f + 0.3f * sin(t * 14f); "legs_back" -> 0.35f + 0.3f * sin(t * 14f + 1.5f); "tail" -> 0.6f * sin(t * 10f); "head" -> -0.2f; else -> 0f }
+            Mood.SIT -> when (piece) { "legs_back" -> -0.6f; "head" -> -0.18f + 0.03f * sin(t * 2f); "tail" -> 0.35f + 0.1f * sin(t * 3f); else -> 0f }
+            Mood.SHAKEOFF -> { val e = sin(PI.toFloat() * min(1f, t)); (if (head) 0.4f else 0.25f) * sin(t * 42f + piece.length) * e }
+            Mood.SNEEZE -> if (head) (if (t < 0.52f) -0.35f * t / 0.52f else 0.45f * max(0f, 1f - (t - 0.52f) * 2.5f))
+                else if (piece == "tail") -0.3f else 0f
+            Mood.REAR -> when (piece) { "legs_front" -> -0.75f + 0.25f * sin(t * 16f); "legs_back" -> 0.25f; "head" -> -0.35f; "tail" -> -0.5f * sin(t * 18f); else -> 0f }
+            Mood.GROOM -> when (piece) { "head" -> 0.55f + 0.1f * sin(t * 14f); "tail" -> 0.2f * sin(t * 4f); else -> 0f }
+            Mood.TAILCHASE -> when (piece) { "tail" -> 0.5f * sin(t * 20f); "head" -> 0.25f; "legs_front" -> 0.4f * sin(t * 22f); "legs_back" -> -0.4f * sin(t * 22f); else -> 0f }
+            Mood.WAVE -> when (piece) { "legs_front" -> -0.7f + 0.35f * sin(t * 13f); "head" -> -0.15f; "tail" -> 0.4f * sin(t * 18f); else -> 0f }
+            Mood.PLAYBOW -> when (piece) { "head" -> 0.35f; "legs_front" -> -0.55f; "legs_back" -> 0.15f; "tail" -> -0.4f + 0.45f * sin(t * 26f); else -> 0f }
+            Mood.SPIT -> if (head) (if (t < 0.45f) -0.4f * t / 0.45f else 0.35f * max(0f, 1f - (t - 0.45f) * 2f)) else 0f
+            Mood.PREEN -> when (piece) { "head" -> 0.4f + 0.12f * sin(t * 14f); "tail" -> 0.3f * sin(t * 8f); else -> 0f }
         }
     }
 
@@ -1142,6 +1399,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
 
         for (m in marks) drawMark(canvas, m, now)
         drawMood(canvas, now)
+        drawGlobs(canvas)
         postInvalidateOnAnimation()
     }
 
@@ -1322,7 +1580,20 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
             Mood.SCRATCH -> glyph("scritch", hx - dp(10f) * facing, hy + up * 0.9f, 11f, Color.rgb(230, 220, 200), 0.8f)
             Mood.ZOOMIES -> glyph("!!", hx + dp(10f) * facing, hy - up * 0.6f, 16f, Color.rgb(255, 220, 90))
             Mood.HELD -> if (t < 1.2f) glyph(if (brain.grumpy) "hey!" else "!?", hx + dp(14f), hy - up * 0.7f, 16f, Color.WHITE)
-            Mood.IDLE, Mood.LICK, Mood.ROLL, Mood.STRETCH -> {}
+            Mood.SNEEZE -> if (t < 0.52f) glyph(if (t < 0.26f) "ah…" else "ah… ah…", hx + dp(16f) * facing, hy - up * 0.6f, 13f, Color.WHITE, 0.9f)
+            Mood.TAILCHASE -> glyph("?!", hx, hy - up * 0.7f, 16f, Color.rgb(255, 220, 90))
+            Mood.PLAYBOW -> glyph("!", hx + dp(12f) * facing, hy - up * 0.6f, 22f, Color.rgb(255, 220, 90))
+            Mood.PREEN -> { val ph = (t * 0.8f) % 1f; glyph("♥", hx + dp(14f) * facing, hy - up * 0.4f - ph * dp(30f), 16f, Color.rgb(255, 120, 150), 1f - ph) }
+            Mood.SHAKEOFF -> glyph("brrr", hx - dp(16f) * facing, hy - up * 0.5f, 12f, Color.rgb(200, 230, 255), 0.85f)
+            Mood.IDLE, Mood.LICK, Mood.ROLL, Mood.STRETCH, Mood.SIT, Mood.REAR, Mood.GROOM, Mood.WAVE, Mood.SPIT -> {}
+        }
+        if (now < shoutUntil) {                                   // "tag!", "ACHOO!": pops up and fades
+            val left = (shoutUntil - now) / 900f
+            val pop = 1f + 0.25f * max(0f, left - 0.75f) * 4f
+            textPaint.textSize = dp(17f * pop)
+            val half = textPaint.measureText(shout) / 2f + dp(4f)
+            val sx = (hx - dp(4f) * facing).coerceIn(half, max(half, width - half))      // keep it on screen
+            glyph(shout, sx, (hy - up * (1.3f + (1f - left) * 0.4f)).coerceAtLeast(dp(24f)), 17f * pop, Color.rgb(255, 245, 200), min(1f, left * 2f))
         }
     }
 }

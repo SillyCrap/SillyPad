@@ -288,7 +288,19 @@ def animate(arm, who, leg_len, floor):
     LEG = 1.0 if world_tail("FL_lower").y < foot0 else -1.0      # +LEG swings a foot towards the head (forward)
     JAW = 1.0 if world_tail("jaw").z < jaw0 else -1.0             # +JAW opens the mouth
     reset(); settle()
-    print("DIRECTIONS leg", LEG, "jaw", JAW)
+
+    def probe(bone, axis, tip_of, measure):
+        """Turn [bone] 15 degrees about [axis] and report how [measure] (a lambda on the tip of [tip_of]) changes."""
+        reset(); settle(); before = measure(world_tail(tip_of))
+        setattr(pb[bone].rotation_euler, axis, math.radians(15)); settle()
+        after = measure(world_tail(tip_of)); reset(); settle()
+        return 1.0 if after > before else -1.0
+    NECK = -probe("neck", "x", "head", lambda v: v.z)          # +NECK lowers the head
+    HIP = -probe("hips", "x", "tail", lambda v: v.z)           # +HIP lowers the rear end
+    CHEST = -probe("chest", "x", "neck", lambda v: v.z)        # +CHEST lowers the front end
+    TAIL = probe("tail", "x", "tail", lambda v: v.z)           # +TAIL raises the tail
+    SIDE = probe("neck", "z", "head", lambda v: v.x)           # +SIDE turns the head towards +X (its left)
+    print("DIRECTIONS leg", LEG, "jaw", JAW, "neck", NECK, "hip", HIP, "chest", CHEST, "tail", TAIL, "side", SIDE)
 
     def rx(bone, deg):
         b = pb.get(bone)
@@ -444,6 +456,114 @@ def animate(arm, who, leg_len, floor):
         for i, leg in enumerate(legs):
             rz(f"{leg}_upper", 6 * S(TAU * t + i))
     action("dizzy", 40, dizzy, ground=True)
+
+    # ---- more things to do (2.2): on their own, and with each other
+
+    # sit: back end down on folded hind legs, front legs straight, head up, slow tail sweep
+    def sit(t):
+        for leg in ("BL", "BR"):
+            rx(f"{leg}_upper", LEG * 55); rx(f"{leg}_lower", -LEG * 95)
+        rx("hips", HIP * 28); rx("chest", -CHEST * 8); lift(-0.32 * leg_len)
+        rx("neck", -NECK * 10 + 3 * S(TAU * t)); rz("head", 8 * S(TAU * t)); rz("tail", 10 * S(TAU * t)); jaw(2)
+        rx("chest", 1.5 * S(TAU * 2 * t))
+    action("sit", 60, sit)
+
+    # shake: a wet-dog shake from nose to tail
+    def shake(t):
+        e = S(math.pi * t)                                     # ramp in and out
+        w = S(TAU * 4 * t) * e
+        ry("chest", 22 * w); ry("hips", -18 * w); rz("neck", 22 * w); ry("head", -25 * w)
+        rz("tail", 35 * S(TAU * 4 * t + 1) * e); jaw(8 * e); lift(0.01 * abs(w))
+    action("shake", 24, shake, ground=True)
+
+    # sneeze: ah... ah... CHOO!
+    def sneeze(t):
+        if t < 0.55:
+            k = t / 0.55
+            rx("neck", -NECK * 18 * k); rx("head", -NECK * 12 * k); jaw(6 + 14 * k)
+        else:
+            k = max(0.0, 1 - (t - 0.55) / 0.45)
+            rx("neck", NECK * 28 * k); rx("head", NECK * 14 * k); jaw(4 * k); lift(-0.01 * k)
+    action("sneeze", 28, sneeze, ground=True)
+
+    # rear: up on the back legs, front hooves paddling, head high
+    def rear(t):
+        k = min(1.0, t / 0.3)
+        rx("hips", HIP * 32 * k)                               # pivoting at the hips: rear down = front up
+        for i, leg in enumerate(("FL", "FR")):
+            rx(f"{leg}_upper", LEG * (40 + 25 * S(TAU * 2 * t + i * 3)) * k); rx(f"{leg}_lower", -LEG * 50 * k)
+        rx("neck", -NECK * 15 * k); jaw(14 * k); rz("tail", 25 * S(TAU * 3 * t))
+    action("rear", 30, rear, ground=True)
+
+    # groom: head turned right round, licking a flank
+    def groom(t):
+        rz("neck", SIDE * 65); rx("neck", NECK * 18); rz("head", SIDE * 35); rx("head", NECK * 10 + 6 * S(TAU * 3 * t))
+        jaw(5 + 7 * max(0.0, S(TAU * 3 * t))); rz("chest", SIDE * 8); rz("tail", 8 * S(TAU * t))
+    action("groom", 36, groom, ground=True)
+
+    # playbow: front end down, rear up, tail going: "play with me!"
+    def playbow(t):
+        rx("chest", CHEST * 22); rx("hips", -HIP * 10)
+        for leg in ("FL", "FR"):
+            rx(f"{leg}_upper", LEG * 40); rx(f"{leg}_lower", -LEG * 35)
+        rx("neck", -NECK * 12); rz("head", 12 * S(TAU * t)); jaw(10 + 6 * S(TAU * 2 * t))
+        rz("tail", 40 * S(TAU * 3 * t)); rx("tail", TAIL * 25)
+    action("playbow", 24, playbow, ground=True)
+
+    # spit: wind up, then a big forward thrust with the mouth open
+    def spit(t):
+        if t < 0.45:
+            k = t / 0.45
+            rx("neck", -NECK * 16 * k); rx("head", -NECK * 8 * k); jaw(-1)
+        else:
+            k = max(0.0, 1 - (t - 0.45) / 0.55)
+            rx("neck", NECK * 18 * k); rx("head", NECK * 10 * k); jaw(16 * k)
+    action("spit", 24, spit, ground=True)
+
+    # headbutt: a charge with the head down, horns first
+    def headbutt(t):
+        for leg, ph in zip(legs, [0, 0.1, 0.5, 0.6]):
+            leg_cycle(leg, t + ph, R_AMP, R_KNEE, R_DUTY)
+        rx("neck", NECK * 32); rx("head", NECK * 14); rx("chest", CHEST * 6); jaw(6); rx("tail", TAIL * 20)
+    action("headbutt", 16 if fast else 20, headbutt, ground=True)
+
+    # wave: "hi!" with a front hoof
+    def wave(t):
+        rx("FL_upper", LEG * 75); rx("FL_lower", -LEG * 30); rz("FL_upper", 22 * S(TAU * 2 * t))
+        rx("hips", HIP * 6); rz("neck", -SIDE * 10); rz("head", 10 * S(TAU * t)); jaw(10 + 6 * S(TAU * 2 * t))
+        rz("tail", 25 * S(TAU * 2 * t))
+    action("wave", 30, wave, ground=True)
+
+    # tailchase: curled round after its own tail (the app spins them round meanwhile)
+    def tailchase(t):
+        for leg, ph in zip(legs, [0, 0.5, 0.5, 0]):
+            leg_cycle(leg, t + ph, W_AMP, W_KNEE, W_DUTY)
+        rz("neck", SIDE * 40); rz("chest", SIDE * 14); rz("hips", -SIDE * 14); rz("tail", SIDE * 45)
+        rx("neck", NECK * 10); jaw(12 + 8 * S(TAU * 2 * t))
+    action("tailchase", 16, tailchase, ground=True)
+
+    # yawn: neck stretched up, mouth wide
+    def yawn(t):
+        k = S(math.pi * t)
+        rx("neck", -NECK * 18 * k); rx("head", -NECK * 12 * k); jaw(34 * k); rx("chest", -CHEST * 4 * k)
+    action("yawn", 40, yawn, ground=True)
+
+    # sniff: nose to the ground, twitching
+    def sniff(t):
+        rx("neck", NECK * 32); rx("head", NECK * (12 + 4 * S(TAU * 4 * t))); jaw(2); rz("head", 8 * S(TAU * t))
+        for leg, ph in zip(legs, [0, 0.5, 0.5, 0]):
+            leg_cycle(leg, t + ph, W_AMP * 0.4, W_KNEE * 0.5, W_DUTY)
+        rz("tail", 10 * S(TAU * 2 * t))
+    action("sniff", 32, sniff, ground=True)
+
+    # dance: bouncing to the beat, head bopping, stepping side to side
+    def dance(t):
+        b = abs(S(TAU * t))
+        lift(0.025 * b); rx("neck", NECK * 10 * S(TAU * 2 * t)); rz("head", 12 * S(TAU * t)); jaw(10 * b)
+        for i, leg in enumerate(legs):
+            rx(f"{leg}_upper", LEG * 12 * S(TAU * t + (i % 2) * math.pi))
+        rz("tail", 30 * S(TAU * 2 * t)); ry("chest", 8 * S(TAU * t))
+    action("dance", 16, dance)
 
     print("STRIDE walk", round(stride([0], W_AMP, W_KNEE, W_DUTY), 4), "frames", 32,
           "run", round(stride([0], R_AMP, R_KNEE, R_DUTY), 4), "frames", 16 if fast else 20)

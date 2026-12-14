@@ -1,0 +1,75 @@
+package com.sillypad
+
+import android.app.Activity
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Looper
+import android.view.View
+import android.widget.FrameLayout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
+
+/** Both pets in Pet World, doing things to each other. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34])
+class PetTogetherTest {
+    private lateinit var goat: BuddyView
+    private lateinit var llama: BuddyView
+    private val canvas = Canvas(Bitmap.createBitmap(1600, 720, Bitmap.Config.ARGB_8888))
+
+    private fun setUp() {
+        val act = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val world = PetWorld(act).apply { playground = true }
+        val box = FrameLayout(act)
+        goat = BuddyView(act, BUDDY_STIFFLES, null, 0.5f, world)
+        llama = BuddyView(act, BUDDY_LARRY, null, 0.5f, world)
+        box.addView(goat, FrameLayout.LayoutParams(-1, -1)); box.addView(llama, FrameLayout.LayoutParams(-1, -1))
+        act.setContentView(box)
+        box.measure(View.MeasureSpec.makeMeasureSpec(1600, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(720, View.MeasureSpec.EXACTLY))
+        box.layout(0, 0, 1600, 720)
+    }
+
+    private fun run(seconds: Float, each: (Int) -> Unit = {}) = repeat((seconds * 60).toInt()) { i ->
+        ShadowSystemClock.advanceBy(Duration.ofMillis(16)); shadowOf(Looper.getMainLooper()).idle()
+        goat.draw(canvas); llama.draw(canvas)
+        each(i)
+    }
+
+    @Test fun larrySpitsAndStifflesMinds() {
+        setUp(); run(2f)
+        llama.perform(BuddyAct.SPIT_AT)
+        var flew = false; var hit = false
+        run(2.5f) { if (llama.spitFlying > 0) flew = true; if (goat.anim3d == "startled") hit = true }
+        assertTrue("the spit should fly", flew)
+        assertTrue("and land on Stiffles (goat at ${goat.px}, llama at ${llama.px})", hit)
+    }
+
+    @Test fun tagGoesBackAndForth() {
+        setUp(); run(2f)
+        llama.perform(BuddyAct.PLAY_TAG)
+        var most = 0; var goatRan = false
+        run(12f) { most = maxOf(most, llama.tagCount, goat.tagCount); if (goat.anim3d == "walk" || goat.anim3d == "run" || goat.anim3d == "hop") goatRan = true }
+        assertTrue("Larry should catch Stiffles at least once", most >= 1)
+        assertTrue("Stiffles should run for it", goatRan)
+    }
+
+    @Test fun chasingTheirTailSpinsThemRound() {
+        setUp(); run(2f)
+        var tries = 0
+        while (!(goat.standing && goat.anim3d == "idle") && tries++ < 600) run(1f / 60f)   // between hops
+        goat.perform(BuddyAct.TAIL_CHASE)
+        var turned = 0f; var last = goat.turnDeg
+        run(1.5f) { var d = goat.turnDeg - last; if (d > 180) d -= 360; if (d < -180) d += 360; turned += kotlin.math.abs(d); last = goat.turnDeg }
+        assertTrue("should go right round at least once, turned $turned°", turned > 360f)
+    }
+}

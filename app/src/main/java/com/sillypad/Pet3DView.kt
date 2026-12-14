@@ -57,11 +57,14 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
 
         private val FILES = mapOf(BUDDY_STIFFLES to "pets/stiffles.glb", BUDDY_LARRY to "pets/larry.glb")
 
+        /** Clips that play once and hold their last frame, rather than loop. */
+        private val ONCE = setOf("startled", "hop", "sneeze", "spit")
         /** How fast a planted hoof moves back in each gait (model units/s, measured by store/rig_pets.py):
-         *  walk and run play at the speed that matches how fast the pet is really going, so hooves don't skate. */
+         *  walk and run play at the speed that matches how fast the pet is really going, so hooves don't skate.
+         *  The head-down charge uses the run's legs. */
         private val GROUND_SPEED = mapOf(
-            BUDDY_STIFFLES to mapOf("walk" to 0.52f, "run" to 1.84f),
-            BUDDY_LARRY to mapOf("walk" to 0.60f, "run" to 3.04f),
+            BUDDY_STIFFLES to mapOf("walk" to 0.52f, "run" to 1.84f, "headbutt" to 1.84f),
+            BUDDY_LARRY to mapOf("walk" to 0.60f, "run" to 3.04f, "headbutt" to 3.04f),
         )
     }
 
@@ -221,7 +224,7 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
             md.clip = want; md.time = 0f; md.fade = if (md.prevClip < 0) 1f else 0f
         }
         val dur = md.animator.getAnimationDuration(md.clip).coerceAtLeast(0.01f)
-        val once = pet.anim3d == "startled" || pet.anim3d == "hop"
+        val once = pet.anim3d in ONCE
         md.time += dt * playbackRate(pet)
         val t = if (once) min(md.time, dur - 0.001f) else md.time % dur
         md.animator.applyAnimation(md.clip, t)
@@ -276,8 +279,8 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         val turnRate = (pet.turnDeg - md.lastTurn).let { if (it > 180f) it - 360f else if (it < -180f) it + 360f else it } / dt
         md.lastTurn = pet.turnDeg
         val now = System.nanoTime() / 1e9f
-        val step = when (pet.anim3d) { "walk" -> 9f; "run" -> 16f; "held" -> 10f; else -> 0f }
-        val stepWave = if (step > 0f) step * sin(now * (if (pet.anim3d == "run") 13f else 7f)) else 0f
+        val step = when (pet.anim3d) { "walk" -> 9f; "run", "headbutt" -> 16f; "held" -> 10f; else -> 0f }
+        val stepWave = if (step > 0f) step * sin(now * (if (pet.anim3d == "walk") 7f else 13f)) else 0f
         // which way is down, in the 3D scene (y up there)
         var dx = world.gx; var dy = -world.gy
         val dl = kotlin.math.hypot(dx, dy).coerceAtLeast(0.001f); dx /= dl; dy /= dl

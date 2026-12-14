@@ -89,4 +89,26 @@ class BuddyBrainPlayTest {
         repeat(3) { b.on(BuddyEvent.FED) }
         assertFalse(b.grumpy)
     }
+
+    @Test fun onlyACrossLlamaSpits() {
+        val f = BuddyContext(friend = true)
+        val goat = BuddyBrain(BUDDY_STIFFLES); val llama = BuddyBrain(BUDDY_LARRY)
+        assertEquals(0f, llama.scores(f)[BuddyAct.SPIT_AT])                     // happy Larry doesn't
+        repeat(3) { goat.on(BuddyEvent.MASH); llama.on(BuddyEvent.MASH) }
+        assertTrue(llama.grumpy && goat.grumpy)
+        assertTrue((counts(llama, f)[BuddyAct.SPIT_AT] ?: 0) > 150)
+        assertEquals(0, counts(goat, f)[BuddyAct.SPIT_AT] ?: 0)                 // Stiffles can't
+        assertEquals(0, counts(llama, BuddyContext())[BuddyAct.SPIT_AT] ?: 0)   // nobody to spit at
+    }
+
+    @Test fun theyPlayTagWhenTheOtherIsAwakeAndNapTogetherWhenNot() {
+        val b = BuddyBrain(BUDDY_LARRY)
+        repeat(60) { b.tick(1f, asleep = false, busy = false, bass = 0f) }
+        assertTrue((counts(b, BuddyContext(friend = true))[BuddyAct.PLAY_TAG] ?: 0) > 100)
+        assertEquals(0, counts(b, BuddyContext(friend = true, friendAsleep = true))[BuddyAct.PLAY_TAG] ?: 0)
+        assertEquals(0, counts(b, BuddyContext(friend = true))[BuddyAct.NAP_TOGETHER] ?: 0)
+        repeat(400) { b.tick(1f, asleep = false, busy = true, bass = 0f) }     // worn out
+        assertTrue((counts(b, BuddyContext(friend = true, friendAsleep = true))[BuddyAct.NAP_TOGETHER] ?: 0) > 300)
+        assertEquals(0, counts(b, BuddyContext())[BuddyAct.FLEE] ?: 0)          // running away only happens in a game
+    }
 }

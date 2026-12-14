@@ -14,7 +14,7 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /** What the companion is reacting to; each has its own noise. */
-enum class BuddySound { TAP, HAPPY, STARTLED, LAUGH, BONK, DIZZY, SNORE, CHEER, SAD, SLURP, CHARGE, PURR, FART, HMPH, MUNCH, YAWN, BOING }
+enum class BuddySound { TAP, HAPPY, STARTLED, LAUGH, BONK, DIZZY, SNORE, CHEER, SAD, SLURP, CHARGE, PURR, FART, HMPH, MUNCH, YAWN, BOING, SNEEZE, SPIT, SHAKE }
 
 /**
  * Goat and llama noises, synthesized: a buzzy "throat" (sawtooth plus a little breath noise)
@@ -214,6 +214,39 @@ object BuddySynth {
             } else {
                 voice(out, 0, 0.8, rng, listOf(Formant(650.0, 150.0, 1.0), Formant(1000.0, 200.0, 0.6)),
                     { t -> p * (230 - 90 * t / 0.8) }, env(0.8, 0.12, 0.3), 4.0, 0.15, 0.2)
+            }
+            BuddySound.SNEEZE -> {
+                // "ah... ah..." (two rising breaths), then a noisy "CHOO"
+                if (goat) { bleat(0.0, 0.18, 380.0, 450.0, AH, 6.0, 0.45); bleat(0.22, 0.2, 430.0, 520.0, AH, 6.0, 0.55) }
+                else { bleat(0.0, 0.18, 210.0, 250.0, AH, 4.0, 0.45); bleat(0.22, 0.2, 240.0, 290.0, AH, 4.0, 0.55) }
+                val at = (0.48 * RATE).toInt()
+                val bp = BandPass(if (goat) 3200.0 else 2400.0, 2200.0)
+                for (i in 0 until (0.25 * RATE).toInt()) if (at + i < out.size) {
+                    val t = i.toDouble() / RATE
+                    out[at + i] += bp.run(rng.bi()) * 3.2 * exp(-t * 12) * min(1.0, t / 0.006)
+                }
+                if (goat) bleat(0.5, 0.16, 600.0, 520.0, EH, 9.0, 0.5) else bleat(0.5, 0.16, 300.0, 260.0, EH, 5.0, 0.5)
+            }
+            BuddySound.SPIT -> {
+                // a gathering "hhhk", then a wet "PTOO"
+                val bp1 = BandPass(1500.0, 900.0)
+                for (i in 0 until (0.3 * RATE).toInt()) out[i] += bp1.run(rng.bi()) * 1.2 * (i.toDouble() / (0.3 * RATE))
+                val at = (0.36 * RATE).toInt()
+                val bp = BandPass(2800.0, 1500.0)
+                for (i in 0 until (0.2 * RATE).toInt()) if (at + i < out.size) {
+                    val t = i.toDouble() / RATE
+                    out[at + i] += bp.run(rng.bi()) * 3.5 * exp(-t * 18) * min(1.0, t / 0.004)
+                }
+                voice(out, at, 0.12, rng, OO, { 160 * p }, env(0.12, 0.005, 0.08), 0.0, 0.0, 0.3)
+            }
+            BuddySound.SHAKE -> {
+                // a flappy, rattling shake: fur and ears going brrrr
+                val bp = BandPass(900.0, 1100.0)
+                for (i in 0 until (0.7 * RATE).toInt()) {
+                    val t = i.toDouble() / RATE
+                    val flap = 0.5 + 0.5 * sin(2 * PI * 16 * t)
+                    out[i] += bp.run(rng.bi()) * 1.6 * flap * flap * sin(PI * t / 0.7)
+                }
             }
             BuddySound.BOING -> {
                 var ph = 0.0

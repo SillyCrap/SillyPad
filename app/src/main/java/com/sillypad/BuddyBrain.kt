@@ -8,7 +8,10 @@ import kotlin.math.min
 enum class BuddyAct {
     REST, WANDER, LICK, LOOK, NAP, FOLLOW, INVESTIGATE, SULK, DANCE, SHOW_OFF,
     SCRATCH, ZOOMIES, ROLL, SNIFF, STRETCH, YAWN,          // little things they do on their own
+    SIT, SNEEZE, REAR, GROOM, TAIL_CHASE, WAVE, SHAKE_OFF,  // more of their own
     CHASE_BALL, EAT, PLAY_FRIEND,                          // only when there's a ball, a treat, or the other pet
+    PLAY_TAG, SPIT_AT, GROOM_FRIEND, SNIFF_FRIEND, NAP_TOGETHER,   // only with the other pet around
+    FLEE,                                                  // running from whoever's "it" (never chosen: tag starts it)
 }
 
 /** Things that happen to the pet; each nudges its needs. */
@@ -22,6 +25,7 @@ data class BuddyContext(
     val ball: Boolean = false,           // there's a ball to chase
     val treat: Boolean = false,          // there's a treat to eat
     val friend: Boolean = false,         // the other pet is here
+    val friendAsleep: Boolean = false,   // ...and fast asleep
 )
 
 /** How a character's needs move, and what it likes doing. Stiffles is chaos; Larry is speed (and holds a grudge). */
@@ -39,10 +43,12 @@ class Personality(
     companion object {
         // Stiffles: screaming, hopping chaos.
         val STIFFLES = Personality(1 / 35f, 1 / 400f, 1.0f, 1 / 40f, 1.0f, 1.0f, hops = true, speed = 1f,
-            likes = mapOf(BuddyAct.ROLL to 1.4f, BuddyAct.SCRATCH to 1.3f, BuddyAct.SHOW_OFF to 1.3f, BuddyAct.LICK to 1.3f, BuddyAct.SNIFF to 1.2f))
+            likes = mapOf(BuddyAct.ROLL to 1.4f, BuddyAct.SCRATCH to 1.3f, BuddyAct.SHOW_OFF to 1.3f, BuddyAct.LICK to 1.3f, BuddyAct.SNIFF to 1.2f,
+                BuddyAct.REAR to 1.6f, BuddyAct.SNIFF_FRIEND to 1.4f, BuddyAct.TAIL_CHASE to 1.3f))
         // Larry, "Speed Scoot": cape and goggles for a reason. Fast, loves the zoomies and the ball, cool-headed but holds a grudge.
         val LARRY = Personality(1 / 50f, 1 / 450f, 0.6f, 1 / 110f, 0.8f, 0.6f, hops = false, speed = 1.8f,
-            likes = mapOf(BuddyAct.ZOOMIES to 1.9f, BuddyAct.CHASE_BALL to 1.5f, BuddyAct.EAT to 1.3f, BuddyAct.SULK to 1.2f, BuddyAct.WANDER to 1.2f))
+            likes = mapOf(BuddyAct.ZOOMIES to 1.9f, BuddyAct.CHASE_BALL to 1.5f, BuddyAct.EAT to 1.3f, BuddyAct.SULK to 1.2f, BuddyAct.WANDER to 1.2f,
+                BuddyAct.PLAY_TAG to 1.4f, BuddyAct.GROOM to 1.3f, BuddyAct.SIT to 1.3f))
         fun of(who: Int) = if (who == BUDDY_LARRY) LARRY else STIFFLES
     }
 }
@@ -134,6 +140,19 @@ class BuddyBrain(val who: Int, affection: Float = 0.3f, private val random: () -
             BuddyAct.CHASE_BALL to if (c.ball) (0.5f + boredom * 0.7f + excitement * 0.3f) * (0.3f + energy) else 0f,
             BuddyAct.EAT to if (c.treat) 1.8f else 0f,
             BuddyAct.PLAY_FRIEND to if (c.friend) 0.15f + boredom * 0.6f + (if (grumpy) 0.4f else 0f) else 0f,
+            BuddyAct.SIT to 0.12f + (1 - energy) * 0.25f,
+            BuddyAct.SNEEZE to 0.07f,
+            BuddyAct.REAR to (0.05f + excitement * 0.5f) * energy,
+            BuddyAct.GROOM to 0.16f + boredom * 0.1f,
+            BuddyAct.TAIL_CHASE to (0.05f + boredom * 0.3f + excitement * 0.3f) * energy,
+            BuddyAct.WAVE to if (c.fingerNear && affection > 0.5f) affection * 0.7f else 0f,
+            BuddyAct.SHAKE_OFF to 0.05f,
+            BuddyAct.PLAY_TAG to if (c.friend && !c.friendAsleep && !grumpy) (0.1f + boredom * 0.5f + excitement * 0.4f) * energy else 0f,
+            // Larry, cross, spits. Stiffles has no such talent.
+            BuddyAct.SPIT_AT to if (c.friend && who == BUDDY_LARRY && grumpy) annoyance * 1.4f else 0f,
+            BuddyAct.GROOM_FRIEND to if (c.friend && !grumpy) 0.1f + affection * 0.25f else 0f,
+            BuddyAct.SNIFF_FRIEND to if (c.friend) 0.12f + curiosity * 0.2f else 0f,
+            BuddyAct.NAP_TOGETHER to if (c.friendAsleep && energy < 0.6f) 0.5f + (1 - energy) * 1.2f else 0f,
         )
         for ((a, m) in personality.likes) s[a] = (s[a] ?: 0f) * m
         return s
