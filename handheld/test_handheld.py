@@ -165,6 +165,86 @@ def test_second_screen_shows_a_window_and_touches_click_there():
         srv.stop()
 
 
+def test_gyro_mouse_maths():
+    import handheld_gyro as g
+    m = g.GyroMouse()
+    assert m.step(0, 0.5, 0, 0.1)[0] < 0                     # turn left (yaw +): the pointer goes left
+    m.reset()
+    assert m.step(0.5, 0, 0, 0.1)[1] < 0                     # top tipped back toward you (pitch +): aim up
+    m.reset()
+    assert m.step(0.01, -0.015, 0.01, 0.5) == (0, 0)         # a still hand: nothing
+    m.reset()
+    total = [0, 0]
+    for _ in range(100):                                      # slow turns add up instead of rounding away
+        dx, dy = m.step(0, -0.03, 0, 1 / 120)
+        total[0] += dx; total[1] += dy
+    assert abs(total[0] - 0.01 * 900 * 100 / 120) <= 1, total
+    assert total[1] == 0
+
+
+def test_no_gyro_is_quietly_nothing():
+    import handheld_gyro as g
+    os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+    import pygame
+    from pygame._sdl2 import controller as sdlc
+    pygame.init(); sdlc.init()
+    gy = g.SdlGyro(0)                                         # no controller here at all
+    assert not gy.ok and gy.read() is None
+    gy.close()
+    assert not g.SdlGyro(0, sdl=object()).ok                  # an SDL without sensor calls
+
+
+def test_l3_r3_turns_on_the_gyro_mouse_and_tilting_moves_the_pcs_pointer():
+    os.environ["SDL_VIDEODRIVER"] = "dummy"
+    import pygame
+    import sillypad_handheld as app_mod
+    held = set()
+
+    class Pad:                                                # a pretend Deck: the sticks clicked in on request
+        def get_button(self, b): return app_mod.SDL_BUTTONS.get(b) in held
+        def get_axis(self, a): return 0
+        def rumble(self, *a): pass
+
+    class Gyro:
+        rate = (0.0, 0.0, 0.0)
+        def read(self): return self.rate
+        def close(self): pass
+
+    srv, routed, trust = server()
+    app = app_mod.App(fullscreen=False)
+    try:
+        app.pad, app.gyro = Pad(), Gyro()
+        app.find_pad = lambda: None
+        players = []
+        app.link = h.Link("127.0.0.1", srv.port, on_player=players.append, dev_id="deckg", name="Deck").start()
+        assert wait_for(lambda: players == [1])
+
+        def run(seconds):
+            end = time.time() + seconds
+            while time.time() < end:
+                app.step(); time.sleep(1 / 120)
+
+        def moved():
+            return sum(e[1] for e, _ in routed if e[0] == "move")
+
+        app.gyro.rate = (0.0, -1.0, 0.0)                      # turning right…
+        run(0.2)
+        assert moved() == 0 and not app.gyro_on              # …does nothing until it's turned on
+        held |= {"l3", "r3"}; run(0.05); held.clear(); run(0.05)
+        assert app.gyro_on
+        run(0.3)
+        assert wait_for(lambda: moved() > 100), moved()       # ~1 rad/s for 0.3 s at 900 px/rad
+        held |= {"l3", "r3"}; run(0.05); held.clear()
+        assert not app.gyro_on
+        time.sleep(0.2); before = moved(); run(0.3); time.sleep(0.2)
+        assert moved() == before                              # off again: still
+        app.link.stop()
+    finally:
+        app.link = None
+        pygame.quit()
+        srv.stop()
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

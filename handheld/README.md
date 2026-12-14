@@ -32,9 +32,19 @@ While controlling, tap **PC screen** on the touchscreen, choose **Whole window /
 touching it clicks and drags there on the PC. The controls keep working as the controller meanwhile.
 Tap **X** to close it.
 
-## Coming next
-The gyro as the PC's mouse.
+## Gyro mouse
+Tilt the handheld to move the PC's pointer, like a Wii remote. Two ways, use whichever works on yours:
+
+- **Click both sticks in (L3 + R3)** while controlling to turn the app's own gyro mouse on or off
+  ("Gyro mouse ON" shows at the top). Turn left/right to move across, tip the top back/forward to move up/down.
+  This reads the gyro directly where SDL can see one. If it says *No gyro here*, use Steam's instead:
+- **Steam's gyro:** Steam button → *Controller settings* for SillyPad Handheld → *Gyro behavior* → **As Mouse**
+  (choose *Gyro activation: while touching the right trackpad* to aim only while your thumb rests there).
+  On a ROG Ally, Armoury Crate SE's *Gyro → Mouse* does the same. Either way it arrives as mouse movement,
+  which the app sends on to the PC just like the trackpad.
+
+Note: the L3 + R3 click also reaches the PC's game as a click of both sticks.
 
 ## For developers
-`handheld_core.py` (controller) and `handheld_screen.py` (second screen) are the protocol (no pygame,
+`handheld_core.py` (controller) and `handheld_screen.py` (second screen) are the protocol, `handheld_gyro.py` the gyro mouse (no pygame,
 tested by `test_handheld.py` against the real bridge); `sillypad_handheld.py` is the app (pygame / SDL).

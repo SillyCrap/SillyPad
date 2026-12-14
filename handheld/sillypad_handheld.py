@@ -25,6 +25,7 @@ from pygame._sdl2 import controller as sdlc
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import handheld_core as core  # noqa: E402
+import handheld_gyro as hgyro  # noqa: E402
 import handheld_screen as hscreen  # noqa: E402
 import io  # noqa: E402
 
@@ -84,6 +85,12 @@ class App:
         self.hold_off = False                     # View + Menu still held after stopping: don't quit too
         self.mdx = self.mdy = 0.0; self.mwheel = 0; self.mbuttons = 0     # the trackpad's mouse, since last frame
         self.mouse_speed = 1.5
+        # the gyro mouse: tilt the handheld to move the PC's pointer (L3 + R3 turns it on and off)
+        self.gyro = None                          # handheld_gyro.SdlGyro for the pad, when it has a gyro
+        self.gyro_on = False
+        self.gyro_mouse = hgyro.GyroMouse()
+        self.gyro_note_until = 0.0
+        self.last_step = time.time()
         # the second screen: a PC window on this display, touches as clicks there
         self.scr = None                           # handheld_screen.ScreenClient while it's open
         self.scr_mode = None                      # None, "pick" (choose a window) or "view"
@@ -145,14 +152,24 @@ class App:
             for i in range(sdlc.get_count()):
                 if sdlc.is_controller(i):
                     self.pad = sdlc.Controller(i)
+                    self.drop_gyro()
+                    g = hgyro.SdlGyro(i)
+                    self.gyro = g if g.ok else (g.close() or None)
                     break
 
+    def drop_gyro(self):
+        if self.gyro is not None:
+            self.gyro.close()
+        self.gyro = None
+
     def step(self):
+        now = time.time()
+        dt = min(0.1, now - self.last_step); self.last_step = now
         for e in pygame.event.get():
             if e.type == pygame.QUIT:
                 return False
             if e.type in (pygame.CONTROLLERDEVICEADDED, pygame.CONTROLLERDEVICEREMOVED):
-                self.pad = None; self.prev_buttons = None
+                self.pad = None; self.prev_buttons = None; self.drop_gyro()
             if e.type == pygame.KEYDOWN and e.key == pygame.K_ESCAPE:
                 return False
             # The Deck's right trackpad (Steam's "Gamepad with Mouse Trackpad" layout) moves a mouse here:
@@ -196,9 +213,16 @@ class App:
             else:
                 self.quit_held = 0.0; self.hold_off = False
             if self.controlling:
+                if {"l3", "r3"} <= s["buttons"] and pressed & {"l3", "r3"}:    # both sticks clicked in: gyro mouse
+                    self.toggle_gyro()
+                gx = gy = 0
+                g = self.gyro.read() if self.gyro_on and self.gyro is not None else None
+                if g is not None:
+                    gx, gy = self.gyro_mouse.step(*g, dt)
                 if self.focused and not self.hold_off:
                     self.link.send_pad(core.pad_report(s))
-                    self.link.send_mouse(self.mbuttons, int(self.mdx * self.mouse_speed), int(self.mdy * self.mouse_speed), self.mwheel)
+                    self.link.send_mouse(self.mbuttons, int(self.mdx * self.mouse_speed) + gx,
+                                         int(self.mdy * self.mouse_speed) + gy, self.mwheel)
                 self.mdx = self.mdy = 0.0; self.mwheel = 0
             else:                                                          # the menu: pick a PC, A to start
                 self.mdx = self.mdy = 0.0; self.mwheel = 0; self.mbuttons = 0   # the trackpad does nothing here
@@ -209,6 +233,11 @@ class App:
                 if "y" in pressed: self.search()
         self.draw()
         return True
+
+    def toggle_gyro(self):
+        self.gyro_on = not self.gyro_on
+        self.gyro_mouse.reset()
+        self.gyro_note_until = time.time() + 2.5
 
     # --- the second screen ---
     def open_screen(self):
@@ -331,8 +360,14 @@ class App:
                 self.text(self.mid, f"Player {self.player} · controlling the PC", h // 2 + 190)
             elif self.connected:
                 self.text(self.mid, "4 players already: no controller slot", h // 2)
+            if time.time() < self.gyro_note_until or self.gyro_on:
+                if self.gyro is None and self.gyro_on:
+                    note = "No gyro here: in Steam, set the gyro to \"As Mouse\" instead"
+                else:
+                    note = "Gyro mouse ON: tilt to move the PC's pointer" if self.gyro_on else "Gyro mouse off"
+                self.text(self.small, note, 100, (120, 220, 140) if self.gyro_on else DIM)
             self.text(self.small, self.status, h - 120, DIM)
-            self.text(self.small, "Hold View + Menu to stop controlling", h - 70, DIM)
+            self.text(self.small, "Hold View + Menu to stop controlling · L3 + R3: gyro mouse", h - 70, DIM)
             if self.connected:
                 self.button("screen", "PC screen", pygame.Rect(w - 230, h - 100, 200, 70))
         else:
