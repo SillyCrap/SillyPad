@@ -59,6 +59,15 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
 
         /** Clips that play once and hold their last frame, rather than loop. */
         private val ONCE = setOf("startled", "hop", "sneeze", "spit")
+        /** How far the jaw swings up from the sculpted (wide open) mouth to close it, per pet (degrees). */
+        private val CLOSE = mapOf(BUDDY_STIFFLES to 38f, BUDDY_LARRY to 22f)
+        /** How open the mouth is in each clip (0 closed .. 1 as sculpted); anything else rests closed. */
+        private val OPEN = mapOf(
+            "laugh" to 1f, "startled" to 1f, "yawn" to 1f, "sneeze" to 1f, "spit" to 1f, "brace" to 1f, "held" to 0.9f,
+            "run" to 0.8f, "headbutt" to 0.7f, "air" to 0.6f, "leap" to 0.7f, "rear" to 0.7f, "tailchase" to 0.6f,
+            "happy" to 0.5f, "dance" to 0.5f, "playbow" to 0.5f, "wave" to 0.4f, "dizzy" to 0.5f, "eat" to 0.35f,
+            "scoot" to 0.4f, "crouch" to 0.2f, "shake" to 0.3f,
+        )
         /** Played by where the pet is in its jump (take-off, top, landing), not by the clock. */
         private val BY_JUMP = setOf("air", "leap")
         /** How fast a planted hoof moves back in each gait (model units/s, measured by store/rig_pets.py):
@@ -108,6 +117,7 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
                         val jaw: Int, val centre: FloatArray, val half: FloatArray, val soft: Soft) {
         var lastTurn = 0f
         var ax = 0f; var ay = 0f                     // the body's acceleration, smoothed (raw is spiky frame to frame)
+        var open = 0f                                // how open the mouth is (eased)
         var lastMouth = 0f
         var inScene = false
         var clip = -1; var time = 0f
@@ -288,7 +298,7 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
             val pd = md.animator.getAnimationDuration(md.prevClip).coerceAtLeast(0.01f)
             md.animator.applyCrossFade(md.prevClip, md.prevTime % pd, 1f - md.fade)
         }
-        talk(md, pet)                                               // the jaw first: the tongue swings from where it ends up
+        talk(md, pet, dt)                                           // the jaw first: the tongue swings from where it ends up
         soften(md, pet, dt)                                         // then the spine and floppy legs: the bell and mug hang from there
         swing(md, pet, dt)
         md.animator.updateBoneMatrices()
@@ -371,13 +381,23 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
     }
 
     /** The jaw moves while the pet is making a noise (on top of whatever the animation does). */
-    private fun talk(md: Model, pet: BuddyView) {
-        val open = pet.mouthOpen
-        if (md.jaw == 0 || open <= 0f) return
+    /**
+     * The mouth: both pets were sculpted mid-scream, so the jaw swings up (by [CLOSE] degrees) to close it, the
+     * lower teeth meeting the upper ones. It opens as far as the moment wants (a laugh, a yelp, a yawn, panting,
+     * "whoa!"), easing between, and flaps with every noise they make. The tongue keeps its floppy physics.
+     */
+    private fun talk(md: Model, pet: BuddyView, dt: Float) {
+        if (md.jaw == 0) return
+        val want = OPEN[pet.anim3d] ?: 0f
+        md.open += (want - md.open) * min(1f, 8f * dt)
+        val noise = pet.mouthOpen
+        val open = maxOf(md.open, noise)
+        val deg = -(CLOSE[pet.who] ?: 30f) * (1f - open) + 8f * noise      // + opens (measured by the rig script)
+        if (kotlin.math.abs(deg) < 0.05f) return
         val tm = engine.transformManager
         val inst = tm.getInstance(md.jaw); if (inst == 0) return
         tm.getTransform(inst, tmp)
-        Matrix.rotateM(tmp, 0, 30f * open, 1f, 0f, 0f)            // + opens (measured by the rig script)
+        Matrix.rotateM(tmp, 0, deg, 1f, 0f, 0f)
         tm.setTransform(inst, tmp)
     }
 
