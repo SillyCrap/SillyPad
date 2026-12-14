@@ -40,5 +40,10 @@ class PetWorldTest {
         assertEquals(0f, gx, 0.01f)
         assertTrue(gy >= 5f)
         assertEquals(0f to 9.8f, PetWorld.withFloor(0f, 9.8f))       // held up: real gravity untouched
+        // flat but tipped slightly towards the top edge: still a firm pull to the bottom, never weightless
+        val (tx, ty) = PetWorld.withFloor(0f, -2.5f)
+        assertEquals(0f, tx, 0.01f); assertEquals(5f, ty, 0.01f)
+        val (sx, sy) = PetWorld.withFloor(2f, 0f)                    // tipped sideways: leans that way, still 5
+        assertTrue(sx > 1f && sy > 4f); assertEquals(5f, kotlin.math.hypot(sx, sy), 0.01f)
     }
 }

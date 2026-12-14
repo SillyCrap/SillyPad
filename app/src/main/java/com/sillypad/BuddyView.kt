@@ -27,29 +27,54 @@ import kotlin.math.sqrt
 /** How long after drifting off before the head pops up asking for help (ms). */
 private const val PEEK_DELAY = 1800L
 
+// Papercraft 3D look: a slight three-quarter view, with cardboard this thick (character pixels) in this many layers.
+private const val BASE_YAW = 16f
+private const val BASE_PITCH = -8f
+private const val THICKNESS = 16f
+private const val LAYERS = 4
+private const val PIN = 7f
+
+/**
+ * Papercraft projection: a flat piece at depth [z] (screen pixels, + = away), turned [yawDeg] about the
+ * vertical axis and tipped [pitchDeg] about the horizontal one, seen in perspective from [dist] pixels away.
+ * Written out by hand (instead of android.graphics.Camera) so it behaves the same everywhere and can be tested.
+ */
+internal fun papercraftMatrix(out: Matrix, yawDeg: Float, pitchDeg: Float, z: Float, dist: Float) {
+    val a = Math.toRadians(yawDeg.toDouble()); val b = Math.toRadians(pitchDeg.toDouble())
+    val ca = cos(a).toFloat(); val sa = sin(a).toFloat(); val cb = cos(b).toFloat(); val sb = sin(b).toFloat()
+    // (x, y, 0) -> moved back by z -> turned (yaw) -> tipped (pitch) -> projected
+    out.setValues(floatArrayOf(
+        ca, 0f, z * sa,
+        sa * sb, cb, -z * ca * sb,
+        -sa * cb / dist, sb / dist, 1f + z * ca * cb / dist,
+    ))
+}
+
 /** One cardboard piece: where it sits in the character (in the character's own pixels) and its pin. */
 class Piece(val name: String, val res: Int, val left: Int, val top: Int, val px: Int, val py: Int, val w: Int, val h: Int,
-            val parent: String = "body", val stiffness: Float = 70f, val damping: Float = 5f)
+            val parent: String = "body", val stiffness: Float = 70f, val damping: Float = 5f,
+            /** How far behind (+) or in front of (-) the body this piece sits, in character pixels (papercraft depth). */
+            val depth: Float = 0f)
 
 /** A cardboard puppet: the pieces in drawing order. Made by store/make_buddies.py from the character art. */
 class Puppet(val w: Int, val h: Int, val pieces: List<Piece>, val mouthX: Float, val mouthY: Float)
 
 object Puppets {
     val STIFFLES = Puppet(380, 369, listOf(
-        Piece("legs_back", R.drawable.stiffles_legs_back, -12, 241, 92, 276, 153, 140, stiffness = 55f),
-        Piece("tail", R.drawable.stiffles_tail, 26, 156, 72, 215, 72, 87, stiffness = 35f, damping = 2.5f),
+        Piece("legs_back", R.drawable.stiffles_legs_back, -12, 241, 92, 276, 153, 140, stiffness = 55f, depth = 14f),
+        Piece("tail", R.drawable.stiffles_tail, 26, 156, 72, 215, 72, 87, stiffness = 35f, damping = 2.5f, depth = 18f),
         Piece("body", R.drawable.stiffles_body, 37, 126, 149, 218, 264, 190),
-        Piece("legs_front", R.drawable.stiffles_legs_front, 189, 233, 261, 261, 110, 120, stiffness = 55f),
-        Piece("head", R.drawable.stiffles_head, 103, -12, 244, 189, 289, 323, stiffness = 90f, damping = 6f),
-        Piece("bell", R.drawable.stiffles_bell, 119, 61, 172, 75, 80, 81, parent = "head", stiffness = 14f, damping = 1.2f),
+        Piece("legs_front", R.drawable.stiffles_legs_front, 189, 233, 261, 261, 110, 120, stiffness = 55f, depth = -12f),
+        Piece("head", R.drawable.stiffles_head, 103, -12, 244, 189, 289, 323, stiffness = 90f, damping = 6f, depth = -20f),
+        Piece("bell", R.drawable.stiffles_bell, 119, 61, 172, 75, 80, 81, parent = "head", stiffness = 14f, damping = 1.2f, depth = -28f),
     ), mouthX = 304f, mouthY = 242f)
     val LARRY = Puppet(380, 368, listOf(
-        Piece("legs_back", R.drawable.larry_legs_back, 177, 258, 200, 312, 85, 103, stiffness = 55f),
-        Piece("tail", R.drawable.larry_tail, -6, 280, 55, 318, 82, 85, stiffness = 35f, damping = 2.5f),
-        Piece("scarf", R.drawable.larry_scarf, -12, 125, 159, 160, 202, 95, stiffness = 18f, damping = 1.6f),
+        Piece("legs_back", R.drawable.larry_legs_back, 177, 258, 200, 312, 85, 103, stiffness = 55f, depth = 14f),
+        Piece("tail", R.drawable.larry_tail, -6, 280, 55, 318, 82, 85, stiffness = 35f, damping = 2.5f, depth = 18f),
+        Piece("scarf", R.drawable.larry_scarf, -12, 125, 159, 160, 202, 95, stiffness = 18f, damping = 1.6f, depth = 10f),
         Piece("body", R.drawable.larry_body, -12, 96, 154, 239, 294, 283),
-        Piece("legs_front", R.drawable.larry_legs_front, 208, 89, 248, 191, 184, 185, stiffness = 55f),
-        Piece("head", R.drawable.larry_head, 110, -12, 222, 130, 220, 168, stiffness = 80f, damping = 5f),
+        Piece("legs_front", R.drawable.larry_legs_front, 208, 89, 248, 191, 184, 185, stiffness = 55f, depth = -12f),
+        Piece("head", R.drawable.larry_head, 110, -12, 222, 130, 220, 168, stiffness = 80f, damping = 5f, depth = -20f),
     ), mouthX = 257f, mouthY = 107f)
     fun of(who: Int) = if (who == BUDDY_LARRY) LARRY else STIFFLES
     val NAMES = listOf("Nobody", "Stiffles the Goat", "Larry the Llama")
@@ -106,16 +131,23 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
     val radius get() = puppet.h * unit * 0.42f
 
     // Body physics (screen pixels, centre of the character)
-    var px = -1f; private set
-    var py = -1f; private set
+    var px = 0f; private set
+    var py = 0f; private set
+    /** Has been put on screen yet (px can go negative on purpose: drifting off the left edge). */
+    private var placed = false
     private var vx = 0f; private var vy = 0f
     private var prevVx = 0f; private var prevVy = 0f
     private var tilt = 0f                    // body angle, follows "down"
     private var spin = 0f; private var spinVel = 0f     // extra tumbling on top of that
     private var facing = 1f                  // 1 = facing right (as drawn), -1 = left
+    // Papercraft 3D: they turn round (yaw) and tip toward / away from you (pitch), in degrees.
+    private var yaw = BASE_YAW; private var yawVel = 0f
+    private var pitch = BASE_PITCH; private var pitchVel = 0f
     private var onGround = false
-    private val gx get() = world.gx
+    private val gx get() = world.gx            // the pull (weak when floaty)
     private val gy get() = world.gy
+    private val dgx get() = world.downX        // which way is down, at full strength (for standing, tilting, hopping)
+    private val dgy get() = world.downY
 
     private var mood = Mood.IDLE
     private var moodUntil = 0L
@@ -303,9 +335,9 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
-                if (!grabbed && grabCandidate && hypot(e.x - grabX, e.y - grabY) > dp(12f) &&
-                    e.eventTime - e.downTime > 160 && zoneAt(e.x, e.y) == null) beginGrab()   // dragged off the body quickly: grab too
-                grabX = e.x; grabY = e.y
+                // moving before the hold completes is a stroke (a pet), not a pick-up
+                if (!grabbed && grabCandidate && hypot(e.x - grabX, e.y - grabY) > dp(10f)) { grabCandidate = false; removeCallbacks(startGrab) }
+                if (grabbed || grabCandidate) { grabX = e.x; grabY = e.y }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 removeCallbacks(startGrab)
@@ -315,6 +347,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
                     val speed = hypot(vx, vy)
                     val cap = dp(4500f); if (speed > cap) { vx *= cap / speed; vy *= cap / speed }
                     spinVel += vx / dp(300f)
+                    if (speed > dp(900f)) yawVel += (if (Math.random() < 0.5) -1 else 1) * (500f + speed / dp(4f))   // twirls like a tossed card
                     if (speed > dp(1300f)) { setMood(Mood.CHEER, 1200); say(BuddySound.CHEER, force = true); brain.on(BuddyEvent.THROWN) }
                     else setMood(Mood.IDLE, 0)
                 }
@@ -331,6 +364,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
     private var trigger = 0f
 
     fun controller(p: PhysState) {
+        if (away) return                                          // off screen: can't see or hear it
         var pressed = false
         for (i in 0 until Pad.COUNT) {
             val on = p.pressed.getOrElse(i) { false }
@@ -351,6 +385,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
 
     /** A controller was turned on / plugged in (true), or went away (false). */
     fun controllerConnected(on: Boolean) {
+        if (away) return                                          // off screen: can't see or hear it
         activity()
         if (on) { brain.on(BuddyEvent.CONTROLLER); setMood(Mood.CHEER, 1300); hop(dp(360f)); kickAll(6f); say(BuddySound.CHEER, force = true) }
         else { setMood(Mood.SAD, 2000); say(BuddySound.SAD, force = true) }
@@ -364,6 +399,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
 
     /** The game rumbled: a sudden jolt startles them; a long, strong rumble makes them laugh. */
     fun rumble(big: Float, small: Float) {
+        if (away) return                                          // off screen: can't see or hear it
         val level = max(big, small)
         val now = SystemClock.uptimeMillis()
         if (level > 0.35f && lastRumble <= 0.15f) {
@@ -382,6 +418,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
 
     /** Bass from the PC: they bob along, and hop on big hits. */
     fun bass(level: Float) {
+        if (away) return                                          // off screen: can't see or hear it
         val now = SystemClock.uptimeMillis()
         if (level > 0.6f && bassLevel <= 0.6f && now - lastBassHop > 350 && onGround && mood != Mood.SLEEP && !grabbed) {
             lastBassHop = now; hop(dp(160f) * level)
@@ -391,6 +428,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
     }
 
     fun connectedChanged(connected: Boolean) {
+        if (away) return                                          // off screen: can't see or hear it
         activity()
         if (connected) { brain.on(BuddyEvent.CONNECTED); setMood(Mood.CHEER, 1500); hop(dp(420f)); kickAll(8f); say(BuddySound.CHEER, force = true) }
         else { setMood(Mood.SAD, 2500); say(BuddySound.SAD, force = true) }
@@ -398,6 +436,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
 
     /** The phone was shaken. */
     fun shaken() {
+        if (away) return                                          // off screen: can't see or hear it
         if (mood == Mood.DIZZY || grabbed) return
         activity(); brain.on(BuddyEvent.SHAKE); setMood(Mood.DIZZY, 2600); spinVel += 18f * (if (Math.random() < 0.5) 1 else -1); kickAll(14f)
         say(BuddySound.DIZZY, force = true)
@@ -408,6 +447,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
      * charge at that side and head-butt it.
      */
     fun mashed(side: Int) {
+        if (away) return                                          // off screen: can't see or hear it
         if (mood == Mood.CHARGE || grabbed) return
         activity(); brain.on(BuddyEvent.MASH)
         charge(if (side < 0) -1f else 1f)
@@ -435,6 +475,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
     fun knocked(dirX: Float) {
         activity(); brain.on(BuddyEvent.BULLIED); brain.on(BuddyEvent.BONK)
         vx = dirX * dp(1400f); hop(dp(500f)); spinVel += 12f * dirX; kickAll(18f); squash = 0.3f
+        yawVel += 700f * dirX
         setMood(Mood.DIZZY, 2000)
         say(BuddySound.BONK, force = true)
         postDelayed({ say(BuddySound.DIZZY, force = true) }, 500)
@@ -462,7 +503,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
     /** For tests and previews: do [a] now. */
     internal fun perform(a: BuddyAct) = act(a, SystemClock.uptimeMillis())
 
-    private fun friend(): BuddyView? = world.pets.firstOrNull { it !== this && it.isAttachedToWindow }
+    private fun friend(): BuddyView? = world.pets.firstOrNull { it !== this && it.isAttachedToWindow && it.placed && !it.away }
 
     /** Act on the brain's decision. */
     private fun act(a: BuddyAct, now: Long) {
@@ -507,7 +548,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         }
         if (goalX.isNaN()) return
         if (now > goalUntil || (mood != Mood.IDLE && mood != Mood.LOOK) || held) { goalX = Float.NaN; return }
-        val g = hypot(gx, gy)
+        val g = hypot(dgx, dgy)
         val dx = goalX - px; val dy = goalY - py
         val fast = (if (goalAct == BuddyAct.CHASE_BALL || goalAct == BuddyAct.EAT) 1.5f else 1f) * brain.personality.speed
         val near = if (goalAct == BuddyAct.PLAY_FRIEND) radius * 1.8f else dp(26f)
@@ -518,7 +559,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
             if (abs(dx) > dp(10f)) facing = if (dx > 0) 1f else -1f
             return
         }
-        val tx = gy / g; val ty = -gx / g                                  // along the floor
+        val tx = dgy / g; val ty = -dgx / g                                // along the floor
         val along = dx * tx + dy * ty
         if (abs(along) < near) { arrived(now); return }
         val dir = if (along > 0) 1f else -1f
@@ -562,8 +603,8 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
 
     /** Jump away from "down". */
     private fun hop(speed: Float) {
-        val g = hypot(gx, gy)
-        val ux = if (g > 2f) gx / g else 0f; val uy = if (g > 2f) gy / g else 1f
+        val g = hypot(dgx, dgy)
+        val ux = if (g > 2f) dgx / g else 0f; val uy = if (g > 2f) dgy / g else 1f
         vx -= ux * speed + (Math.random().toFloat() - 0.5f) * speed * 0.4f
         vy -= uy * speed
         spinVel += (Math.random().toFloat() - 0.5f) * 4f
@@ -599,6 +640,10 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
 
     private fun step(dt: Float) {
         val now = SystemClock.uptimeMillis()
+        if (away) {                                                   // off screen: just the head peeks in
+            if (!canDrift) comeBack()                                 // floaty turned off: straight back
+            return
+        }
         if (mood != Mood.IDLE && mood != Mood.SLEEP && mood != Mood.HELD && now > moodUntil) {
             if (mood == Mood.YAWN && brain.sleepy) setMood(Mood.SLEEP, Long.MAX_VALUE / 4) else mood = Mood.IDLE
         }
@@ -636,17 +681,13 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         val w = width.toFloat(); val h = height.toFloat()
         if (w <= 0 || h <= 0) return
         val hw = puppet.w * unit * 0.4f; val hh = puppet.h * unit * 0.4f
-        if (away) {
-            if (!canDrift) comeBack()                               // floaty turned off: straight back
-            return
-        }
         if (canDrift && !drifting && !grabbed && mood != Mood.SLEEP) {
             if (nextDrift == 0L) nextDrift = now + 20_000 + (Math.random() * 25_000).toLong()
             if (now > nextDrift) { drifting = true; vx += (if (Math.random() < 0.5) -1 else 1) * dp(120f); say(BuddySound.STARTLED) }
         }
         if (!canDrift) { drifting = false; nextDrift = 0L }
-        if (px < 0) {                                                 // arrive: each pet drops in from its own side
-            px = w * (if (who == BUDDY_LARRY) 0.3f else 0.7f); py = h * 0.25f
+        if (!placed) {                                                // arrive: each pet drops in from its own side
+            placed = true; px = w * (if (who == BUDDY_LARRY) 0.3f else 0.7f); py = h * 0.25f
         }
 
         // Gravity: ~1 g pulls 1 screen height in about half a second.
@@ -693,10 +734,10 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
                 val tx = -ny; val ty = nx
                 val vt = vx * tx + vy * ty
                 spinVel += vt / (hh * 6f)
-                val gn = gx * -nx + gy * -ny
+                val gn = dgx * -nx + dgy * -ny
                 if (gn > 3f) onGround = true
                 val f = exp(-5f * dt); vx = vx * (1 - abs(tx)) + vx * abs(tx) * f; vy = vy * (1 - abs(ty)) + vy * abs(ty) * f
-            } else if (gx * -nx + gy * -ny > 3f) onGround = true
+            } else if (dgx * -nx + dgy * -ny > 3f) onGround = true
         }
         val floor = h - world.floorInset
         if (drifting) {                                              // no walls: off they go
@@ -726,8 +767,8 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         if (mood != Mood.ZOOMIES && mood != Mood.CHARGE && mood != Mood.SULK && !grabbed) {
             if (vx > dp(60f)) facing = 1f else if (vx < -dp(60f)) facing = -1f
         }
-        val g = hypot(gx, gy)
-        val target = if (g > 3f) atan2(-gx, gy) else tilt
+        val g = hypot(dgx, dgy)
+        val target = if (g > 3f) atan2(-dgx, dgy) else tilt
         tilt += wrap(target - tilt) * min(1f, 6f * dt)
         // Tumbling springs back upright once they land (the short way round).
         spin = wrap(spin)
@@ -735,6 +776,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         else if (!grabbed) spinVel += (-spin * (if (onGround) 40f else 6f) - spinVel * (if (onGround) 8f else 1.5f)) * dt
         spin += spinVel * dt
         if (mood == Mood.DIZZY) spin += 9f * dt * sin((now - moodStart) / 300f)
+        turn(dt, now)
 
         // Pieces: springy joints pushed around by the body's acceleration (things lag and flop),
         // plus whatever the mood wants them to do.
@@ -765,6 +807,26 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         }
     }
     private var lastFrameThink = 0L
+
+    /** Turning round and tipping: springs towards the way they face, with twirls when thrown and a sway when held. */
+    private fun turn(dt: Float, now: Long) {
+        var target = if (facing > 0) BASE_YAW else 180f - BASE_YAW
+        if (grabbed) target += sin(now / 430f) * 40f                       // dangling: slowly twisting
+        if (mood == Mood.LOOK) target += sin(now / 300f) * 25f
+        var diff = (target - yaw) % 360f
+        if (diff > 180f) diff -= 360f; if (diff < -180f) diff += 360f
+        val twirling = abs(yawVel) > 240f && !onGround
+        if (!twirling) yawVel += (diff * 70f - yawVel * 14f) * dt          // about a third of a second to turn round
+        else yawVel *= exp(-1.2f * dt)
+        yaw = (yaw + yawVel * dt) % 360f
+        val airborne = !onGround && !grabbed
+        var pTarget = BASE_PITCH
+        if (airborne) pTarget += (vy / dp(1500f) * 25f).coerceIn(-30f, 30f)
+        if (grabbed) pTarget += sin(now / 610f) * 15f
+        if (mood == Mood.LICK) pTarget -= 12f                               // nose to the glass
+        pitchVel += ((pTarget - pitch) * 60f - pitchVel * 12f) * dt
+        pitch += pitchVel * dt
+    }
 
     // ---------------------------------------------------------------- drifting off (floaty gravity, other layouts)
     // Every so often a floaty pet drifts off the screen. Then its head pops up at the edge, by the keys,
@@ -812,6 +874,10 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         vx = 0f; vy = 0f
     }
 
+    /** Tests: picked up / standing on the floor. */
+    internal val isHeld get() = grabbed
+    internal val standing get() = onGround
+
     /** Tests: start drifting off right now. */
     internal fun driftNow() { nextDrift = 1L }
 
@@ -856,7 +922,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
     /** Bumping into the other pet: shove apart; a head-butt sends them flying. */
     private fun bumpPets(now: Long) {
         for (o in world.pets) {
-            if (o === this || o.who < who || o.px < 0) continue           // each pair once
+            if (o === this || o.who < who || !o.placed || !placed || o.away) continue   // each pair once
             val dx = o.px - px; val dy = o.py - py
             val d = hypot(dx, dy); val minD = (radius + o.radius) * 0.95f
             if (d >= minD || d < 0.01f) continue
@@ -949,14 +1015,14 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         lastFrame = now
         step(dt)
         if (away) { drawPeek(canvas, now); postInvalidateOnAnimation(); return }
-        if (px < 0) { postInvalidateOnAnimation(); return }
+        if (!placed) { postInvalidateOnAnimation(); return }
 
         val u = unit
         val breathe = if (mood == Mood.SLEEP) 0.03f * sin(now / 700f) else 0.012f * sin(now / 450f)
         val t = (now - moodStart) / 1000f
         // stretching: long and low, then back
         val stretch = if (mood == Mood.STRETCH) 0.14f * sin(PI.toFloat() * min(1f, t / 1.9f)) else 0f
-        val sx = u * (1 + squash * 0.6f + bassLevel * 0.06f + stretch) * facing
+        val sx = u * (1 + squash * 0.6f + bassLevel * 0.06f + stretch)
         val sy = u * (1 - squash + breathe + bassLevel * 0.06f - stretch * 0.8f)
         var jx = 0f; var jy = 0f
         if (mood == Mood.STARTLED && now - moodStart < 500) { jx = (Math.random().toFloat() - 0.5f) * dp(6f); jy = (Math.random().toFloat() - 0.5f) * dp(6f) }
@@ -970,48 +1036,59 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         // a soft shadow on the floor when resting
         if (onGround && !grabbed) {
             shadow.alpha = 60
-            val g = hypot(gx, gy).coerceAtLeast(0.1f)
-            canvas.save(); canvas.translate(px + gx / g * puppet.h * u * 0.4f, py + gy / g * puppet.h * u * 0.4f)
-            canvas.rotate(Math.toDegrees(atan2(-gx, gy).toDouble()).toFloat())
+            val g = hypot(dgx, dgy).coerceAtLeast(0.1f)
+            canvas.save(); canvas.translate(px + dgx / g * puppet.h * u * 0.4f, py + dgy / g * puppet.h * u * 0.4f)
+            canvas.rotate(Math.toDegrees(atan2(-dgx, dgy).toDouble()).toFloat())
             canvas.drawOval(-puppet.w * u * 0.35f, -dp(4f), puppet.w * u * 0.35f, dp(4f), shadow)
             canvas.restore()
         }
 
-        canvas.save()
-        canvas.translate(px + jx, py + jy)
-        canvas.rotate(Math.toDegrees((tilt + spin).toDouble()).toFloat())
-        canvas.scale(sx * near, sy * near)
-        canvas.translate(-puppet.w / 2f, -puppet.h / 2f)
-        val headAt = puppet.pieces.getOrNull(headIdx)
-        val pin = 7f
-        brassEdge.strokeWidth = 2f
-        for (i in 0 until n) {
+        // Papercraft: every piece is a cardboard slab, drawn back to front through a 3D camera:
+        // its edge layers (far to near), then the art on the face nearest to you.
+        val seeFront = cos(Math.toRadians(yaw.toDouble())) >= 0
+        val tongueOut = lt in 0.2f..0.9f || (mood == Mood.EAT && sin(t * 16f) > 0.3f) || (mood == Mood.YAWN && t in 0.3f..1.2f)
+        val light = (0.7f + 0.3f * abs(cos(Math.toRadians(yaw.toDouble())).toFloat()) * cos(Math.toRadians(pitch.toDouble())).toFloat())
+        val artPaint = litPaint(light)
+        val camDist = dp(520f)
+        for (i in farToNear) {
             val p = puppet.pieces[i]
             val bmp = bitmaps[i] ?: continue
-            canvas.save()
-            if (p.parent == "head" && headAt != null) rotateAbout(canvas, headAt.px.toFloat(), headAt.py.toFloat(), ang[headIdx])
-            if (p.name != "body") rotateAbout(canvas, p.px.toFloat(), p.py.toFloat(), ang[i])
-            canvas.drawBitmap(bmp, p.left.toFloat(), p.top.toFloat(), bmpPaint)
-            if (p.name != "body") {                                     // the brass paper fastener
-                canvas.drawCircle(p.px.toFloat(), p.py.toFloat(), pin, brass)
-                canvas.drawCircle(p.px.toFloat(), p.py.toFloat(), pin, brassEdge)
-                canvas.drawCircle(p.px - 2f, p.py - 2f, 2.2f, brassShine)
+            // Seen from the other side the art is printed mirrored, and the stacking is mirrored too,
+            // so the head and front legs stay in front of the body whichever way they face.
+            val front = if (seeFront) p.depth else -p.depth - THICKNESS
+            val back = front + THICKNESS
+            for (k in 0..LAYERS) {
+                val nearFace = k == LAYERS
+                // from the far face towards the near one
+                val z = if (seeFront) back - (back - front) * k / LAYERS else front + (back - front) * k / LAYERS
+                canvas.save()
+                canvas.translate(px + jx, py + jy)
+                canvas.rotate(Math.toDegrees((tilt + spin).toDouble()).toFloat())
+                papercraftMatrix(m3, yaw, pitch, z * u * near, camDist)
+                canvas.concat(m3)
+                canvas.scale(abs(sx) * near, sy * near)
+                canvas.translate(-puppet.w / 2f, -puppet.h / 2f)
+                val headAt = puppet.pieces.getOrNull(headIdx)
+                if (p.parent == "head" && headAt != null) rotateAbout(canvas, headAt.px.toFloat(), headAt.py.toFloat(), ang[headIdx])
+                if (p.name != "body") rotateAbout(canvas, p.px.toFloat(), p.py.toFloat(), ang[i])
+                canvas.drawBitmap(bmp, p.left.toFloat(), p.top.toFloat(), if (nearFace) artPaint else edgePaints[k])
+                if (nearFace && p.name != "body") {                       // the brass paper fastener
+                    brassEdge.strokeWidth = 2f
+                    canvas.drawCircle(p.px.toFloat(), p.py.toFloat(), PIN, brass)
+                    canvas.drawCircle(p.px.toFloat(), p.py.toFloat(), PIN, brassEdge)
+                    canvas.drawCircle(p.px - 2f, p.py - 2f, 2.2f, brassShine)
+                }
+                if (nearFace && i == headIdx && tongueOut) {             // the tongue: licking the glass, eating, yawning
+                    val sweep = if (lt >= 0) sin((lt - 0.2f) * 28f) else 0f
+                    canvas.translate(puppet.mouthX, puppet.mouthY)
+                    canvas.rotate(-30f + sweep * 30f)                     // hangs forward, out of the mouth, and swipes
+                    val len = if (lt >= 0) 70f else 40f
+                    canvas.drawRoundRect(-16f, -6f, 16f, len, 16f, 16f, tongue)
+                    canvas.drawLine(0f, 4f, 0f, len - 15f, tongueLine)
+                }
+                canvas.restore()
             }
-            canvas.restore()
         }
-        val tongueOut = lt in 0.2f..0.9f || (mood == Mood.EAT && sin(t * 16f) > 0.3f) || (mood == Mood.YAWN && t in 0.3f..1.2f)
-        if (tongueOut) {                                               // the tongue, licking the glass / eating / yawning
-            val sweep = if (lt >= 0) sin((lt - 0.2f) * 28f) else 0f
-            canvas.save()
-            puppet.pieces.getOrNull(headIdx)?.let { rotateAbout(canvas, it.px.toFloat(), it.py.toFloat(), ang[headIdx]) }   // moves with the head
-            canvas.translate(puppet.mouthX, puppet.mouthY)
-            canvas.rotate(-30f + sweep * 30f)                         // hangs forward, out of the mouth, and swipes
-            val len = if (lt >= 0) 70f else 40f
-            canvas.drawRoundRect(-16f, -6f, 16f, len, 16f, 16f, tongue)
-            canvas.drawLine(0f, 4f, 0f, len - 15f, tongueLine)
-            canvas.restore()
-        }
-        canvas.restore()
 
         for (m in marks) drawMark(canvas, m, now)
         drawMood(canvas, now)
@@ -1019,10 +1096,33 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
     }
 
     private val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
+    private val m3 = Matrix()
+    /** Pieces from farthest to nearest (the same from either side, see onDraw). */
+    private val farToNear = (0 until n).sortedByDescending { puppet.pieces[it].depth }
+    /** Cardboard edge layers: darker the farther back they are. */
+    private val edgePaints = Array(LAYERS) { k ->
+        val f = 0.62f + 0.3f * k / LAYERS
+        Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            colorFilter = android.graphics.PorterDuffColorFilter(Color.rgb((176 * f).toInt(), (132 * f).toInt(), (80 * f).toInt()),
+                android.graphics.PorterDuff.Mode.SRC_IN)
+        }
+    }
+    /** The art, dimmer as it turns edge-on (cached in steps so no garbage each frame). */
+    private val litPaints = arrayOfNulls<Paint>(11)
+    private fun litPaint(light: Float): Paint {
+        val step = ((light.coerceIn(0.5f, 1f) - 0.5f) * 20).toInt().coerceIn(0, 10)
+        return litPaints[step] ?: Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            val b = 0.5f + step / 20f
+            colorFilter = android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setScale(b, b, b, 1f) })
+        }.also { litPaints[step] = it }
+    }
     private val bubble = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(255, 250, 220) }
     private val bubbleEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(60, 50, 30); style = Paint.Style.STROKE }
     private val bubbleText = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(40, 32, 20) }
     private var peekSaid = false
+    private var peekLayout: android.text.StaticLayout? = null
+    private var peekLayoutFor = ""
+    private val bubbleTail = android.graphics.Path()
 
     /** The head poking in from the edge, bobbing, with a speech bubble (a helpful paperclip, but a goat). */
     private fun drawPeek(c: Canvas, now: Long) {
@@ -1055,7 +1155,9 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         if (since < PEEK_DELAY + 300) return
         bubbleText.textSize = dp(13f)
         val bw = dp(190f).toInt()
-        val layout = android.text.StaticLayout.Builder.obtain(peekLine, 0, peekLine.length, bubbleText, bw - dp(20f).toInt()).build()
+        val layout = peekLayout?.takeIf { peekLayoutFor == peekLine }
+            ?: android.text.StaticLayout.Builder.obtain(peekLine, 0, peekLine.length, bubbleText, bw - dp(20f).toInt()).build()
+                .also { peekLayout = it; peekLayoutFor = peekLine }
         val bh = layout.height + dp(16f)
         var bx = hx + (if (hx > width / 2f) -bw - dp(54f) else dp(54f))
         var by = hy - bh - dp(30f)
@@ -1067,8 +1169,10 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         c.drawRoundRect(bx, by, bx + bw, by + bh, dp(12f), dp(12f), bubbleEdge)
         // a little tail pointing at the head
         val tx = (hx).coerceIn(bx + dp(16f), bx + bw - dp(16f)); val ty = by + bh
-        val tail = android.graphics.Path().apply { moveTo(tx - dp(8f), ty - 1); lineTo(tx + dp(8f), ty - 1); lineTo(hx.coerceIn(tx - dp(30f), tx + dp(30f)), ty + dp(14f)); close() }
-        c.drawPath(tail, bubble)
+        bubbleTail.reset()
+        bubbleTail.moveTo(tx - dp(8f), ty - 1); bubbleTail.lineTo(tx + dp(8f), ty - 1)
+        bubbleTail.lineTo(hx.coerceIn(tx - dp(30f), tx + dp(30f)), ty + dp(14f)); bubbleTail.close()
+        c.drawPath(bubbleTail, bubble)
         c.save(); c.translate(bx + dp(10f), by + dp(8f)); layout.draw(c); c.restore()
     }
     private val tongue = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(236, 120, 150) }

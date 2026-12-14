@@ -44,10 +44,15 @@ class PetWorld(private val ctx: Context) : SensorEventListener {
             else -> -ax to ay
         }
 
-        /** Lying flat, the tilt barely pulls: add a gentle pull to the bottom so they still settle on the "floor". */
+        /**
+         * Lying flat, the tilt barely pulls: lean it towards the bottom of the screen and keep it at least
+         * 5 m/s², so they still settle on the "floor" (whichever way the phone is slightly tipped).
+         */
         fun withFloor(gx: Float, gy: Float): Pair<Float, Float> {
-            val g = hypot(gx, gy)
-            return if (g >= 5f) gx to gy else gx to gy + (5f - g)
+            if (hypot(gx, gy) >= 5f) return gx to gy
+            val x = gx; val y = gy + 5f
+            val m = hypot(x, y).coerceAtLeast(0.001f)
+            return x / m * 5f to y / m * 5f
         }
     }
 
@@ -58,6 +63,9 @@ class PetWorld(private val ctx: Context) : SensorEventListener {
     var floaty = false
     val gx get() = rawGx * (if (floaty) FLOATY else 1f)
     val gy get() = rawGy * (if (floaty) FLOATY else 1f)
+    /** Which way is down at full strength, floaty or not (for standing, tilting and hopping). */
+    val downX get() = rawGx
+    val downY get() = rawGy
     /** The floor sits this far up from the bottom edge (Pet World's grass). */
     var floorInset = 0f
 
@@ -75,19 +83,31 @@ class PetWorld(private val ctx: Context) : SensorEventListener {
     private var lastShake = 0L
     private var shakes = 0
 
-    fun attach() {
-        if (listening++ > 0) return
-        val grav = sensors.getDefaultSensor(Sensor.TYPE_GRAVITY)
-        gravitySensor = grav != null
-        grav?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
-        sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+    private var paused = false
+    private var registered = false
+
+    /** A view that needs the sensors appeared / went away. */
+    fun attach() { listening++; update() }
+    fun detach() { listening = (listening - 1).coerceAtLeast(0); update() }
+
+    /** The app went to the background / came back: no sensors (or shake noises) in the background. */
+    fun pause() { paused = true; update() }
+    fun resume() { paused = false; update() }
+
+    private fun update() {
+        val want = listening > 0 && !paused
+        if (want == registered) return
+        registered = want
+        if (want) {
+            val grav = sensors.getDefaultSensor(Sensor.TYPE_GRAVITY)
+            gravitySensor = grav != null
+            grav?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+            sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+        } else sensors.unregisterListener(this)
     }
 
-    fun detach() {
-        if (--listening > 0) return
-        listening = 0
-        sensors.unregisterListener(this)
-    }
+    /** Tests: set which way is down directly (screen m/s²). */
+    internal fun setDownForTest(x: Float, y: Float) { rawGx = x; rawGy = y }
 
     /** Tests: pretend the screen is turned this way. */
     internal var rotationOverride: Int? = null

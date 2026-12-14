@@ -153,10 +153,10 @@ data class Profile(
             return mutableListOf(gaming, browsing, steamDeck(), secondScreen(), petPlayground())
         }
 
-        /** A PC window on the phone, e.g. a DS emulator's bottom screen; your controller plays. */
         /** Pet World: a grassy meadow with just the pets, to play with Stiffles and Larry. */
         fun petPlayground() = Profile("Pet World", keyboard = false, pets = true)
 
+        /** A PC window on the phone, e.g. a DS emulator's bottom screen; your controller plays. */
         fun secondScreen() = Profile("Second screen", keyboard = false, screen = true)
 
         /** Steam's own controls, as Steam-button chords on the (virtual) Xbox controller. */
@@ -316,6 +316,12 @@ class AppState(
                     o.optDouble("loveStiffles", 0.3).toFloat().coerceIn(0f, 1f), o.optDouble("loveLarry", 0.3).toFloat().coerceIn(0f, 1f),
                     o.optString("screenQuality", "balanced"), o.optBoolean("screenSmooth", false))
                     .also { st ->
+                        // 2.0 had one setting, "buddy" (0 none, 1 Stiffles, 2 Larry), shown on every layout: keep that choice.
+                        if (!o.has("petsEverywhere") && o.has("buddy")) {
+                            val b = o.optInt("buddy", BUDDY_NONE)
+                            st.petsEverywhere = b != BUDDY_NONE
+                            if (b == BUDDY_STIFFLES || b == BUDDY_LARRY) st.playPets = b
+                        }
                         // Layouts added in later versions show up once for people who already use the app.
                         if (st.starters < 2) { st.profiles.add(Profile.steamDeck()); st.starters = 2 }
                         if (st.starters < 3) {

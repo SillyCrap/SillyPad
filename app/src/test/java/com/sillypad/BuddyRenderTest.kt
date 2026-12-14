@@ -3,6 +3,7 @@ package com.sillypad
 import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.Looper
 import android.graphics.Color
 import android.os.SystemClock
 import android.view.MotionEvent
@@ -11,6 +12,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSystemClock
@@ -29,7 +31,7 @@ class BuddyRenderTest {
         val c = Canvas(bmp)
         val n = (seconds * 60).toInt()
         for (i in 0 until n) {
-            ShadowSystemClock.advanceBy(Duration.ofMillis(16))
+            ShadowSystemClock.advanceBy(Duration.ofMillis(16)); shadowOf(Looper.getMainLooper()).idle()
             c.drawColor(Color.rgb(30, 34, 44))
             b.draw(c)
             if (i % every == every - 1 || i == n - 1) {

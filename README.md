@@ -42,7 +42,8 @@ Get **SillyPad.apk** (phone) and, optionally, **SillyPadBridge.exe** (Windows) o
 ## New in 2.0: a real silly pad
 
 ### Pets: Stiffles the Goat and Larry the Llama (2.1: Pet World)
-Cardboard rag-doll pets with a little AI brain. Find them under **menu → Pets**.
+Cardboard rag-doll pets with a little AI brain, in 2.5D papercraft: every piece is a cardboard slab with depth, so they
+turn round in 3D (edge-on halfway) and twirl like tossed cards when you fling them. Find them under **menu → Pets**.
 - **Pet World** is a layout of its own: a grassy meadow with just the pets. Tap them, **stroke their heads** (they love it),
   poke their butts (they fart), **hold one to pick it up and fling it**, drop **treats** and throw a **ball**, and watch the
   two of them play, nuzzle, race for snacks and head-butt each other.

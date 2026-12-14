@@ -1053,12 +1053,12 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
 
     override fun onResume() {
         super.onResume()
-        if (ready) updateScreenLink()
+        if (ready) { updateScreenLink(); world.resume() }
     }
 
     override fun onPause() {
         super.onPause()
-        if (ready) screenLink?.stop()                 // no streaming in the background
+        if (ready) { screenLink?.stop(); world.pause() }      // no streaming, no sensors in the background
         if (ready && petViews.isNotEmpty()) { rememberPets(); state.save(this) }
     }
 

@@ -3,6 +3,7 @@ package com.sillypad
 import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.Looper
 import android.graphics.Color
 import android.os.SystemClock
 import android.view.MotionEvent
@@ -14,6 +15,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSystemClock
@@ -42,7 +44,7 @@ class PeekRenderTest {
         val bmp = Bitmap.createBitmap(1600, 720, Bitmap.Config.ARGB_8888); val c = Canvas(bmp)
         var n = 0
         fun run(seconds: Float, name: String) = repeat((seconds * 60).toInt()) { i ->
-            ShadowSystemClock.advanceBy(Duration.ofMillis(16))
+            ShadowSystemClock.advanceBy(Duration.ofMillis(16)); shadowOf(Looper.getMainLooper()).idle()
             c.drawColor(Color.rgb(30, 34, 44)); box.draw(c)
             if (save && i % 15 == 0) File(dir, "peek_%03d_$name.png".format(n++)).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 90, it) }
         }

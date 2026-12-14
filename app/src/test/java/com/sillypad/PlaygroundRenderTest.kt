@@ -3,6 +3,7 @@ package com.sillypad
 import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.Looper
 import android.graphics.Color
 import android.os.SystemClock
 import android.view.MotionEvent
@@ -13,6 +14,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSystemClock
@@ -42,7 +44,7 @@ class PlaygroundRenderTest {
         fun run(seconds: Float, name: String, every: Int = 6, each: (Int) -> Unit = {}) {
             repeat((seconds * 60).toInt()) { i ->
                 each(i)
-                ShadowSystemClock.advanceBy(Duration.ofMillis(16))
+                ShadowSystemClock.advanceBy(Duration.ofMillis(16)); shadowOf(Looper.getMainLooper()).idle()
                 c.drawColor(Color.rgb(36, 52, 40)); box.draw(c)
                 if (i % every == 0) File(dir, "play_%03d_$name.png".format(frame++)).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 90, it) }
             }

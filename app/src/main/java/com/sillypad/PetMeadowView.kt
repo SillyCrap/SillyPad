@@ -29,6 +29,7 @@ class PetMeadowView(ctx: Context, private val world: PetWorld, private val schem
     private val blade = Paint(Paint.ANTI_ALIAS_FLAG)
     private val flower = Paint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
+    private companion object { val PETALS = intArrayOf(0xFFFFE066.toInt(), 0xFFFF8FB1.toInt(), 0xFFFFFFFF.toInt()) }
     private var blades = FloatArray(0)            // x, height, lean, shade for each blade
     private var flowers = FloatArray(0)
 
@@ -81,7 +82,7 @@ class PetMeadowView(ctx: Context, private val world: PetWorld, private val schem
         }
         for (i in 0 until flowers.size / 3) {
             val x = flowers[i * 3]; val y = base - dp(6f) - flowers[i * 3 + 1] * dp(14f)
-            flower.color = listOf(0xFFFFE066.toInt(), 0xFFFF8FB1.toInt(), 0xFFFFFFFF.toInt())[flowers[i * 3 + 2].toInt()]
+            flower.color = PETALS[flowers[i * 3 + 2].toInt()]
             for (k in 0 until 5) {
                 val a = k * 1.2566f + t * 0.2f
                 c.drawCircle(x + kotlin.math.cos(a) * dp(3f), y + sin(a) * dp(3f), dp(2.2f), flower)

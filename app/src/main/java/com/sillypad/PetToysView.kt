@@ -65,8 +65,7 @@ class PetToysView(ctx: Context, private val world: PetWorld) : View(ctx) {
             c.drawText(t.look, 0f, t.r * 0.7f, paint)
             c.restore()
         }
-        if (world.toys.isNotEmpty() || held != null) postInvalidateOnAnimation()
-        else postDelayed({ invalidate() }, 250)
+        if (world.toys.isNotEmpty() || held != null) postInvalidateOnAnimation()   // idle when there are no toys
     }
 
     @SuppressLint("ClickableViewAccessibility")
