@@ -135,9 +135,10 @@ jobs:
           tar czf SillyPadBridge-SteamDeck.tar.gz SillyPadBridge-SteamDeck
       - name: SillyPad Handheld for the Steam Deck (as a controller for a PC)
         run: |
+          python3 -m pip install --quiet pillow
           python3 handheld/test_handheld.py
           mkdir -p SillyPadHandheld-SteamDeck
-          cp handheld/handheld_core.py handheld/sillypad_handheld.py handheld/install_steamdeck.sh SillyPadHandheld-SteamDeck/
+          cp handheld/handheld_core.py handheld/handheld_screen.py handheld/sillypad_handheld.py handheld/install_steamdeck.sh handheld/README.md SillyPadHandheld-SteamDeck/
           tar czf SillyPadHandheld-SteamDeck.tar.gz SillyPadHandheld-SteamDeck
       - uses: actions/upload-artifact@v4
         with:

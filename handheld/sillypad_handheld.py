@@ -25,6 +25,8 @@ from pygame._sdl2 import controller as sdlc
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import handheld_core as core  # noqa: E402
+import handheld_screen as hscreen  # noqa: E402
+import io  # noqa: E402
 
 PLAYER_COLORS = {1: (76, 175, 80), 2: (33, 150, 243), 3: (244, 67, 54), 4: (255, 193, 7)}
 BG, FG, DIM = (24, 20, 40), (240, 240, 250), (150, 150, 175)
@@ -82,6 +84,13 @@ class App:
         self.hold_off = False                     # View + Menu still held after stopping: don't quit too
         self.mdx = self.mdy = 0.0; self.mwheel = 0; self.mbuttons = 0     # the trackpad's mouse, since last frame
         self.mouse_speed = 1.5
+        # the second screen: a PC window on this display, touches as clicks there
+        self.scr = None                           # handheld_screen.ScreenClient while it's open
+        self.scr_mode = None                      # None, "pick" (choose a window) or "view"
+        self.windows, self.crop = [], "all"
+        self.jpeg = None; self.frame = None; self.scr_status = ""
+        self.buttons_hit = {}                     # touch buttons drawn this frame: name -> Rect
+        self.finger_down = False
 
     # --- the PC ---
     # Nothing is controlled until the user picks a PC and presses A: jumping on the Deck to play a game in
@@ -102,6 +111,7 @@ class App:
         self.link = core.Link(host, port, on_status=self.on_status, on_player=self.on_player, on_rumble=self.on_rumble).start()
 
     def stop_controlling(self):
+        self.close_screen()
         if self.link:
             self.link.send_mouse(0, force=True)
             self.link.stop()                       # the PC lets go of this player's buttons
@@ -147,6 +157,10 @@ class App:
                 return False
             # The Deck's right trackpad (Steam's "Gamepad with Mouse Trackpad" layout) moves a mouse here:
             # while controlling, it's the PC's mouse
+            if e.type in (pygame.FINGERDOWN, pygame.FINGERMOTION, pygame.FINGERUP):
+                self.on_finger(e); continue
+            if getattr(e, "touch", False):
+                continue                                                     # the touchscreen's pretend mouse: not the trackpad
             if e.type == pygame.MOUSEMOTION:
                 self.mdx += e.rel[0]; self.mdy += e.rel[1]
             elif e.type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP) and e.button in MOUSE_BITS:
@@ -196,12 +210,114 @@ class App:
         self.draw()
         return True
 
+    # --- the second screen ---
+    def open_screen(self):
+        if self.scr is None and self.link is not None:
+            self.scr = hscreen.ScreenClient(self.link.host, self.link.port, self.link.dev_id,
+                                            on_frame=self.on_jpeg, on_status=self.on_scr_status, on_list=self.on_windows).start()
+        self.scr_mode = "pick"
+        if self.scr:
+            self.scr.ask_list()
+
+    def close_screen(self):
+        if self.scr:
+            if self.finger_down:
+                self.scr.touch(hscreen.TOUCH_UP, 0.5, 0.5)
+            self.scr.stop()
+        self.scr = None; self.scr_mode = None; self.frame = None; self.jpeg = None; self.finger_down = False
+
+    def on_jpeg(self, b):
+        self.jpeg = b                                                        # the newest picture; drawn next frame
+
+    def on_scr_status(self, t):
+        self.scr_status = t
+
+    def on_windows(self, rows):
+        self.windows = rows
+
+    def picture_rect(self):
+        w, h = self.screen.get_size()
+        if self.frame is None:
+            return pygame.Rect(0, 0, w, h)
+        fw, fh = self.frame.get_size()
+        k = min(w / fw, h / fh)
+        pw, ph = int(fw * k), int(fh * k)
+        return pygame.Rect((w - pw) // 2, (h - ph) // 2, pw, ph)
+
+    def on_finger(self, e):
+        w, h = self.screen.get_size()
+        x, y = e.x * w, e.y * h
+        if e.type == pygame.FINGERDOWN:
+            for name, r in self.buttons_hit.items():
+                if r.collidepoint(x, y):
+                    self.tap(name); return
+        if self.scr_mode == "view" and self.scr:
+            r = self.picture_rect()
+            nx, ny = (x - r.x) / max(1, r.w), (y - r.y) / max(1, r.h)
+            if e.type == pygame.FINGERDOWN and 0 <= nx <= 1 and 0 <= ny <= 1:
+                self.finger_down = True; self.scr.touch(hscreen.TOUCH_DOWN, nx, ny)
+            elif e.type == pygame.FINGERMOTION and self.finger_down:
+                self.scr.touch(hscreen.TOUCH_MOVE, nx, ny)
+            elif e.type == pygame.FINGERUP and self.finger_down:
+                self.finger_down = False; self.scr.touch(hscreen.TOUCH_UP, nx, ny)
+
+    def tap(self, name):
+        if name == "screen":
+            self.open_screen()
+        elif name == "close":
+            self.close_screen()
+        elif name.startswith("crop:"):
+            self.crop = name[5:]
+        elif name.startswith("win:") and self.scr:
+            wid, title = name[4:].split("\t", 1)
+            self.scr.show(wid, title, crop=self.crop)
+            self.scr_mode = "view"
+
+    def button(self, name, label, rect, on=False):
+        pygame.draw.rect(self.screen, (110, 90, 190) if on else (60, 52, 100), rect, border_radius=16)
+        img = self.small.render(label, True, FG)
+        self.screen.blit(img, (rect.centerx - img.get_width() // 2, rect.centery - img.get_height() // 2))
+        self.buttons_hit[name] = rect
+
+    def draw_screen(self):
+        sc = self.screen; w, h = sc.get_size()
+        sc.fill((0, 0, 0) if self.scr_mode == "view" else BG)
+        if self.scr_mode == "view":
+            if self.jpeg is not None:
+                b, self.jpeg = self.jpeg, None
+                try:
+                    self.frame = pygame.image.load(io.BytesIO(b), "frame.jpg").convert()
+                except pygame.error:
+                    pass
+                if self.scr:
+                    self.scr.ack()                                           # shown: send the next one
+            if self.frame is not None:
+                r = self.picture_rect()
+                sc.blit(pygame.transform.scale(self.frame, (r.w, r.h)), r.topleft)      # crisp: pixel-art games stay sharp
+            else:
+                self.text(self.mid, self.scr_status or "Waiting for the picture…", h // 2, DIM)
+            self.button("close", "X", pygame.Rect(w - 74, 10, 64, 64))
+            return
+        self.text(self.mid, "Show a PC window", 30)
+        for i, c in enumerate(("all", "top", "bottom")):
+            self.button(f"crop:{c}", {"all": "Whole window", "top": "Top half", "bottom": "Bottom half"}[c],
+                        pygame.Rect(w // 2 - 330 + i * 225, 100, 210, 60), on=self.crop == c)
+        if not self.windows:
+            self.text(self.small, self.scr_status or "Asking the PC for its windows…", 220, DIM)
+        for i, (wid, title) in enumerate(self.windows[:7]):
+            self.button(f"win:{wid}\t{title}", title[:48], pygame.Rect(w // 2 - 360, 190 + i * 76, 720, 64))
+        self.button("close", "Back", pygame.Rect(20, 20, 120, 60))
+        self.text(self.small, "Tap a window to show it here; touching it clicks on the PC", h - 60, DIM)
+
     def text(self, font, t, y, col=FG):
         img = font.render(t, True, col)
         self.screen.blit(img, (self.screen.get_width() // 2 - img.get_width() // 2, y))
 
     def draw(self):
         sc = self.screen
+        self.buttons_hit = {}
+        if self.scr_mode is not None:
+            self.draw_screen(); pygame.display.flip(); return
         sc.fill(BG)
         w, h = sc.get_size()
         self.text(self.mid, "SillyPad Handheld", 40)
@@ -217,6 +333,8 @@ class App:
                 self.text(self.mid, "4 players already: no controller slot", h // 2)
             self.text(self.small, self.status, h - 120, DIM)
             self.text(self.small, "Hold View + Menu to stop controlling", h - 70, DIM)
+            if self.connected:
+                self.button("screen", "PC screen", pygame.Rect(w - 230, h - 100, 200, 70))
         else:
             self.text(self.mid, "Not controlling the PC", 130, DIM)
             if not self.bridges:

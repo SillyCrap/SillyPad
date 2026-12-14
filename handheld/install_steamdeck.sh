@@ -7,7 +7,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 DEST="$HOME/SillyPadHandheld"
 echo "Installing SillyPad Handheld to $DEST ..."
 mkdir -p "$DEST"
-cp "$HERE/handheld_core.py" "$HERE/sillypad_handheld.py" "$DEST/"
+cp "$HERE/handheld_core.py" "$HERE/handheld_screen.py" "$HERE/sillypad_handheld.py" "$DEST/"
 
 # its own little Python with pygame (SteamOS's system files stay untouched)
 if ! python3 -m venv "$DEST/venv" 2>/dev/null; then

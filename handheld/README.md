@@ -26,9 +26,15 @@ Run `SillyPadHandheld.exe`.
 - **Hold View + Menu** (1.5 s) to stop controlling and go back to the menu. Hold them again in the menu to quit.
 - **Player order**: on the PC, the SillyPad Bridge tray menu → *Player order* → *Make player N*.
 
+## Second screen
+While controlling, tap **PC screen** on the touchscreen, choose **Whole window / Top half / Bottom half**
+(the bottom half is a DS emulator's touch screen) and tap a window: it fills the handheld's display, and
+touching it clicks and drags there on the PC. The controls keep working as the controller meanwhile.
+Tap **X** to close it.
+
 ## Coming next
-The gyro as the PC's mouse, and the PC's second screen on the handheld's display.
+The gyro as the PC's mouse.
 
 ## For developers
-`handheld_core.py` is the protocol (no pygame, tested by `test_handheld.py` against the real bridge);
-`sillypad_handheld.py` is the screen and the controller (pygame / SDL).
+`handheld_core.py` (controller) and `handheld_screen.py` (second screen) are the protocol (no pygame,
+tested by `test_handheld.py` against the real bridge); `sillypad_handheld.py` is the app (pygame / SDL).

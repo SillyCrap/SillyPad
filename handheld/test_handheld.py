@@ -115,6 +115,56 @@ def test_a_deck_and_a_phone_are_players_1_and_2_and_can_swap():
         srv.stop()
 
 
+def test_second_screen_shows_a_window_and_touches_click_there():
+    import io
+    import handheld_screen as hs
+    import sillypad_screen as sc
+    from PIL import Image, ImageDraw
+    touches = []
+
+    class Fake:                                                     # a fake PC with an emulator window
+        def windows(self):
+            return [("7", "melonDS 1.0"), ("8", "Notepad")]
+        def rect(self, wid):
+            return (100, 50, 356, 434) if wid == "7" else None
+        def grab(self, rect):
+            img = Image.new("RGB", (rect[2] - rect[0], rect[3] - rect[1]), (0, 0, 255) if rect[1] > 50 else (255, 0, 0))
+            ImageDraw.Draw(img).rectangle([0, 0, 20, 20], fill=(255, 255, 255))
+            return img
+        def touch(self, action, x, y):
+            touches.append((action, x, y))
+
+    trust = n.TrustStore(os.path.join(tempfile.mkdtemp(), "t.json"))
+    trust.trust("deckscreen", "Deck")
+    srv = n.NetServer("TestPC", trust, lambda *a: None, lambda *a: True, log=lambda *a: None, port=0, host="127.0.0.1",
+                      on_screen=sc.screen_handler(Fake, log=lambda *a: None)).start()
+    try:
+        frames, lists = [], []
+        cl = hs.ScreenClient("127.0.0.1", srv.port, "deckscreen", on_frame=frames.append, on_list=lists.append).start()
+        assert wait_for(lambda: lists and ("7", "melonDS 1.0") in lists[-1]), lists
+        cl.show("7", "melonDS 1.0", crop="bottom")                      # the DS bottom screen
+        assert wait_for(lambda: len(frames) >= 1)
+        img = Image.open(io.BytesIO(frames[-1])).convert("RGB")
+        assert abs(img.size[0] / img.size[1] - 256 / 192) < 0.05, img.size                         # the bottom half's shape
+        assert img.getpixel((img.size[0] // 2, img.size[1] // 2))[2] > 200                       # blue: the bottom half
+        for _ in range(3):
+            cl.ack()                                                    # shown: keep them coming
+        n_before = len(frames)
+        assert wait_for(lambda: len(frames) > n_before)
+        cl.touch(hs.TOUCH_DOWN, 0.5, 0.5); cl.touch(hs.TOUCH_UP, 0.5, 0.5)
+        assert wait_for(lambda: len(touches) >= 2)
+        a, x, y = touches[0]
+        assert a == hs.TOUCH_DOWN and abs(x - 228) <= 2 and abs(y - 338) <= 2, touches   # middle of the bottom half, on the PC
+        cl.stop()
+        # a handheld the PC hasn't allowed can't see its screen
+        denied = []
+        stranger = hs.ScreenClient("127.0.0.1", srv.port, "nobody", on_status=denied.append).start()
+        assert wait_for(lambda: denied, timeout=5)
+        stranger.stop()
+    finally:
+        srv.stop()
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
