@@ -62,6 +62,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     private val world by lazy { PetWorld(this) }
     private var toys: PetToysView? = null
     private var meadow: PetMeadowView? = null
+    private var pets3d: Pet3DView? = null
     private fun pets(): Collection<BuddyView> = petViews.values
     /** Second screen: the PC window shown in the middle (layouts with "Second screen" on). */
     private var screenView: ScreenView? = null
@@ -524,6 +525,10 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             attachPets(state.profile); effects?.bringToFront()
             pets().forEach { b -> b.post { b.showOff() } }
         }
+        toggle(pc, "3D pets in Pet World", "Off: the cardboard cut-outs", state.pets3d) { v ->
+            state.pets3d = v; save()
+            if (state.profile.pets) { attachPets(state.profile); effects?.bringToFront() }
+        }
         toggle(pc, "Floaty gravity", "They drift and bob about like they're on the moon", state.floatGravity) { v ->
             state.floatGravity = v; save(); world.floaty = v
             if (!v) pets().forEach { it.activity() }
@@ -977,10 +982,17 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         toys = if (p.pets) PetToysView(this, world).also { root.addView(it, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) } else null
         if (!p.pets) world.toys.clear()
         buddyVoice.enabled = state.buddySounds; buddyVoice.volume = state.buddyVolume
+        // Pet World in 3D: one see-through 3D layer draws the pets; the pet views keep the physics and glyphs.
+        pets3d?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        val use3d = p.pets && state.pets3d && Pet3DView.available()
+        pets3d = if (use3d) runCatching { Pet3DView(this, world) }.getOrNull()?.also {
+            root.addView(it, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        } else null
         for (who in want) {
             val b = petViews[who] ?: BuddyView(this, who, buddyVoice, state.buddyLove(who), world).also { petViews[who] = it }
             (b.parent as? ViewGroup)?.removeView(b)
             b.sizeScale = state.buddySize * (if (p.pets) 1.6f else 1f)
+            b.render3d = pets3d != null
             root.addView(b, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         }
     }
@@ -1011,6 +1023,13 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             addView(chip("⚽ Ball") { toys?.throwBall() }, lp())
             addView(toggleChip("Stiffles", BUDDY_STIFFLES), lp())
             addView(toggleChip("Larry", BUDDY_LARRY), lp())
+            addView(chip("3D", state.pets3d) { v ->
+                if (!state.pets3d && !Pet3DView.available()) {
+                    Toast.makeText(this@MainActivity, "This phone can't show 3D pets", Toast.LENGTH_SHORT).show(); return@chip
+                }
+                state.pets3d = !state.pets3d; save(); v.isSelected = state.pets3d
+                attachPets(state.profile); effects?.bringToFront()
+            }.apply { tag = "toggle"; isSelected = state.pets3d }, lp())
             addView(chip("Floaty", state.floatGravity) { v ->
                 state.floatGravity = !state.floatGravity; save(); world.floaty = state.floatGravity; v.isSelected = state.floatGravity
             }.apply { tag = "toggle"; isSelected = state.floatGravity }, lp())

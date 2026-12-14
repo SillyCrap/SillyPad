@@ -30,6 +30,8 @@ android {
         targetSdk = 36       // Google Play requires Android 16 (API 36) for new apps and updates
         versionCode = 10
         versionName = "2.1.1"
+        // Phones are ARM; x86_64 is only for emulators. (Keeps the 3D engine's native code smaller.)
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
     signingConfigs {
         if (keystoreProps.isNotEmpty()) create("release") {
@@ -58,4 +60,7 @@ dependencies {
     // QR codes for sharing layouts: zxing core makes them, zxing-android-embedded scans them.
     implementation("com.google.zxing:core:3.5.3")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    // 3D pets in Pet World: Google's Filament renderer and its glTF loader (animated models)
+    implementation("com.google.android.filament:filament-android:1.75.1")
+    implementation("com.google.android.filament:gltfio-android:1.75.1")
 }

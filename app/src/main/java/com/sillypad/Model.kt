@@ -267,6 +267,7 @@ class AppState(
     var petsEverywhere: Boolean = false,     // the pets also hang out on the other layouts
     var playPets: Int = PETS_BOTH,           // which pets: 1 Stiffles, 2 Larry, 3 both
     var floatGravity: Boolean = false,       // floaty, moon-like gravity for the pets
+    var pets3d: Boolean = true,              // Pet World draws the pets in 3D (falls back to 2D if the phone can't)
     var buddySounds: Boolean = true,         // the companion makes noises
     var buddySize: Float = 1f,               // companion size multiplier
     var buddyVolume: Float = 0.7f,
@@ -309,7 +310,7 @@ class AppState(
                     o.optInt("animations", 2).coerceIn(0, 2), o.optDouble("glowStrength", 1.0).toFloat().coerceIn(0.2f, 2f),
                     o.optBoolean("splitScreen", true),
                     o.optBoolean("petsEverywhere", false), o.optInt("playPets", PETS_BOTH).coerceIn(1, 3),
-                    o.optBoolean("floatGravity", false),
+                    o.optBoolean("floatGravity", false), o.optBoolean("pets3d", true),
                     o.optBoolean("buddySounds", true),
                     o.optDouble("buddySize", 1.0).toFloat().coerceIn(0.5f, 2f),
                     o.optDouble("buddyVolume", 0.7).toFloat().coerceIn(0f, 1f),
@@ -351,7 +352,7 @@ class AppState(
             .put("stickSpeed", stickSpeed.toDouble()).put("bubbleScale", bubbleScale.toDouble())
             .put("setupOffered", setupOffered).put("menuDiscovered", menuDiscovered)
             .put("bassMode", bassMode).put("bassSensitivity", bassSensitivity.toDouble()).put("animations", animations).put("glowStrength", glowStrength.toDouble()).put("splitScreen", splitScreen)
-            .put("petsEverywhere", petsEverywhere).put("playPets", playPets).put("floatGravity", floatGravity).put("buddySounds", buddySounds).put("buddySize", buddySize.toDouble()).put("buddyVolume", buddyVolume.toDouble())
+            .put("petsEverywhere", petsEverywhere).put("playPets", playPets).put("floatGravity", floatGravity).put("pets3d", pets3d).put("buddySounds", buddySounds).put("buddySize", buddySize.toDouble()).put("buddyVolume", buddyVolume.toDouble())
             .put("loveStiffles", loveStiffles.toDouble()).put("loveLarry", loveLarry.toDouble()).put("screenQuality", screenQuality).put("screenSmooth", screenSmooth)
             .put("profiles", JSONArray().apply { profiles.forEach { put(it.toJson()) } })
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, o.toString()).apply()

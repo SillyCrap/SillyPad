@@ -781,6 +781,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         // Pieces: springy joints pushed around by the body's acceleration (things lag and flop),
         // plus whatever the mood wants them to do.
         val ax = (vx - prevVx) / dt; val ay = (vy - prevVy) / dt
+        accelX = ax; accelY = ay
         val bodyAng = tilt + spin
         val c = cos(-bodyAng); val s = sin(-bodyAng)
         val fxW = (gx * k - ax) / unit; val fyW = (gy * k - ay) / unit
@@ -873,6 +874,38 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         peekLine = peekLines.random()
         vx = 0f; vy = 0f
     }
+
+    // ---- for the 3D view (Pet3DView), which draws this pet as a 3D model instead of cardboard
+    /** Drawn by Pet3DView: this view then only draws the shadow, marks and mood glyphs. */
+    var render3d = false
+    /** Which 3D animation fits what they're doing right now. */
+    val anim3d: String get() = when {
+        grabbed -> "held"
+        mood == Mood.SLEEP -> "sleep"
+        mood == Mood.EAT -> "eat"
+        mood == Mood.SCRATCH -> "scratch"
+        mood == Mood.STARTLED || mood == Mood.FART -> "startled"
+        mood == Mood.LAUGH -> "laugh"
+        mood == Mood.DIZZY -> "dizzy"
+        mood == Mood.ZOOMIES || mood == Mood.CHARGE -> "run"
+        mood == Mood.HAPPY || mood == Mood.CHEER || mood == Mood.ENJOY || mood == Mood.DANCE -> "happy"
+        !onGround -> "hop"
+        abs(vx) > dp(420f) -> "run"
+        abs(vx) > dp(40f) -> "walk"
+        else -> "idle"
+    }
+    /** Turn (degrees; ~16 facing right, ~164 facing left), tip toward / away, and roll in the screen's plane. */
+    val turnDeg get() = yaw
+    val tipDeg get() = pitch - BASE_PITCH
+    val rollDeg get() = Math.toDegrees((tilt + spin).toDouble()).toFloat()
+    /** Height of the character on screen, in pixels. */
+    val heightPx get() = puppet.h * unit
+    /** Body acceleration (screen px/s²), for the swinging parts. */
+    var accelX = 0f; private set
+    var accelY = 0f; private set
+    val speed get() = hypot(vx, vy)
+    val squashAmount get() = squash
+    val shown get() = placed && !away
 
     /** Tests: picked up / standing on the floor. */
     internal val isHeld get() = grabbed
@@ -1050,7 +1083,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         val light = (0.7f + 0.3f * abs(cos(Math.toRadians(yaw.toDouble())).toFloat()) * cos(Math.toRadians(pitch.toDouble())).toFloat())
         val artPaint = litPaint(light)
         val camDist = dp(520f)
-        for (i in farToNear) {
+        for (i in if (render3d) emptyList() else farToNear) {
             val p = puppet.pieces[i]
             val bmp = bitmaps[i] ?: continue
             // Seen from the other side the art is printed mirrored, and the stacking is mirrored too,
