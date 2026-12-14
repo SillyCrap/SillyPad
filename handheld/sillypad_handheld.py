@@ -13,6 +13,12 @@ import os
 import sys
 import time
 
+# Steam Deck: in Game Mode Steam hands games the Deck's controls as one standard gamepad (Steam Input).
+# SDL could also open the raw Deck controller itself, giving two of everything: use only Steam's.
+os.environ.setdefault("SDL_JOYSTICK_HIDAPI_STEAMDECK", "0")
+os.environ.setdefault("SDL_JOYSTICK_HIDAPI_STEAM", "0")
+os.environ.setdefault("SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS", "0")      # stay up when Steam's overlay opens
+
 import pygame
 from pygame._sdl2 import controller as sdlc
 
