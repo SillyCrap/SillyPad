@@ -19,6 +19,20 @@ class BuddySynthTest {
         }
     }
 
+    /** How bright a sound is: high-frequency energy (differences between samples) against its total energy. */
+    private fun brightness(pcm: ShortArray): Double {
+        var d = 0.0; var e = 0.0
+        for (i in 1 until pcm.size) { val x = pcm[i].toDouble(); val dx = x - pcm[i - 1]; d += dx * dx; e += x * x }
+        return d / e.coerceAtLeast(1.0)
+    }
+
+    @Test fun aGoatAndALlamaSoundDifferent() {
+        for (s in listOf(BuddySound.TAP, BuddySound.HAPPY, BuddySound.HELLO, BuddySound.SAD)) {
+            val goat = brightness(BuddySynth.make(BUDDY_STIFFLES, s)); val llama = brightness(BuddySynth.make(BUDDY_LARRY, s))
+            assertTrue("$s: Stiffles' nasal bleat should be brighter than Larry's hum ($goat vs $llama)", goat > llama * 1.5)
+        }
+    }
+
     private fun wav(f: File, pcm: ShortArray) = RandomAccessFile(f, "rw").use { r ->
         r.setLength(0)
         fun i32(v: Int) = r.write(byteArrayOf(v.toByte(), (v shr 8).toByte(), (v shr 16).toByte(), (v shr 24).toByte()))

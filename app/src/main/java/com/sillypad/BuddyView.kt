@@ -710,23 +710,48 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
     }
 
     /** The game rumbled: a sudden jolt startles them; a long, strong rumble makes them laugh. */
+    /**
+     * A game rumbled. They shiver along with it (harder the stronger it is), big pulses bounce them off the
+     * ground with a "BZZT!", and they react in character: Stiffles (jumpy) screams and leaps, then cracks up if it
+     * keeps going; Larry (cool) gives a grumpy "hmph" and stands his ground, and on a long rumble rides it like a dance.
+     */
     fun rumble(big: Float, small: Float) {
         if (away) return                                          // off screen: can't see or hear it
         val level = max(big, small)
         val now = SystemClock.uptimeMillis()
+        rumbleLevel = level; rumbleAt = now
+        if (level > 0.15f && lastRumble <= 0.12f) { rumbleSince = now; laughedThisRumble = false; rodeThisRumble = false }
         if (level > 0.35f && lastRumble <= 0.15f) {
-            rumbleSince = now; laughedThisRumble = false
             activity(); brain.on(BuddyEvent.RUMBLE)
-            if (!brain.startles(level)) { kickAll(4f * level); lastRumble = level; return }   // Larry barely flinches
-            setMood(Mood.STARTLED, 800); hop(dp(260f) * level); kickAll(10f * level)
-            say(BuddySound.STARTLED)
-        } else if (level > 0.35f && !laughedThisRumble && now - rumbleSince > 900) {
-            laughedThisRumble = true
+            if (!brain.startles(level)) {                                          // Larry: not impressed
+                kickAll(4f * level)
+                if (mood == Mood.IDLE || mood == Mood.LOOK) { setMood(Mood.SULK, 900); say(BuddySound.HMPH, force = true) }
+            } else {
+                setMood(Mood.STARTLED, 800); hop(dp(260f) * level); kickAll(10f * level)
+                say(BuddySound.STARTLED)
+            }
+        } else if (level > 0.35f && now - rumbleSince > 900 && !laughedThisRumble && brain.startles(level)) {
+            laughedThisRumble = true                                               // Stiffles: ...it tickles
             setMood(Mood.LAUGH, 1500); say(BuddySound.LAUGH, force = true)
+        } else if (level > 0.3f && now - rumbleSince > 2000 && !rodeThisRumble && !brain.startles(level) && onGround) {
+            rodeThisRumble = true                                                  // Larry: rides it
+            setMood(Mood.DANCE, 2200); say(BuddySound.HAPPY)
+        }
+        // big pulses bounce them off the ground
+        if (level > 0.6f && onGround && !grabbed && now - lastRumbleBounce > 420 && mood != Mood.SLEEP) {
+            lastRumbleBounce = now
+            hop(dp(170f) * level * (if (brain.startles(level)) 1.2f else 0.7f)); squash = 0.15f; dust(2, 0f, 1.3f, 0.8f)
+            if (Math.random() < 0.3) { val (fx0, fy0) = feet(); fx(FxKind.WORD, fx0, fy0 - radius * 1.2f, 0f, -dp(40f), 600L, dp(15f), (rnd() - 0.5f) * 20f, "BZZT!", Color.rgb(255, 230, 90)) }
         }
         if (level > 0.2f) kickAll(3f * level)
         lastRumble = level
     }
+    private var rumbleLevel = 0f; private var lastRumbleBounce = 0L; private var rodeThisRumble = false
+    private var rumbleAt = 0L
+    private fun lastRumbleAt() = rumbleAt
+    /** The rumble shiver, in px (2D draws it; 3D moves the model by it). */
+    var shakeX = 0f; private set
+    var shakeY = 0f; private set
 
     /** Bass from the PC: they bob along, and hop on big hits. */
     fun bass(level: Float) {
@@ -1367,6 +1392,9 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         playWithToys(now, dt)
         stepGlobs(now, dt)
         stepFx(now, dt)
+        if (now - lastRumbleAt() > 600) rumbleLevel *= exp(-6f * dt)               // no news from the game: settle
+        val sh = if (rumbleLevel > 0.06f && mood != Mood.SLEEP) dp(3.5f) * rumbleLevel * sizeScale else 0f
+        shakeX = (rnd() - 0.5f) * 2f * sh; shakeY = (rnd() - 0.5f) * sh
         stepPower(now, dt)
 
         // Face the way they're moving; stand with feet towards "down".
@@ -1789,7 +1817,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         val stretch = if (mood == Mood.STRETCH) 0.14f * sin(PI.toFloat() * min(1f, t / 1.9f)) else 0f
         val sx = u * (1 + squash * 0.6f + bassLevel * 0.06f + stretch)
         val sy = u * (1 - squash + breathe + bassLevel * 0.06f - stretch * 0.8f)
-        var jx = 0f; var jy = 0f
+        var jx = shakeX; var jy = shakeY
         if (mood == Mood.STARTLED && now - moodStart < 500) { jx = (Math.random().toFloat() - 0.5f) * dp(6f); jy = (Math.random().toFloat() - 0.5f) * dp(6f) }
         if (mood == Mood.LAUGH) jy = sin(now / 40f) * dp(2.5f)
         if (mood == Mood.CHARGE && now - moodStart < 350) jx = (Math.random().toFloat() - 0.5f) * dp(4f)   // pawing the ground

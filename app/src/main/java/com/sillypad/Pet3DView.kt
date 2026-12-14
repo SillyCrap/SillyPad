@@ -474,7 +474,7 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         // the pivot: the body's centre, 40% of the height above the feet (as the cardboard pets stand)
         val pivotY = md.centre[1] - md.half[1] + 0.4f * modelH
         Matrix.setIdentityM(m, 0)
-        Matrix.translateM(m, 0, pet.px, h - pet.py, depth)
+        Matrix.translateM(m, 0, pet.px + pet.shakeX, h - pet.py - pet.shakeY, depth)     // + the rumble shiver
         Matrix.rotateM(m, 0, -pet.rollDeg3d, 0f, 0f, 1f)                 // no cartoon tumbling in 3D: they stand the way down is
         Matrix.rotateM(m, 0, 12f - pet.tipDeg, 1f, 0f, 0f)        // seen from a little above
         Matrix.rotateM(m, 0, 90f - pet.turnDeg, 0f, 1f, 0f)       // head to the right at turn 0; a three-quarter view

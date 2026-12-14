@@ -56,18 +56,20 @@ object BuddySynth {
      */
     private fun voice(out: DoubleArray, start: Int, dur: Double, rng: Rng, formants: List<Formant>,
                       pitch: (Double) -> Double, amp: (Double) -> Double,
-                      wobbleHz: Double = 0.0, wobble: Double = 0.0, breath: Double = 0.05) {
+                      wobbleHz: Double = 0.0, wobble: Double = 0.0, breath: Double = 0.05, rasp: Double = 0.0) {
         val n = (dur * RATE).toInt()
         val filters = formants.map { BandPass(it.f, it.bw) to it.gain }
         var phase = 0.0
         var jitter = 0.0
+        var shimmer = 1.0
         for (i in 0 until n) {
             val t = i.toDouble() / RATE
             val wob = if (wobble > 0) 0.5 + 0.5 * sin(2 * PI * wobbleHz * t) else 1.0
             jitter += (rng.bi() * 0.02 - jitter) * 0.05                       // a slightly unsteady voice
             val f0 = pitch(t) * (1 + jitter + (if (wobble > 0) 0.05 * (wob - 0.5) else 0.0))
-            phase += f0 / RATE; if (phase >= 1) phase -= 1
-            val src = (2 * phase - 1) * (1 - breath) + rng.bi() * breath
+            phase += f0 / RATE
+            if (phase >= 1) { phase -= 1; if (rasp > 0) shimmer = 1 - rasp * rng.next() }   // every pulse a bit different
+            val src = ((2 * phase - 1) * (1 - breath) + rng.bi() * breath) * shimmer
             var y = 0.0
             for ((bp, g) in filters) y += bp.run(src) * g
             val a = amp(t) * (if (wobble > 0) 1 - wobble + wobble * wob else 1.0)
@@ -93,6 +95,12 @@ object BuddySynth {
     private val MM = listOf(Formant(280.0, 70.0, 1.0), Formant(1100.0, 220.0, 0.25), Formant(2300.0, 300.0, 0.08))
     private val OO = listOf(Formant(330.0, 90.0, 1.0), Formant(800.0, 140.0, 0.5), Formant(2300.0, 300.0, 0.12))
 
+    /** A goat's mouth: the same vowel, brighter and through the nose (that nasal "meh"). */
+    private fun goaty(shape: List<Formant>) = shape.map { Formant(it.f * 1.15, it.bw * 1.2, it.gain) } +
+        listOf(Formant(3300.0, 400.0, 0.35), Formant(260.0, 60.0, 0.25))
+    /** A llama's hum: mostly through the nose with the mouth shut, soft and round. */
+    private val HUM = listOf(Formant(240.0, 55.0, 1.0), Formant(950.0, 180.0, 0.3), Formant(2200.0, 300.0, 0.05))
+
     /** [who] is BUDDY_STIFFLES or BUDDY_LARRY; [variant] changes the pitch a little so repeats don't sound canned. */
     fun make(who: Int, what: BuddySound, variant: Int = 0): ShortArray {
         val goat = who != BUDDY_LARRY
@@ -101,17 +109,36 @@ object BuddySynth {
         val len = when (what) { BuddySound.SNORE -> 1.6; BuddySound.LAUGH -> 1.0; BuddySound.DIZZY -> 0.9; BuddySound.SLURP -> 1.1; else -> 0.8 }
         val out = DoubleArray((len * RATE).toInt())
 
+        // Stiffles: a raspy, nasal, shaking goat "meh-eh-eh" (the shake is what makes a bleat a bleat).
+        // Larry: a soft llama hum, mouth shut unless he means it, with a slow wobble and some breath.
         fun bleat(at: Double, dur: Double, from: Double, to: Double, shape: List<Formant> = EH, wobHz: Double = 9.0, loud: Double = 1.0) {
             val e = env(dur, 0.02, dur * 0.3)
-            if (goat) voice(out, (at * RATE).toInt(), dur, rng, shape, glide(from * p, to * p, dur), { t -> e(t) * loud }, wobHz, 0.75, 0.08)
-            else voice(out, (at * RATE).toInt(), dur, rng, shape, glide(from * p, to * p, dur), { t -> e(t) * loud }, 5.0, 0.15, 0.04)
+            if (goat) voice(out, (at * RATE).toInt(), dur, rng, goaty(shape), glide(from * p, to * p, dur), { t -> e(t) * loud },
+                maxOf(wobHz, 11.0), 0.85, 0.12, rasp = 0.45)
+            else {
+                val mouth = if (shape === AH) AH else HUM                       // he only opens up to cheer or yelp
+                val ee = env(dur, 0.05, dur * 0.4)
+                voice(out, (at * RATE).toInt(), dur, rng, mouth, { t -> glide(from * p, to * p, dur)(t) * (1 + 0.03 * sin(2 * PI * 5 * t)) },
+                    { t -> ee(t) * loud }, 5.0, 0.18, 0.07, rasp = 0.04)
+            }
+        }
+        /** Larry's tongue cluck: a wet little click (llamas cluck to say hello and when they're pleased). */
+        fun cluck(at: Double, loud: Double = 1.0) {
+            val k0 = (at * RATE).toInt(); val bp = BandPass(1900.0, 900.0); val lo = BandPass(700.0, 300.0)
+            for (i in 0 until (0.05 * RATE).toInt()) if (k0 + i < out.size) {
+                val t = i.toDouble() / RATE
+                val burst = if (i < 40) rng.bi() * (1 - i / 40.0) * 3.0 else 0.0
+                out[k0 + i] += (bp.run(burst) * 1.6 + lo.run(burst) * 0.8) * exp(-t * 60) * loud
+            }
         }
 
         when (what) {
-            BuddySound.TAP -> if (goat) bleat(0.0, 0.28, 520.0, 470.0) else bleat(0.0, 0.3, 240.0, 260.0, MM)
-            BuddySound.HAPPY -> if (goat) bleat(0.0, 0.6, 430.0, 400.0) else bleat(0.0, 0.65, 220.0, 250.0, MM)
+            BuddySound.TAP -> if (goat) bleat(0.0, 0.28, 520.0, 470.0) else { cluck(0.0); bleat(0.06, 0.28, 220.0, 265.0, MM) }  // "hm?"
+            BuddySound.HAPPY -> if (goat) bleat(0.0, 0.62, 440.0, 400.0) else {                // "hmm-mm" up and down, then a cluck
+                bleat(0.0, 0.32, 210.0, 270.0, MM); bleat(0.3, 0.32, 265.0, 215.0, MM, loud = 0.9); cluck(0.66, 0.8)
+            }
             BuddySound.CHEER -> if (goat) bleat(0.0, 0.7, 420.0, 680.0, AH, 11.0) else {
-                bleat(0.0, 0.25, 230.0, 300.0, MM); bleat(0.28, 0.45, 300.0, 480.0, AH)
+                cluck(0.0); cluck(0.09); bleat(0.18, 0.2, 240.0, 300.0, MM); bleat(0.36, 0.42, 300.0, 470.0, AH)
             }
             BuddySound.SAD -> if (goat) bleat(0.0, 0.75, 460.0, 300.0, EH, 6.0) else bleat(0.0, 0.75, 260.0, 170.0, OO)
             BuddySound.STARTLED -> if (goat) {
@@ -125,7 +152,8 @@ object BuddySynth {
             BuddySound.LAUGH -> for (i in 0 until 6) {
                 val at = i * 0.15
                 val f = (if (goat) 560.0 else 300.0) - i * (if (goat) 25.0 else 15.0)
-                if (goat) bleat(at, 0.1, f, f * 0.9, EH, 22.0) else bleat(at, 0.1, f, f * 0.92, if (i % 2 == 0) AH else MM)
+                if (goat) bleat(at, 0.1, f, f * 0.9, EH, 22.0)
+                else if (i % 2 == 0) cluck(at, 0.9) else bleat(at, 0.11, f, f * 0.9, MM)       // cluck-hm, cluck-hm: a llama chuckle
             }
             BuddySound.BONK -> {
                 // a cartoon thud (sinking sine), then a short "oof"
@@ -255,7 +283,7 @@ object BuddySynth {
             } else { bleat(0.0, 0.15, 260.0, 290.0, MM, 6.0, 0.8); bleat(0.18, 0.32, 360.0, 420.0, AH, 6.0, 1.0) }
             BuddySound.HELLO -> if (goat) {                                   // a bright rising "meh-heh?"
                 bleat(0.0, 0.2, 420.0, 470.0, EH, 9.0, 0.8); bleat(0.24, 0.32, 480.0, 600.0, EH, 10.0, 0.9)
-            } else { bleat(0.0, 0.2, 230.0, 250.0, MM, 5.0, 0.8); bleat(0.22, 0.35, 260.0, 330.0, OO, 5.0, 0.9) }
+            } else { cluck(0.0); cluck(0.1, 0.8); bleat(0.2, 0.4, 230.0, 320.0, MM, 5.0, 0.9) }
             BuddySound.EW -> {                                                // a disgusted, sinking "eeugh" with a sputter
                 voice(out, 0, 0.55, rng, EH, glide((if (goat) 520.0 else 280.0) * p, (if (goat) 300.0 else 170.0) * p, 0.55),
                     env(0.55, 0.02, 0.2), 20.0, 0.5, 0.25)
@@ -288,7 +316,7 @@ object BuddySynth {
             BuddySound.YIPPEE -> if (goat) {                                  // "meh-eh-EHHH!" rising with joy
                 bleat(0.0, 0.12, 480.0, 520.0, EH, 12.0, 0.7); bleat(0.14, 0.12, 560.0, 600.0, EH, 12.0, 0.8)
                 bleat(0.28, 0.42, 640.0, 820.0, AH, 13.0, 1.0)
-            } else { bleat(0.0, 0.14, 250.0, 280.0, MM, 6.0, 0.7); bleat(0.16, 0.5, 300.0, 460.0, AH, 6.0, 1.0) }
+            } else { cluck(0.0); cluck(0.08); bleat(0.16, 0.5, 280.0, 460.0, AH, 6.0, 1.0) }
             BuddySound.POWERUP -> {                                           // a rising arpeggio with a shimmer: power!
                 val notes = doubleArrayOf(523.0, 659.0, 784.0, 1047.0, 1319.0, 1568.0)
                 for ((i, f) in notes.withIndex()) {

@@ -1668,6 +1668,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     }
 
     override fun onNetExtraRumble(sub: Int, big: Float, small: Float) {
+        pets().forEach { it.rumble(big, small) }                                   // the pets feel every player's rumble
         val id = extras.entries.firstOrNull { it.value.sub == sub }?.key ?: return
         InputDevice.getDevice(id)?.let { Rumble.controllers(listOf(it), big, small) }
     }
