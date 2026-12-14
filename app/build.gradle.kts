@@ -12,6 +12,14 @@ val keystoreProps = Properties().apply {
 }
 
 android {
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        // BuddyRenderTest draws the buddies to PNGs; only when asked: ./gradlew testDebugUnitTest -PbuddyFrames
+        unitTests.all {
+            if (project.hasProperty("buddyFrames")) it.systemProperty("buddyFrames", "1")
+            System.getenv("ROBOLECTRIC_REPO")?.let { url -> it.systemProperty("robolectric.dependency.repo.url", url) }
+        }
+    }
     namespace = "com.sillypad"
     compileSdk = 36
     defaultConfig {
@@ -44,6 +52,8 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
     // QR codes for sharing layouts: zxing core makes them, zxing-android-embedded scans them.
     implementation("com.google.zxing:core:3.5.3")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")

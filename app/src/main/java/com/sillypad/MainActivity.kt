@@ -46,7 +46,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     private lateinit var hid: HidController
     private lateinit var router: InputRouter
     private lateinit var net: NetLink
-    private val reader = ControllerReader { p -> router.onController(p); flashPad() }
+    private val reader = ControllerReader { p -> router.onController(p); flashPad(); buddy?.controller(p) }
 
     private lateinit var root: RootFrame
     private var keyboard: KeyboardView? = null
@@ -56,6 +56,9 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     /** Side the strip (scroll wheel + menu) and the menu panel are on: the camera side. */
     private var stripLeft = true
     private var effects: EffectsView? = null
+    /** Stiffles / Larry. Kept across rebuilds so they don't teleport when the layout changes. */
+    private var buddy: BuddyView? = null
+    private val buddyVoice = BuddyVoice()
     private var wheel: ScrollWheelView? = null
     private var menuHint: TextView? = null
     // Camera cutout (from window insets): the scroll wheel lives in that strip.
@@ -221,6 +224,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         if (!stripLeft) mainRow.addView(strip, LinearLayout.LayoutParams(stripW, MATCH_PARENT))
         sw.post { sw.hole = holeIn(sw) }
         root.addView(mainRow, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        attachBuddy()
 
         // Edit mode only: a small floating toolbar (gone again when you tap Done)
         if (editing) root.addView(editToolbar(p), FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
@@ -261,7 +265,11 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             it.glowStrength = state.glowStrength
         }
         root.addView(effects, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        root.onFingerDown = { x, y -> effects?.tap(x, y) }
+        root.onFingerDown = { x, y ->
+            effects?.tap(x, y)
+            mash(if (x < root.width / 2f) -1 else 1)
+        }
+        root.onFinger = { action, id, x, y -> buddy?.let { b -> b.finger(action, id, x - b.left, y - b.top) } }
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placeMenuHint() }
 
         setContentView(root)
@@ -547,6 +555,8 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         row(look, "Tap bubbles", "Little emoji bubbles where you tap",
             EMOJI_SETS[state.emojiSet.coerceIn(0, EMOJI_SETS.lastIndex)].first.substringBefore(" ")) { chooseEmojiSet() }
         row(look, "Bubble size", null, "%.1fx".format(state.bubbleScale)) { bubbleSizeDialog() }
+        row(look, "Buddy", "A cardboard pal who tumbles when you tilt and reacts to your games",
+            Puppets.NAMES[state.buddy.coerceIn(0, 2)].substringBefore(" ")) { buddyDialog() }
         row(look, "Animations", "Ripples, key pops, menu and layout transitions",
             listOf("Off", "Subtle", "Full")[state.animations.coerceIn(0, 2)]) {
             AlertDialog.Builder(this).setTitle("Animations")
@@ -821,6 +831,95 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         Dialogs.showTryItDialog(this, "Bubble size", box) { save() }
     }
 
+    // ---------- Stiffles / Larry ----------
+
+    private fun attachBuddy() {
+        val who = state.buddy
+        if (who == BUDDY_NONE) { buddy = null; return }
+        rememberBuddy()
+        val b = buddy?.takeIf { it.who == who } ?: BuddyView(this, who, buddyVoice, state.buddyLove(who))
+        (b.parent as? ViewGroup)?.removeView(b)
+        b.sizeScale = state.buddySize
+        buddyVoice.enabled = state.buddySounds; buddyVoice.volume = state.buddyVolume
+        buddy = b
+        root.addView(b, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+    }
+
+    // Mashing: 7 presses within 1.6 s on one side of the screen makes the buddy head-butt that side.
+    private val mashTimes = ArrayDeque<Pair<Long, Int>>()
+    private fun mash(side: Int) {
+        val b = buddy ?: return
+        val now = android.os.SystemClock.uptimeMillis()
+        mashTimes.addLast(now to side)
+        while (mashTimes.isNotEmpty() && now - mashTimes.first().first > 1600) mashTimes.removeFirst()
+        if (mashTimes.size >= 7) {
+            val s = if (mashTimes.sumOf { it.second } < 0) -1 else 1
+            mashTimes.clear()
+            b.mashed(s)
+        }
+    }
+
+    /** Controller buttons count as mashing too: left-hand buttons mean the left side. */
+    private fun mashKey(e: KeyEvent) {
+        if (e.action != KeyEvent.ACTION_DOWN || e.repeatCount != 0 || !KeyEvent.isGamepadButton(e.keyCode) && e.keyCode !in
+            KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_RIGHT) return
+        val left = e.keyCode in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_RIGHT || e.keyCode in setOf(
+            KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_BUTTON_THUMBL, KeyEvent.KEYCODE_BUTTON_SELECT)
+        mash(if (left) -1 else 1)
+    }
+
+    /** Keep how much the buddy likes you, so they remember next time. */
+    private fun rememberBuddy() { buddy?.let { state.setBuddyLove(it.who, it.brain.affection) } }
+
+    override fun onPause() {
+        super.onPause()
+        if (ready && buddy != null) { rememberBuddy(); state.save(this) }
+    }
+
+    private fun buddyDialog() {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(4), dp(20), 0) }
+        buddy?.let { b ->
+            box.addView(TextView(this).apply {
+                text = "${Puppets.NAMES[b.who].substringBefore(" ")} right now: ${b.describe()}"
+                textSize = 14f; typeface = Typeface.DEFAULT_BOLD; setPadding(0, 0, 0, dp(6))
+            })
+        }
+        box.addView(TextView(this).apply {
+            text = "Tilt the phone and they tumble that way. Tap them, shake the phone, or let a game rumble to see what happens. " +
+                "Taps go straight through them to the touchpad and keys.\n\nThey have moods: scratch their head and they'll warm up to you " +
+                "(they remember), annoy them and they sulk, or worse."
+            textSize = 13f; alpha = 0.8f
+        })
+        val group = android.widget.RadioGroup(this)
+        Puppets.NAMES.forEachIndexed { i, t ->
+            group.addView(android.widget.RadioButton(this).apply { text = t; id = 600 + i; isChecked = state.buddy == i })
+        }
+        group.setOnCheckedChangeListener { _, id ->
+            rememberBuddy()
+            state.buddy = (id - 600).coerceIn(0, 2)
+            (buddy?.parent as? ViewGroup)?.removeView(buddy)
+            buddy = null
+            attachBuddy()
+            effects?.bringToFront()
+            buddy?.post { buddy?.showOff() }
+        }
+        box.addView(group)
+        box.addView(android.widget.CheckBox(this).apply {
+            text = "Noises"; isChecked = state.buddySounds
+            setOnCheckedChangeListener { _, v -> state.buddySounds = v; buddyVoice.enabled = v; if (v) buddy?.showOff() }
+        })
+        var lastPreview = 0L
+        box.addView(Dialogs.slider(this, "Volume", 0f, 1f, state.buddyVolume, { "${(it * 100).toInt()}%" }) { v ->
+            state.buddyVolume = v; buddyVoice.volume = v
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - lastPreview > 700) { lastPreview = now; buddy?.showOff() }
+        })
+        box.addView(Dialogs.slider(this, "Size", 0.5f, 2f, state.buddySize, { "%.1fx".format(it) }) { v ->
+            state.buddySize = v; buddy?.sizeScale = v
+        })
+        Dialogs.showTryItDialog(this, "Buddy", box) { save() }
+    }
+
     private fun chooseEmojiSet() {
         AlertDialog.Builder(this).setTitle("Tap bubbles")
             .setSingleChoiceItems(EMOJI_SETS.map { it.first }.toTypedArray(), state.emojiSet) { d, i ->
@@ -837,6 +936,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     /** Rumble from the PC (via the bridge) or from the test. Returns what vibrated. */
     private fun doRumble(big: Float, small: Float): String {
         if (state.rumbleGlow) effects?.rumble(big, small)
+        buddy?.rumble(big, small)
         return if (state.rumbleVibrate) Rumble.apply(this, state.rumbleTarget, rumbleControllers(), big, small) else "nothing"
     }
 
@@ -885,6 +985,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         if (state.bassMode == 0) return
         val l = (level * state.bassSensitivity).coerceIn(0f, 1f)
         effects?.bass(l)
+        buddy?.bass(l)
         if (state.bassMode == 2) {
             // Buzz on bass hits: when the bass jumps up past the threshold (not continuously).
             val now = android.os.SystemClock.uptimeMillis()
@@ -1249,6 +1350,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
 
     override fun onStatus(text: String, connected: Boolean) {
         if (connected && !lastConnected) effects?.shimmer()       // a sweep of light when the PC connects
+        if (connected != lastConnected && ready) buddy?.connectedChanged(connected)
         lastStatus = text; lastConnected = connected
         refreshWaitingLabel()
         // Important problems pop up; normal status stays in the drawer.
@@ -1279,6 +1381,9 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     private fun gamepads(): List<InputDevice> = InputDevice.getDeviceIds().toList()
         .mapNotNull { InputDevice.getDevice(it) }
         .filter { !it.isVirtual && ControllerReader.isGamepad(it.sources) }
+        .also { list -> list.forEach { knownPads.add(it.id) } }
+    /** Controllers seen so far (a removed device can't be asked what it was any more). */
+    private val knownPads = HashSet<Int>()
 
     /** Split-screen is active: Wi-Fi mode, setting on, and more than one controller connected. */
     private fun splitActive() = state.splitScreen && state.connectionMode == MODE_WIFI && gamepads().size > 1
@@ -1431,10 +1536,12 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
 
     override fun onInputDeviceAdded(id: Int) {
         if (!ready) return
+        InputDevice.getDevice(id)?.takeIf { !it.isVirtual && ControllerReader.isGamepad(it.sources) }?.let { buddy?.controllerConnected(true) }
         reader.forgetDevices(); applyControllerFilter(); refreshPadLabel()
     }
     override fun onInputDeviceRemoved(id: Int) {
         if (!ready) return
+        if (knownPads.remove(id)) buddy?.controllerConnected(false)
         router.releaseAll(); reader.reset(); reader.forgetDevices()
         forgetMissingExtras(); applyControllerFilter(); refreshPadLabel()
     }
@@ -1446,8 +1553,10 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     // ============================================================ controller input
     // Controller events are grabbed first, so the controller works no matter what you're touching.
 
-    override fun dispatchKeyEvent(e: KeyEvent): Boolean =
-        (ready && (routeExtraKey(e) || reader.onKey(e))) || super.dispatchKeyEvent(e)
+    override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        if (ready) mashKey(e)
+        return (ready && (routeExtraKey(e) || reader.onKey(e))) || super.dispatchKeyEvent(e)
+    }
 
     override fun dispatchGenericMotionEvent(e: MotionEvent): Boolean =
         (ready && (routeExtraMotion(e) || reader.onMotion(e))) || super.dispatchGenericMotionEvent(e)
@@ -1465,6 +1574,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         if (ready) {
             (getSystemService(Context.INPUT_SERVICE) as InputManager).unregisterInputDeviceListener(this)
             shareServer?.stop()
+            buddyVoice.release()
             net.stop()
             hid.stop()
         }
@@ -1477,9 +1587,16 @@ class RootFrame(ctx: Context) : FrameLayout(ctx) {
     var preIme: ((KeyEvent) -> Boolean)? = null
     /** Sees every finger that touches down anywhere (for tap bubbles), without consuming it. */
     var onFingerDown: ((Float, Float) -> Unit)? = null
+    /** Every finger's down / move / up (action, pointer id, x, y): for petting the buddy. */
+    var onFinger: ((Int, Int, Float, Float) -> Unit)? = null
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
         val handled = super.dispatchTouchEvent(e)   // real input first...
+        onFinger?.let { f ->
+            val a = e.actionMasked
+            if (a == MotionEvent.ACTION_MOVE) for (i in 0 until e.pointerCount) f(a, e.getPointerId(i), e.getX(i), e.getY(i))
+            else { val i = e.actionIndex; f(a, e.getPointerId(i), e.getX(i), e.getY(i)) }
+        }
         if (e.actionMasked == MotionEvent.ACTION_DOWN || e.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
             val i = e.actionIndex
             onFingerDown?.invoke(e.getX(i), e.getY(i))   // ...eye candy after

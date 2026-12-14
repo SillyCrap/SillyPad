@@ -1,0 +1,268 @@
+package com.sillypad
+
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import android.os.Handler
+import android.os.HandlerThread
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+
+/** What the companion is reacting to; each has its own noise. */
+enum class BuddySound { TAP, HAPPY, STARTLED, LAUGH, BONK, DIZZY, SNORE, CHEER, SAD, SLURP, CHARGE, PURR, FART, HMPH }
+
+/**
+ * Goat and llama noises, synthesized: a buzzy "throat" (sawtooth plus a little breath noise)
+ * shaped by a few resonant filters (the "mouth"), with the wobble that makes a bleat a bleat.
+ * Pure math, no Android: [make] returns 16-bit mono samples at [RATE].
+ */
+object BuddySynth {
+    const val RATE = 22050
+
+    private class Formant(val f: Double, val bw: Double, val gain: Double)
+
+    /** Band-pass biquad, 0 dB at the centre. */
+    private class BandPass(f: Double, bw: Double) {
+        private val b0: Double; private val a1: Double; private val a2: Double; private val a0: Double
+        private var x1 = 0.0; private var x2 = 0.0; private var y1 = 0.0; private var y2 = 0.0
+        init {
+            val w = 2 * PI * f / RATE
+            val q = max(0.5, f / bw)
+            val alpha = sin(w) / (2 * q)
+            a0 = 1 + alpha; b0 = alpha / a0; a1 = -2 * cos(w) / a0; a2 = (1 - alpha) / a0
+        }
+        fun run(x: Double): Double {
+            val y = b0 * x - b0 * x2 - a1 * y1 - a2 * y2
+            x2 = x1; x1 = x; y2 = y1; y1 = y
+            return y
+        }
+    }
+
+    private class Rng(seed: Long) {
+        private var s = seed xor 0x5DEECE66DL
+        fun next(): Double { s = s * 6364136223846793005L + 1442695040888963407L; return ((s ushr 11) and 0xFFFFFF).toDouble() / 0xFFFFFF }
+        fun bi() = next() * 2 - 1
+    }
+
+    /**
+     * One vocal sound. [pitch] and [amp] are functions of time (seconds), [wobbleHz]/[wobble] the bleat
+     * tremolo (it shakes loudness and pitch together), [breath] how much hiss is mixed in.
+     */
+    private fun voice(out: DoubleArray, start: Int, dur: Double, rng: Rng, formants: List<Formant>,
+                      pitch: (Double) -> Double, amp: (Double) -> Double,
+                      wobbleHz: Double = 0.0, wobble: Double = 0.0, breath: Double = 0.05) {
+        val n = (dur * RATE).toInt()
+        val filters = formants.map { BandPass(it.f, it.bw) to it.gain }
+        var phase = 0.0
+        var jitter = 0.0
+        for (i in 0 until n) {
+            val t = i.toDouble() / RATE
+            val wob = if (wobble > 0) 0.5 + 0.5 * sin(2 * PI * wobbleHz * t) else 1.0
+            jitter += (rng.bi() * 0.02 - jitter) * 0.05                       // a slightly unsteady voice
+            val f0 = pitch(t) * (1 + jitter + (if (wobble > 0) 0.05 * (wob - 0.5) else 0.0))
+            phase += f0 / RATE; if (phase >= 1) phase -= 1
+            val src = (2 * phase - 1) * (1 - breath) + rng.bi() * breath
+            var y = 0.0
+            for ((bp, g) in filters) y += bp.run(src) * g
+            val a = amp(t) * (if (wobble > 0) 1 - wobble + wobble * wob else 1.0)
+            val k = start + i
+            if (k in out.indices) out[k] += y * a
+        }
+    }
+
+    /** attack / hold / release envelope over [dur] seconds. */
+    private fun env(dur: Double, attack: Double = 0.03, release: Double = 0.15): (Double) -> Double = { t ->
+        when {
+            t < attack -> t / attack
+            t > dur - release -> max(0.0, (dur - t) / release)
+            else -> 1.0
+        }
+    }
+
+    private fun glide(from: Double, to: Double, dur: Double): (Double) -> Double = { t -> from + (to - from) * min(1.0, t / dur) }
+
+    // Mouth shapes
+    private val EH = listOf(Formant(550.0, 110.0, 1.0), Formant(1800.0, 180.0, 0.7), Formant(2600.0, 260.0, 0.4))
+    private val AH = listOf(Formant(850.0, 140.0, 1.0), Formant(1250.0, 180.0, 0.8), Formant(2700.0, 300.0, 0.35))
+    private val MM = listOf(Formant(280.0, 70.0, 1.0), Formant(1100.0, 220.0, 0.25), Formant(2300.0, 300.0, 0.08))
+    private val OO = listOf(Formant(330.0, 90.0, 1.0), Formant(800.0, 140.0, 0.5), Formant(2300.0, 300.0, 0.12))
+
+    /** [who] is BUDDY_STIFFLES or BUDDY_LARRY; [variant] changes the pitch a little so repeats don't sound canned. */
+    fun make(who: Int, what: BuddySound, variant: Int = 0): ShortArray {
+        val goat = who != BUDDY_LARRY
+        val rng = Rng(who * 1000L + what.ordinal * 10L + variant)
+        val p = 1.0 + (variant % 3 - 1) * 0.07                                   // ±7% pitch per variant
+        val len = when (what) { BuddySound.SNORE -> 1.6; BuddySound.LAUGH -> 1.0; BuddySound.DIZZY -> 0.9; BuddySound.SLURP -> 1.1; else -> 0.8 }
+        val out = DoubleArray((len * RATE).toInt())
+
+        fun bleat(at: Double, dur: Double, from: Double, to: Double, shape: List<Formant> = EH, wobHz: Double = 9.0, loud: Double = 1.0) {
+            val e = env(dur, 0.02, dur * 0.3)
+            if (goat) voice(out, (at * RATE).toInt(), dur, rng, shape, glide(from * p, to * p, dur), { t -> e(t) * loud }, wobHz, 0.75, 0.08)
+            else voice(out, (at * RATE).toInt(), dur, rng, shape, glide(from * p, to * p, dur), { t -> e(t) * loud }, 5.0, 0.15, 0.04)
+        }
+
+        when (what) {
+            BuddySound.TAP -> if (goat) bleat(0.0, 0.28, 520.0, 470.0) else bleat(0.0, 0.3, 240.0, 260.0, MM)
+            BuddySound.HAPPY -> if (goat) bleat(0.0, 0.6, 430.0, 400.0) else bleat(0.0, 0.65, 220.0, 250.0, MM)
+            BuddySound.CHEER -> if (goat) bleat(0.0, 0.7, 420.0, 680.0, AH, 11.0) else {
+                bleat(0.0, 0.25, 230.0, 300.0, MM); bleat(0.28, 0.45, 300.0, 480.0, AH)
+            }
+            BuddySound.SAD -> if (goat) bleat(0.0, 0.75, 460.0, 300.0, EH, 6.0) else bleat(0.0, 0.75, 260.0, 170.0, OO)
+            BuddySound.STARTLED -> if (goat) {
+                // the screaming-goat scream
+                voice(out, 0, 0.75, rng, AH, { t -> p * (680 + 260 * sin(PI * min(1.0, t / 0.75))) },
+                    env(0.75, 0.01, 0.25), 14.0, 0.45, 0.25)
+            } else {
+                // a llama alarm call: a rising, gurgly squeal
+                voice(out, 0, 0.6, rng, AH, glide(320 * p, 820 * p, 0.45), env(0.6, 0.01, 0.2), 28.0, 0.35, 0.12)
+            }
+            BuddySound.LAUGH -> for (i in 0 until 6) {
+                val at = i * 0.15
+                val f = (if (goat) 560.0 else 300.0) - i * (if (goat) 25.0 else 15.0)
+                if (goat) bleat(at, 0.1, f, f * 0.9, EH, 22.0) else bleat(at, 0.1, f, f * 0.92, if (i % 2 == 0) AH else MM)
+            }
+            BuddySound.BONK -> {
+                // a cartoon thud (sinking sine), then a short "oof"
+                var ph = 0.0
+                for (i in 0 until (0.3 * RATE).toInt()) {
+                    val t = i.toDouble() / RATE
+                    ph += (60 + 160 * exp(-t * 18)) / RATE
+                    out[i] += sin(2 * PI * ph) * exp(-t * 11) * 1.4 + (if (i < 220) rng.bi() * 0.6 * (1 - i / 220.0) else 0.0)
+                }
+                if (goat) bleat(0.2, 0.3, 380.0, 330.0, OO, 8.0, 0.6) else bleat(0.2, 0.3, 200.0, 170.0, OO, 5.0, 0.6)
+            }
+            BuddySound.DIZZY -> {
+                // a wobbly "boing", then (llama) a spit or (goat) a woozy bleat
+                var ph = 0.0
+                for (i in 0 until (0.55 * RATE).toInt()) {
+                    val t = i.toDouble() / RATE
+                    ph += 320 * (1 + 0.3 * sin(2 * PI * 9 * t)) / RATE
+                    out[i] += sin(2 * PI * ph) * exp(-t * 4) * 0.7
+                }
+                if (goat) bleat(0.45, 0.42, 420.0, 340.0, EH, 4.0, 0.8)
+                else {
+                    val at = (0.5 * RATE).toInt()                         // "ptoo"
+                    val bp = BandPass(2800.0, 1500.0)
+                    for (i in 0 until (0.16 * RATE).toInt()) {
+                        val t = i.toDouble() / RATE
+                        if (at + i < out.size) out[at + i] += bp.run(rng.bi()) * 3.0 * exp(-t * 22) * min(1.0, t / 0.004)
+                    }
+                }
+            }
+            BuddySound.SLURP -> {
+                // three wet licks: hiss through a mouth that opens and closes, with little smacks
+                for (lick in 0 until 3) {
+                    val at = (lick * 0.33 * RATE).toInt()
+                    val len = (0.28 * RATE).toInt()
+                    var bp = BandPass(700.0, 400.0)
+                    for (i in 0 until len) {
+                        val t = i.toDouble() / len
+                        if (i % 64 == 0) bp = BandPass(700.0 + 1900.0 * sin(PI * t), 500.0)   // tongue sweeps
+                        val k = at + i
+                        if (k < out.size) out[k] += bp.run(rng.bi()) * sin(PI * t) * 2.2
+                    }
+                    val smack = at + len
+                    for (i in 0 until 300) if (smack + i < out.size) out[smack + i] += rng.bi() * exp(-i / 50.0) * 0.9
+                }
+            }
+            BuddySound.CHARGE -> if (goat) {
+                voice(out, 0, 0.65, rng, AH, glide(340 * p, 290 * p, 0.65), env(0.65, 0.02, 0.2), 10.0, 0.6, 0.15)
+            } else {
+                voice(out, 0, 0.6, rng, AH, glide(190 * p, 240 * p, 0.6), env(0.6, 0.02, 0.15), 30.0, 0.45, 0.1)
+            }
+            BuddySound.PURR -> if (goat) {
+                bleat(0.0, 0.45, 340.0, 320.0, OO, 6.0, 0.7); bleat(0.5, 0.4, 330.0, 300.0, MM, 5.0, 0.6)
+            } else {
+                voice(out, 0, 0.95, rng, MM, { t -> p * (205 + 18 * sin(2 * PI * 1.2 * t)) }, env(0.95, 0.08, 0.3), 5.0, 0.12, 0.03)
+            }
+            BuddySound.FART -> {
+                // a flappy, sinking raspberry, then a little "pfft"
+                voice(out, 0, 0.6, rng, listOf(Formant(180.0, 90.0, 1.0), Formant(450.0, 200.0, 0.6), Formant(1200.0, 400.0, 0.15)),
+                    { t -> p * (100 - 40 * t / 0.6) * (1 + 0.15 * sin(2 * PI * 7 * t)) }, env(0.6, 0.01, 0.12), 24.0, 0.7, 0.15)
+                val bp = BandPass(700.0, 600.0)
+                val at = (0.62 * RATE).toInt()
+                for (i in 0 until (0.14 * RATE).toInt()) if (at + i < out.size)
+                    out[at + i] += bp.run(rng.bi()) * 0.35 * exp(-i / (0.04 * RATE))
+            }
+            BuddySound.HMPH -> if (goat) {
+                bleat(0.0, 0.22, 300.0, 250.0, OO, 8.0, 0.9)               // a grumpy little "mbeh"
+            } else {
+                voice(out, 0, 0.25, rng, MM, glide(190 * p, 150 * p, 0.25), env(0.25, 0.01, 0.08), 5.0, 0.1, 0.05)
+                val at = (0.3 * RATE).toInt()                               // and a spit
+                val bp = BandPass(2800.0, 1500.0)
+                for (i in 0 until (0.15 * RATE).toInt()) if (at + i < out.size)
+                    out[at + i] += bp.run(rng.bi()) * 3.0 * exp(-i.toDouble() / RATE * 22) * min(1.0, i.toDouble() / RATE / 0.004)
+            }
+            BuddySound.SNORE -> {
+                // breathe in through a rattle, breathe out softly
+                val f = if (goat) 85.0 else 70.0
+                voice(out, 0, 0.9, rng, listOf(Formant(300.0, 120.0, 1.0), Formant(700.0, 200.0, 0.4)), { f * p },
+                    { t -> sin(PI * t / 0.9) * 0.6 }, 30.0, 0.5, 0.3)
+                val lp = BandPass(350.0, 300.0)
+                for (i in (0.95 * RATE).toInt() until out.size) {
+                    val t = (i - 0.95 * RATE) / RATE
+                    out[i] += lp.run(rng.bi()) * sin(PI * min(1.0, t / 0.6)) * 0.5
+                }
+            }
+        }
+
+        // Normalize, with a short fade at both ends so nothing clicks.
+        val peak = out.maxOf { abs(it) }.takeIf { it > 1e-9 } ?: 1.0
+        val fade = (0.004 * RATE).toInt()
+        var last = out.size - 1
+        while (last > 0 && abs(out[last]) < peak * 0.002) last--
+        return ShortArray(min(out.size, last + fade + 1)) { i ->
+            val edge = min(1.0, min(i, out.size - 1 - i).toDouble() / fade)
+            (out[i] / peak * 0.85 * edge * 32767).toInt().coerceIn(-32768, 32767).toShort()
+        }
+    }
+}
+
+/** Plays the companion's noises, one at a time (a new noise cuts the previous one off). */
+class BuddyVoice {
+    @Volatile var volume = 0.7f
+    @Volatile var enabled = true
+    private val thread = HandlerThread("buddy-voice").apply { start() }
+    private val handler = Handler(thread.looper)
+    private val cache = HashMap<String, ShortArray>()
+    private var playing: AudioTrack? = null
+    private var count = 0
+
+    fun play(who: Int, what: BuddySound) {
+        if (!enabled || volume <= 0f) return
+        val variant = count++ % 3
+        handler.post {
+            runCatching {
+                val pcm = cache.getOrPut("$who/$what/$variant") { BuddySynth.make(who, what, variant) }
+                playing?.let { runCatching { it.stop(); it.release() } }
+                val track = AudioTrack.Builder()
+                    .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                    .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(BuddySynth.RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                    .setBufferSizeInBytes(pcm.size * 2)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
+                track.write(pcm, 0, pcm.size)
+                track.setVolume(volume)
+                track.play()
+                playing = track
+                val ms = pcm.size * 1000L / BuddySynth.RATE + 150
+                handler.postDelayed({
+                    if (playing === track) playing = null
+                    runCatching { track.release() }
+                }, ms)
+            }
+        }
+    }
+
+    fun release() {
+        handler.post { playing?.let { runCatching { it.release() } }; playing = null }
+        thread.quitSafely()
+    }
+}

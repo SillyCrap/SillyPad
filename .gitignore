@@ -11,3 +11,5 @@ dist/
 keystore.properties
 *.jks
 *.keystore
+buddy-sounds-preview.zip
+.kotlin/

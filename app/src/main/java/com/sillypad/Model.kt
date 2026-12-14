@@ -204,6 +204,10 @@ object Fx {
     val full get() = level >= 2
 }
 
+const val BUDDY_NONE = 0
+const val BUDDY_STIFFLES = 1
+const val BUDDY_LARRY = 2
+
 const val MODE_WIFI = 0
 const val MODE_BLUETOOTH = 1
 
@@ -243,7 +247,16 @@ class AppState(
     var animations: Int = 2,                 // 0 off, 1 subtle, 2 full
     var glowStrength: Float = 1f,            // rumble / bass glow intensity
     var splitScreen: Boolean = true,         // extra controllers on this phone become extra players
+    var buddy: Int = BUDDY_STIFFLES,         // the on-screen companion: 0 none, 1 Stiffles, 2 Larry
+    var buddySounds: Boolean = true,         // the companion makes noises
+    var buddySize: Float = 1f,               // companion size multiplier
+    var buddyVolume: Float = 0.7f,
+    var loveStiffles: Float = 0.3f,          // how much each buddy likes you (their long-term memory)
+    var loveLarry: Float = 0.3f,
 ) {
+    fun buddyLove(who: Int) = if (who == BUDDY_LARRY) loveLarry else loveStiffles
+    fun setBuddyLove(who: Int, v: Float) { if (who == BUDDY_LARRY) loveLarry = v else if (who == BUDDY_STIFFLES) loveStiffles = v }
+
     private val base = Profile.keyboardMouse()
     /** Keyboard & Mouse first, then the user's layouts. */
     val all: List<Profile> get() = listOf(base) + profiles
@@ -273,7 +286,11 @@ class AppState(
                     o.optBoolean("setupOffered", false), o.optBoolean("menuDiscovered", false),
                     o.optInt("bassMode", 0).coerceIn(0, 2), o.optDouble("bassSensitivity", 1.0).toFloat().coerceIn(0.3f, 3f),
                     o.optInt("animations", 2).coerceIn(0, 2), o.optDouble("glowStrength", 1.0).toFloat().coerceIn(0.2f, 2f),
-                    o.optBoolean("splitScreen", true))
+                    o.optBoolean("splitScreen", true),
+                    o.optInt("buddy", BUDDY_STIFFLES).coerceIn(0, 2), o.optBoolean("buddySounds", true),
+                    o.optDouble("buddySize", 1.0).toFloat().coerceIn(0.5f, 2f),
+                    o.optDouble("buddyVolume", 0.7).toFloat().coerceIn(0f, 1f),
+                    o.optDouble("loveStiffles", 0.3).toFloat().coerceIn(0f, 1f), o.optDouble("loveLarry", 0.3).toFloat().coerceIn(0f, 1f))
                     .also { st ->
                         // Layouts added in later versions show up once for people who already use the app.
                         if (st.starters < 2) { st.profiles.add(Profile.steamDeck()); st.starters = 2 }
@@ -302,6 +319,8 @@ class AppState(
             .put("stickSpeed", stickSpeed.toDouble()).put("bubbleScale", bubbleScale.toDouble())
             .put("setupOffered", setupOffered).put("menuDiscovered", menuDiscovered)
             .put("bassMode", bassMode).put("bassSensitivity", bassSensitivity.toDouble()).put("animations", animations).put("glowStrength", glowStrength.toDouble()).put("splitScreen", splitScreen)
+            .put("buddy", buddy).put("buddySounds", buddySounds).put("buddySize", buddySize.toDouble()).put("buddyVolume", buddyVolume.toDouble())
+            .put("loveStiffles", loveStiffles.toDouble()).put("loveLarry", loveLarry.toDouble())
             .put("profiles", JSONArray().apply { profiles.forEach { put(it.toJson()) } })
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, o.toString()).apply()
     }
