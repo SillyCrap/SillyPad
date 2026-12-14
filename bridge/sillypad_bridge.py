@@ -147,7 +147,8 @@ def startup_command(path):
 def set_startup(enabled, run_name=APP_NAME):
     """Add/remove the bridge from Windows startup (current user's Run key)."""
     import winreg
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE | winreg.KEY_QUERY_VALUE) as k:
+    # CreateKeyEx opens the Run key, or creates it on a fresh account where it doesn't exist yet.
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE | winreg.KEY_QUERY_VALUE) as k:
         if enabled:
             winreg.SetValueEx(k, run_name, 0, winreg.REG_SZ, startup_command(installed_path()))
         else:

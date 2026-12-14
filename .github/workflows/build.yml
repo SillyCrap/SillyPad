@@ -69,6 +69,9 @@ jobs:
 
   bridge:
     runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash    # stops at the first failing command (PowerShell only reports the last one)
     env:
       VGAMEPAD_SKIP_VIGEMBUS_INSTALL: "true"   # never launch the ViGEmBus installer on the build machine
     steps:
