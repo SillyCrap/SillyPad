@@ -1054,6 +1054,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             addView(chip("🍎 Treat") { toys?.dropTreat() }, lp())
             addView(chip("⚽ Ball") { toys?.throwBall() }, lp())
             addView(chip("✨ Power") { toys?.spawnPowerUp() }, lp())
+            addView(chip("🌗") { DayCycle.offsetHours = (DayCycle.offsetHours + 3f) % 24f }, lp())   // skip ahead 3 hours
             addView(toggleChip("Stiffles", BUDDY_STIFFLES), lp())
             addView(toggleChip("Larry", BUDDY_LARRY), lp())
             addView(chip("3D", state.pets3d) { v ->

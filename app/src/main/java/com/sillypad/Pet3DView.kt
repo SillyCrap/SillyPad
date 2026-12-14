@@ -122,6 +122,20 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
     private val resources = ResourceLoader(engine)
     private val models = HashMap<Int, Model>()
     private val lights = IntArray(2)
+    private var ambient: IndirectLight? = null
+    private var lastDayTint = 0
+
+    /** Day and night: the sun's colour and strength and the soft all-round light follow Pet World's clock. */
+    private fun dayLight() {
+        val day = DayCycle.look()
+        if (day.tint == lastDayTint) return
+        lastDayTint = day.tint
+        val r = ((day.tint shr 16) and 0xFF) / 255f; val g = ((day.tint shr 8) and 0xFF) / 255f; val b = (day.tint and 0xFF) / 255f
+        val lm = engine.lightManager
+        lm.getInstance(lights[0]).takeIf { it != 0 }?.let { lm.setColor(it, r, g * 0.97f, b * 0.9f); lm.setIntensity(it, 95_000f * day.light) }
+        lm.getInstance(lights[1]).takeIf { it != 0 }?.let { lm.setColor(it, r * 0.85f, g * 0.9f, b); lm.setIntensity(it, 30_000f * (0.5f + 0.5f * day.light)) }
+        ambient?.intensity = 32_000f * (0.45f + 0.55f * day.light)
+    }
     private var lastFrame = 0L
     private val m = FloatArray(16)
     private val tmp = FloatArray(16)
@@ -135,7 +149,7 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         view.blendMode = View.BlendMode.TRANSLUCENT                 // see the meadow through it
         renderer.clearOptions = renderer.clearOptions.apply { clear = true; clearColor = doubleArrayOf(0.0, 0.0, 0.0, 0.0) }
         // Soft all-round light, a warm sun from the upper left, a cool fill from the front right.
-        scene.indirectLight = IndirectLight.Builder().irradiance(1, floatArrayOf(0.85f, 0.9f, 1f)).intensity(32_000f).build(engine)
+        scene.indirectLight = IndirectLight.Builder().irradiance(1, floatArrayOf(0.85f, 0.9f, 1f)).intensity(32_000f).build(engine).also { ambient = it }
         lights[0] = EntityManager.get().create()
         LightManager.Builder(LightManager.Type.DIRECTIONAL).color(1f, 0.95f, 0.86f).intensity(95_000f)
             .direction(0.45f, -0.75f, -0.5f).castShadows(false).build(engine, lights[0])
@@ -226,6 +240,7 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         Choreographer.getInstance().postFrameCallback(this)
         val dt = if (lastFrame == 0L) 0.016f else ((frameTimeNanos - lastFrame) / 1e9f).coerceIn(0.001f, 0.05f)
         lastFrame = frameTimeNanos
+        dayLight()
         val sc = swapChain ?: return
         if (!ui.isReadyToRender) return
         val h = height.toFloat()

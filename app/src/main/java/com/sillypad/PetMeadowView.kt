@@ -36,8 +36,6 @@ class PetMeadowView(ctx: Context, private val world: PetWorld, private val schem
     init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
-        val top = (scheme.bg and 0x00FFFFFF) or 0xFF000000.toInt()
-        sky.shader = LinearGradient(0f, 0f, 0f, h.toFloat(), intArrayOf(top, mix(top, 0xFF3A6B8F.toInt(), 0.35f)), null, Shader.TileMode.CLAMP)
         ground.shader = LinearGradient(0f, h - grassHeight, 0f, h.toFloat(), intArrayOf(0xFF4F8F3A.toInt(), 0xFF2F5E24.toInt()), null, Shader.TileMode.CLAMP)
         val rnd = java.util.Random(7)
         val count = (w / dp(5f)).toInt().coerceAtLeast(10)
@@ -59,9 +57,39 @@ class PetMeadowView(ctx: Context, private val world: PetWorld, private val schem
         return (0xFF shl 24) or ch(16) or ch(8) or ch(0)
     }
 
+    private val starPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val orb = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var lastTint = 0
+
     override fun onDraw(c: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
+        // day and night: the sky's colours, stars, the sun or moon, and the grass in the same light
+        val day = DayCycle.look()
+        sky.shader = LinearGradient(0f, 0f, 0f, h, intArrayOf(day.skyTop, day.skyBottom), null, Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, w, h, sky)
+        if (day.stars > 0f) {
+            val rnd = java.util.Random(11)
+            val tw = SystemClock.uptimeMillis() / 400f
+            for (i in 0 until 70) {
+                val sx = rnd.nextFloat() * w; val sy = rnd.nextFloat() * h * 0.7f
+                starPaint.color = android.graphics.Color.WHITE
+                starPaint.alpha = (day.stars * (150 + 100 * sin(tw + i)) ).toInt().coerceIn(0, 255)
+                c.drawCircle(sx, sy, dp(0.8f + rnd.nextFloat() * 1.2f), starPaint)
+            }
+        }
+        val ox = day.sunX * w; val oy = day.sunY * h * 0.8f
+        for (k in 3 downTo 1) {
+            orb.color = if (day.moon) 0xFFDDE6FF.toInt() else 0xFFFFE9A0.toInt(); orb.alpha = 30 / k
+            c.drawCircle(ox, oy, dp(if (day.moon) 16f else 22f) * (1 + k * 0.5f), orb)
+        }
+        orb.color = if (day.moon) 0xFFEEF2FF.toInt() else 0xFFFFF1B8.toInt(); orb.alpha = 255
+        c.drawCircle(ox, oy, dp(if (day.moon) 16f else 22f), orb)
+        if (day.moon) { orb.color = day.skyTop; c.drawCircle(ox + dp(7f), oy - dp(4f), dp(13f), orb) }        // a crescent
+        if (day.tint != lastTint) {
+            lastTint = day.tint
+            val f = android.graphics.LightingColorFilter(day.tint, 0)
+            ground.colorFilter = f; blade.colorFilter = f; flower.colorFilter = f
+        }
         val base = h - grassHeight * 0.55f
         c.drawRect(0f, base, w, h, ground)
         val t = SystemClock.uptimeMillis() / 1000f

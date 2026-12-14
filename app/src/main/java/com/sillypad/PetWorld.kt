@@ -182,3 +182,54 @@ class PetWorld(private val ctx: Context) : SensorEventListener {
         toys.removeAll { !it.alive }
     }
 }
+
+/**
+ * Pet World's day and night, following the phone's clock: sky colours, how bright it is, a tint for the
+ * pets (warm at sunrise and sunset, blue at night), and where the sun or moon is. [offsetHours] lets you
+ * skip ahead (the 🌗 button).
+ */
+object DayCycle {
+    var offsetHours = 0f
+
+    class Look(val skyTop: Int, val skyBottom: Int, val tint: Int, val light: Float, val stars: Float,
+               val sunX: Float, val sunY: Float, val moon: Boolean)
+
+    // hour, sky top, sky bottom, tint on the pets, brightness
+    private val keys = arrayOf(
+        floatArrayOf(0f, c(0x0B1030), c(0x2A2F5C), c(0x7078B8), 0.35f),
+        floatArrayOf(4.5f, c(0x0E1436), c(0x33305E), c(0x7078B8), 0.35f),
+        floatArrayOf(6f, c(0x3B4A8C), c(0xF29A7A), c(0xE8B4A8), 0.6f),
+        floatArrayOf(7.5f, c(0x6AA3E0), c(0xFFD9A8), c(0xFFE6CC), 0.85f),
+        floatArrayOf(10f, c(0x5FA8E8), c(0xC4E6FF), c(0xFFFFFF), 1f),
+        floatArrayOf(16.5f, c(0x5FA8E8), c(0xC4E6FF), c(0xFFFFFF), 1f),
+        floatArrayOf(18.5f, c(0x4A5FA8), c(0xFF9A5C), c(0xFFC090), 0.8f),
+        floatArrayOf(20f, c(0x262C60), c(0x8A5C8C), c(0x9C8CC8), 0.5f),
+        floatArrayOf(21.5f, c(0x0B1030), c(0x2A2F5C), c(0x7078B8), 0.35f),
+        floatArrayOf(24f, c(0x0B1030), c(0x2A2F5C), c(0x7078B8), 0.35f),
+    )
+    private fun c(rgb: Int) = java.lang.Float.intBitsToFloat(rgb)       // colours ride along in the float table
+    private fun rgb(f: Float) = java.lang.Float.floatToRawIntBits(f)
+
+    fun hour(): Float {
+        val cal = java.util.Calendar.getInstance()
+        val h = cal.get(java.util.Calendar.HOUR_OF_DAY) + cal.get(java.util.Calendar.MINUTE) / 60f
+        return ((h + offsetHours) % 24f + 24f) % 24f
+    }
+
+    private fun mix(a: Int, b: Int, t: Float): Int {
+        fun ch(s: Int) = ((((a shr s) and 0xFF) * (1 - t) + ((b shr s) and 0xFF) * t).toInt() and 0xFF) shl s
+        return (0xFF shl 24) or ch(16) or ch(8) or ch(0)
+    }
+
+    fun look(h: Float = hour()): Look {
+        val i = (0 until keys.size - 1).first { h >= keys[it][0] && h <= keys[it + 1][0] }
+        val a = keys[i]; val b = keys[i + 1]
+        val t = ((h - a[0]) / (b[0] - a[0])).coerceIn(0f, 1f)
+        val light = a[4] + (b[4] - a[4]) * t
+        // the sun crosses the sky from 6 to 19; the moon from 19 round to 6
+        val day = h in 6f..19f
+        val p = if (day) (h - 6f) / 13f else ((h - 19f + 24f) % 24f) / 11f
+        return Look(mix(rgb(a[1]), rgb(b[1]), t), mix(rgb(a[2]), rgb(b[2]), t), mix(rgb(a[3]), rgb(b[3]), t), light,
+            ((0.75f - light) / 0.4f).coerceIn(0f, 1f), 0.1f + 0.8f * p, 0.75f - 0.6f * kotlin.math.sin(Math.PI.toFloat() * p), !day)
+    }
+}

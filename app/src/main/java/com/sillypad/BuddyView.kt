@@ -1716,7 +1716,11 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
 
     // ------------------------------------------------------------------ drawing
 
+    private var dayTint = 0
     override fun onDraw(canvas: Canvas) {
+        // in Pet World the cardboard pets are lit like the time of day (warm at sunset, blue at night)
+        val tint = if (world.playground) DayCycle.look().tint else 0xFFFFFFFF.toInt()
+        if (tint != dayTint) { dayTint = tint; bmpPaint.colorFilter = if (tint == 0xFFFFFFFF.toInt()) null else android.graphics.LightingColorFilter(tint, 0) }
         val now = SystemClock.uptimeMillis()
         val dt = if (lastFrame == 0L) 0.016f else ((now - lastFrame) / 1000f).coerceIn(0.001f, 0.05f)
         lastFrame = now
