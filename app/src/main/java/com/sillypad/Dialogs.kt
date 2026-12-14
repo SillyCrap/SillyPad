@@ -241,7 +241,7 @@ object Dialogs {
         box.addView(Button(ctx).apply {
             text = "Reset to defaults"; isAllCaps = false
             setOnClickListener {
-                s.sensitivity = 1.4f; s.accel = 2; s.scrollSpeed = 1f; s.naturalScroll = true; s.stickSpeed = 1.4f
+                s.sensitivity = DEFAULT_SPEED; s.accel = 2; s.scrollSpeed = 1f; s.naturalScroll = true; s.stickSpeed = 1.4f
                 apply(); Toast.makeText(ctx, "Reset. Reopen to see the defaults.", Toast.LENGTH_SHORT).show()
             }
         })

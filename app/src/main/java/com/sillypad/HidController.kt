@@ -396,7 +396,18 @@ class HidController(private val context: Context) {
         discrete { senderButtons = b; raw(HidDescriptor.ID_MOUSE, byteArrayOf(b.toByte(), 0, 0, 0, 0)) }
     }
 
-    fun click(button: Int) { mouseButton(button, true); mouseButton(button, false) }
+    /** A complete click, held for 15 ms like a real mouse button. A zero-length click
+     *  (press and release in the same instant) is missed by games and some programs. */
+    fun click(button: Int) {
+        val bit = 1 shl button
+        val downB: Int; val upB: Int
+        synchronized(this) { downB = mouseButtons or bit; upB = mouseButtons and bit.inv(); mouseButtons = upB }
+        discrete {
+            senderButtons = downB; raw(HidDescriptor.ID_MOUSE, byteArrayOf(downB.toByte(), 0, 0, 0, 0))
+            Thread.sleep(15)
+            senderButtons = upB; raw(HidDescriptor.ID_MOUSE, byteArrayOf(upB.toByte(), 0, 0, 0, 0))
+        }
+    }
 
     // ---------------- gamepad ----------------
 

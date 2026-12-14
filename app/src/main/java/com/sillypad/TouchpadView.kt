@@ -11,6 +11,7 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.widget.TextView
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.pow
 
@@ -20,11 +21,12 @@ import kotlin.math.pow
  *  - press and hold still -> right click (phone buzzes)
  *  - Left / Right bars on either side of the pad (under your thumbs) -> hold to drag
  *  - 2-finger drag        -> scroll        - 2-finger tap -> right click
+ *  - pinch                -> zoom (Ctrl + scroll, like a laptop trackpad)
  */
 @SuppressLint("ViewConstructor")
 class TouchpadView(ctx: Context, private val hid: HidController, private val scheme: Scheme) : View(ctx) {
 
-    var sensitivity = 1.4f
+    var sensitivity = DEFAULT_SPEED
     /** Pointer acceleration: 0 off, 1 low, 2 medium, 3 high. */
     var accel = 2
     var scrollSpeed = 1f
@@ -33,7 +35,7 @@ class TouchpadView(ctx: Context, private val hid: HidController, private val sch
     private val density = resources.displayMetrics.density
     private val tapSlop = 10 * density
     private val scrollStep get() = 18 * density / scrollSpeed.coerceAtLeast(0.1f)
-    private val tapMs = 220L
+    private val tapMs = 300L          // a relaxed tap still counts as a click
     private val holdMs = 450L
 
     private var downTime = 0L
@@ -43,6 +45,20 @@ class TouchpadView(ctx: Context, private val hid: HidController, private val sch
     private var remX = 0f; private var remY = 0f
     private var scrollAccY = 0f; private var scrollAccX = 0f
     private var longPressFired = false
+
+    // Two fingers: decide between scrolling and pinching from how they move.
+    private var twoMode = 0                       // 0 = not decided yet, 1 = scroll, 2 = pinch (zoom)
+    private var startDist = 0f; private var lastDist = 0f
+    private var twoTravel = 0f; private var pinchAcc = 0f
+    private var pinched = false                   // a pinch is never a two-finger tap
+    private val pinchStep = 40 * density          // finger spread per zoom step
+
+    private fun dist(e: MotionEvent) = if (e.pointerCount < 2) 0f else hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1))
+
+    private fun endPinch() {
+        if (twoMode == 2) hid.keyUp(KeyMap.LCTRL)
+        twoMode = 0
+    }
 
     private val longPress = Runnable {
         if (maxPointers == 1 && travel < tapSlop) {
@@ -79,14 +95,17 @@ class TouchpadView(ctx: Context, private val hid: HidController, private val sch
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 requestUnbufferedDispatch(e)   // deliver moves immediately, not once per frame
-                downTime = SystemClock.uptimeMillis(); maxPointers = 1; travel = 0f
+                downTime = SystemClock.uptimeMillis(); maxPointers = 1; travel = 0f; pinched = false; twoMode = 0
                 lastX = e.x; lastY = e.y; remX = 0f; remY = 0f; longPressFired = false
                 postDelayed(longPress, holdMs)
             }
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
                 if (e.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
                     maxPointers = maxOf(maxPointers, e.pointerCount); removeCallbacks(longPress)
-                }
+                    if (e.pointerCount == 2) {
+                        endPinch(); startDist = dist(e); lastDist = startDist; twoTravel = 0f; pinchAcc = 0f
+                    }
+                } else if (e.pointerCount - 1 < 2) endPinch()      // back to one finger
                 // Re-anchor so the centroid jump isn't treated as movement.
                 val skip = if (e.actionMasked == MotionEvent.ACTION_POINTER_UP) e.actionIndex else -1
                 centroid(e, skip)?.let { lastX = it.first; lastY = it.second }
@@ -98,7 +117,23 @@ class TouchpadView(ctx: Context, private val hid: HidController, private val sch
                 lastX = x; lastY = y
                 travel += hypot(dx, dy)
                 if (travel >= tapSlop) removeCallbacks(longPress)
-                if (e.pointerCount >= 2) {
+                if (e.pointerCount >= 2 && twoMode != 1) {
+                    val dNow = dist(e)
+                    twoTravel += hypot(dx, dy)
+                    if (twoMode == 0) {
+                        val spread = abs(dNow - startDist)
+                        if (spread > 28 * density && spread > twoTravel * 1.2f) {
+                            twoMode = 2; pinched = true; hid.keyDown(KeyMap.LCTRL)
+                        } else if (twoTravel > 16 * density) twoMode = 1
+                    }
+                    if (twoMode == 2) {
+                        pinchAcc += dNow - lastDist
+                        val steps = (pinchAcc / pinchStep).toInt()
+                        if (steps != 0) { hid.scroll(steps, 0); pinchAcc -= steps * pinchStep }   // apart = zoom in
+                    }
+                    lastDist = dNow
+                }
+                if (e.pointerCount >= 2 && twoMode == 1) {
                     scrollAccY += dy; scrollAccX += dx
                     val step = scrollStep
                     val ty = (scrollAccY / step).toInt(); val tx = (scrollAccX / step).toInt()
@@ -108,7 +143,7 @@ class TouchpadView(ctx: Context, private val hid: HidController, private val sch
                         val dir = if (naturalScroll) 1 else -1
                         hid.scroll(ty * dir, -tx * dir)
                     }
-                } else if (!longPressFired) {
+                } else if (e.pointerCount == 1 && !longPressFired) {
                     // Pointer acceleration: faster swipes travel further.
                     val speed = hypot(dx, dy) / density
                     val k = floatArrayOf(0f, 0.03f, 0.06f, 0.11f)[accel.coerceIn(0, 3)]
@@ -120,7 +155,8 @@ class TouchpadView(ctx: Context, private val hid: HidController, private val sch
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 removeCallbacks(longPress)
-                val isTap = e.actionMasked == MotionEvent.ACTION_UP && !longPressFired &&
+                endPinch()
+                val isTap = e.actionMasked == MotionEvent.ACTION_UP && !longPressFired && !pinched &&
                     SystemClock.uptimeMillis() - downTime < tapMs && travel < tapSlop
                 if (isTap) when (maxPointers) {
                     1 -> hid.click(0)

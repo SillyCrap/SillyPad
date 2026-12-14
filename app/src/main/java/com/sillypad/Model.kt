@@ -97,6 +97,8 @@ data class Profile(
     val mapping: Array<Action> = Array(Pad.COUNT) { Action.pad(it) },
     var leftStick: StickMode = StickMode.GAMEPAD,
     var rightStick: StickMode = StickMode.GAMEPAD,
+    /** Show a full on-screen Xbox controller instead of the touchpad. */
+    var controller: Boolean = false,
     /** The built-in Keyboard & Mouse layout: always available, never edited or deleted. */
     val locked: Boolean = false,
 ) {
@@ -104,7 +106,7 @@ data class Profile(
         .put("name", name).put("keyboard", keyboard)
         .put("buttons", JSONArray().apply { buttons.forEach { put(it.toJson()) } })
         .put("mapping", JSONArray().apply { mapping.forEach { put(it.toJson()) } })
-        .put("leftStick", leftStick.name).put("rightStick", rightStick.name)
+        .put("leftStick", leftStick.name).put("rightStick", rightStick.name).put("controller", controller)
 
     fun duplicate(newName: String): Profile = fromJson(toJson()).also { it.name = newName }
 
@@ -115,6 +117,7 @@ data class Profile(
             o.optJSONArray("mapping")?.let { a -> for (i in 0 until minOf(a.length(), Pad.COUNT)) p.mapping[i] = Action.fromJson(a.getJSONObject(i)) }
             p.leftStick = runCatching { StickMode.valueOf(o.optString("leftStick")) }.getOrDefault(StickMode.GAMEPAD)
             p.rightStick = runCatching { StickMode.valueOf(o.optString("rightStick")) }.getOrDefault(StickMode.GAMEPAD)
+            p.controller = o.optBoolean("controller", false)
             return p
         }
 
@@ -124,12 +127,8 @@ data class Profile(
         /** Starter layouts the user can change freely. */
         fun defaults(): MutableList<Profile> {
 
-            val gaming = Profile("Gaming", keyboard = false).apply {
-                buttons += CustomButton("Esc", Action.key(KeyMap.ESC), 0.12f, 0.2f, 64)
-                buttons += CustomButton("Tab", Action.key(KeyMap.TAB), 0.12f, 0.55f, 64)
-                buttons += CustomButton("Map", Action.key(KeyMap.letter('m')), 0.88f, 0.2f, 64)
-                buttons += CustomButton("Inv", Action.key(KeyMap.letter('i')), 0.88f, 0.55f, 64)
-            }
+            // Full on-screen Xbox controller (sticks, D-pad, ABXY, bumpers, triggers…)
+            val gaming = Profile("Gaming", keyboard = false, controller = true)
 
             val browsing = Profile("Browsing", keyboard = false).apply {
                 // Controller drives the PC like a mouse: left stick = pointer, right stick = scroll.
@@ -202,11 +201,14 @@ const val MODE_WIFI = 0
 const val MODE_BLUETOOTH = 1
 
 /** Version of the starter-layout set (2 = adds Steam Deck). */
-const val STARTERS = 2
+/** Version of the starter-layout set (2 = adds Steam Deck, 3 = Gaming becomes an on-screen controller). */
+const val STARTERS = 3
+/** Default pointer speed. */
+const val DEFAULT_SPEED = 2.0f
 
 class AppState(
     var schemeIndex: Int = 0,
-    var sensitivity: Float = 1.4f,
+    var sensitivity: Float = DEFAULT_SPEED,
     var controllerDescriptor: String = "",   // "" = use any connected controller
     var current: Int = 0,                    // index into [all]; 0 = Keyboard & Mouse
     val profiles: MutableList<Profile> = Profile.defaults(),  // the user's own layouts
@@ -245,7 +247,7 @@ class AppState(
                 val o = JSONObject(raw)
                 val list = mutableListOf<Profile>()
                 o.optJSONArray("profiles")?.let { a -> for (i in 0 until a.length()) list.add(Profile.fromJson(a.getJSONObject(i))) }
-                AppState(o.optInt("scheme"), o.optDouble("sensitivity", 1.4).toFloat(),
+                AppState(o.optInt("scheme"), o.optDouble("sensitivity", DEFAULT_SPEED.toDouble()).toFloat(),
                     o.optString("controller", ""), o.optInt("current"), list,
                     o.optInt("handleSide", 1), o.optDouble("handleY", 0.4).toFloat(),
                     o.optInt("emojiSet", 0), o.optBoolean("rumbleGlow", true), o.optBoolean("rumbleVibrate", true),
@@ -260,6 +262,16 @@ class AppState(
                     .also { st ->
                         // Layouts added in later versions show up once for people who already use the app.
                         if (st.starters < 2) { st.profiles.add(Profile.steamDeck()); st.starters = 2 }
+                        if (st.starters < 3) {
+                            // Gaming becomes a full on-screen controller; its old starter buttons go.
+                            st.profiles.firstOrNull { it.name == "Gaming" }?.let { g ->
+                                g.controller = true; g.keyboard = false
+                                if (g.buttons.map { it.label }.toSet() == setOf("Esc", "Tab", "Map", "Inv")) g.buttons.clear()
+                            }
+                            // Pointer speed is now 2x by default; only change it if it was never adjusted.
+                            if (kotlin.math.abs(st.sensitivity - 1.4f) < 0.001f) st.sensitivity = DEFAULT_SPEED
+                            st.starters = 3
+                        }
                     }
             }.getOrElse { AppState() }
         }

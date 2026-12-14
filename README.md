@@ -57,21 +57,16 @@ No menu bar takes up space. The whole screen is touchpad and keyboard, plus a sl
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
-### The menu handle
-The **☰ tab** on the screen edge opens the menu. Its dot turns green while a PC is connected.
-Until you've opened the menu once, the tab pulses and shows a "Menu: tap here" bubble.
-- **Tap it, or swipe inward from it**, to slide out the menu drawer. Tap outside the drawer (or press Back) to close it.
-- **Drag it up or down** to move it along the edge.
-- **Long-press, then drag** to move it anywhere. It snaps to the nearest side.
-- It **lights up in your accent color while the PC is connected**.
-
-The drawer holds everything: layout quick-swap, this layout's options, sharing, and settings.
+### The menu
+The **Menu** button sits in the strip beside the camera, under the scroll wheel (left edge on phones without a cutout).
+Its dot turns green while a PC is connected. The menu shows your connection at the top (tap **Change** to switch),
+then layouts, this layout's options, mouse and controller, look and feel, sharing and advanced settings.
 
 ### Clicking
 - **Left click / Right click bars** sit on either side of the pad, under your thumbs.
   Hold one and move on the pad to drag.
 - On the pad: **tap = left click**, **press and hold still = right click** (the phone buzzes).
-- Two-finger drag = scroll. Two-finger tap = right click. Three-finger tap = middle click.
+- Two-finger drag = scroll. **Pinch = zoom** (Ctrl + scroll). Two-finger tap = right click. Three-finger tap = middle click.
 - **Scroll wheel** (the strip by the camera cutout, or the left edge on phones without one): drag to scroll,
   **tap = wheel click** (middle click), **press and hold** = hold the wheel button for panning.
 
@@ -101,7 +96,7 @@ Everything else is customizable. The app comes with **Gaming** and **Browsing** 
 
 | Layout | Keyboard | Controller | On-screen buttons |
 |---|---|---|---|
-| **Gaming** | hidden (big touchpad) | normal gamepad | Esc, Tab, Map (M), Inv (I) |
+| **Gaming** | hidden | full **on-screen Xbox controller**: two analog sticks (tap = stick click), D-pad, A/B/X/Y, LB/RB, LT/RT, View/Guide/Menu | none |
 | **Steam Deck** | hidden | normal gamepad | Steam, ⋯ Quick (Steam+A), Keyboard (Steam+X), Screenshot (Steam+R1) |
 | **Browsing** | hidden | left stick = mouse, right stick = scroll, A = click, B = right click, LB/RB = switch tabs, X = back, Y = new tab | Back, Forward, New tab, Close |
 

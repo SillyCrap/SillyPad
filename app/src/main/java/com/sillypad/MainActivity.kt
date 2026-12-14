@@ -51,7 +51,10 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     private lateinit var root: RootFrame
     private var keyboard: KeyboardView? = null
     private var touchpad: TouchpadView? = null
-    private var handle: EdgeHandle? = null
+    private var menuButton: MenuButton? = null
+    private var controllerView: VirtualControllerView? = null
+    /** Side the strip (scroll wheel + menu) and the menu panel are on: the camera side. */
+    private var stripLeft = true
     private var effects: EffectsView? = null
     private var wheel: ScrollWheelView? = null
     private var menuHint: TextView? = null
@@ -163,39 +166,55 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
 
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
-        // [Left click] [touchpad] [Right click], with custom buttons floating on top
+        // Middle: the touchpad with its click bars, or (Gaming layout) a full on-screen controller.
         val middle = FrameLayout(this)
-        val padRow = LinearLayout(this).apply { setPadding(dp(6), dp(6), dp(6), dp(6)) }
-        padRow.addView(ClickBar(this, "Left\nclick", 0, hid, s), LinearLayout.LayoutParams(dp(78), MATCH_PARENT))
-        touchpad = TouchpadView(this, hid, s).also { applyMouseSettings(it) }
-        padRow.addView(touchpad, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { setMargins(dp(6), 0, dp(6), 0) })
-        padRow.addView(ClickBar(this, "Right\nclick", 1, hid, s), LinearLayout.LayoutParams(dp(78), MATCH_PARENT))
-        middle.addView(padRow, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        controllerView = null
+        if (p.controller) {
+            touchpad = null
+            controllerView = VirtualControllerView(this, router, s)
+            middle.addView(controllerView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
+        } else {
+            val padRow = LinearLayout(this).apply { setPadding(dp(6), dp(6), dp(6), dp(6)) }
+            padRow.addView(ClickBar(this, "Left\nclick", 0, hid, s), LinearLayout.LayoutParams(dp(78), MATCH_PARENT))
+            touchpad = TouchpadView(this, hid, s).also { applyMouseSettings(it) }
+            padRow.addView(touchpad, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { setMargins(dp(6), 0, dp(6), 0) })
+            padRow.addView(ClickBar(this, "Right\nclick", 1, hid, s), LinearLayout.LayoutParams(dp(78), MATCH_PARENT))
+            middle.addView(padRow, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        }
         val layer = ButtonLayer(this, router, s, p, onMoved = { save() }, onEditRequest = { editButton(it, false) })
         layer.editing = editing
-        middle.addView(layer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply { setMargins(dp(90), 0, dp(90), 0) })
-        // Scroll wheel in the strip beside the camera cutout (left edge if there's no cutout).
-        val wheelLeft = !(cutout.right > 0 && cutout.left == 0)
-        val wheelW = maxOf(if (wheelLeft) cutout.left else cutout.right, dp(40))
-        val sw = ScrollWheelView(this, hid, s).also { it.scrollSpeed = state.scrollSpeed }
-        wheel = sw
-        val middleRow = LinearLayout(this).apply {
-            // A cutout on the other side too (rare): keep content clear of it.
-            setPadding(if (wheelLeft) 0 else cutout.left, 0, if (wheelLeft) cutout.right else 0, 0)
-        }
-        if (wheelLeft) middleRow.addView(sw, LinearLayout.LayoutParams(wheelW, MATCH_PARENT))
-        middleRow.addView(middle, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
-        if (!wheelLeft) middleRow.addView(sw, LinearLayout.LayoutParams(wheelW, MATCH_PARENT))
-        content.addView(middleRow, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-        sw.post { sw.hole = holeIn(sw) }
+        middle.addView(layer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply {
+            if (!p.controller) setMargins(dp(90), 0, dp(90), 0)
+        })
+        content.addView(middle, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
 
         keyboard = if (p.keyboard) KeyboardView(this, hid, s).also {
             val h = (resources.displayMetrics.heightPixels * 0.48f).toInt()
-            content.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, h).apply {
-                setMargins(dp(4) + cutout.left, 0, dp(4) + cutout.right, dp(4))
-            })
+            content.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, h).apply { setMargins(dp(4), 0, dp(4), dp(4)) })
         } else null
-        root.addView(content, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+
+        // The strip beside the camera cutout (left edge without one): scroll wheel on top, Menu below.
+        stripLeft = !(cutout.right > 0 && cutout.left == 0)
+        val stripW = maxOf(if (stripLeft) cutout.left else cutout.right, dp(50))
+        val strip = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val sw = ScrollWheelView(this, hid, s).also { it.scrollSpeed = state.scrollSpeed }
+        wheel = sw
+        strip.addView(sw, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        menuButton = MenuButton(this, s).also { mb ->
+            mb.connected = lastConnected
+            mb.hint = !state.menuDiscovered
+            mb.setOnClickListener { openDrawer() }
+            strip.addView(mb, LinearLayout.LayoutParams(MATCH_PARENT, dp(66)).apply { setMargins(0, dp(4), 0, dp(4)) })
+        }
+        val mainRow = LinearLayout(this).apply {
+            // A cutout on the other side too (rare): keep content clear of it.
+            setPadding(if (stripLeft) 0 else cutout.left, 0, if (stripLeft) cutout.right else 0, 0)
+        }
+        if (stripLeft) mainRow.addView(strip, LinearLayout.LayoutParams(stripW, MATCH_PARENT))
+        mainRow.addView(content, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+        if (!stripLeft) mainRow.addView(strip, LinearLayout.LayoutParams(stripW, MATCH_PARENT))
+        sw.post { sw.hole = holeIn(sw) }
+        root.addView(mainRow, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
         // Edit mode only: a small floating toolbar (gone again when you tap Done)
         if (editing) root.addView(editToolbar(p), FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
@@ -219,26 +238,15 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             .apply { topMargin = dp(6) })
         refreshWaitingLabel()
 
-        // The edge handle: the only always-visible menu element
-        handle = EdgeHandle(this, s, state.handleSide, state.handleY,
-            onOpen = { openDrawer() },
-            onMoved = { side, y -> state.handleSide = side; state.handleY = y; save() }
-        ).also {
-            it.connected = lastConnected
-            it.insetLeft = if (wheelLeft) wheelW else 0
-            it.insetRight = if (wheelLeft) 0 else wheelW
-            it.hint = !state.menuDiscovered
-        }
-        root.addView(handle, FrameLayout.LayoutParams(dp(32), dp(76)))
         menuHint = if (state.menuDiscovered) null else TextView(this).apply {
-            text = "☰  Menu: tap here"
+            text = "Menu: tap here"
             textSize = 13f; setTextColor(s.bg); typeface = Typeface.DEFAULT_BOLD
             setPadding(dp(12), dp(6), dp(12), dp(6))
             background = GradientDrawable().apply { setColor(s.accent); cornerRadius = dp(14).toFloat() }
             elevation = dp(4).toFloat()
             setOnClickListener { openDrawer() }
         }.also { b -> root.addView(b, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT)) }
-        handle?.onPlaced = { placeMenuHint() }
+        placeMenuHint()
 
         // Effects on top of everything (tap bubbles, rumble glow). Touches pass straight through.
         effects = EffectsView(this, s).also {
@@ -247,7 +255,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         }
         root.addView(effects, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         root.onFingerDown = { x, y -> effects?.tap(x, y) }
-        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> handle?.place() }
+        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placeMenuHint() }
 
         setContentView(root)
         root.isFocusableInTouchMode = true
@@ -306,10 +314,15 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     private fun openDrawer() {
         if (drawer != null) return
         val s = state.scheme
-        val w = dp(300)
-        val left = state.handleSide == 0
+        val w = minOf(dp(360), (resources.displayMetrics.widthPixels * 0.55f).toInt())
+        val left = stripLeft
+        val r = dp(22).toFloat()
         val panel = ScrollView(this).apply {
-            setBackgroundColor(s.surface); elevation = dp(12).toFloat()
+            background = GradientDrawable().apply {
+                setColor(s.bg)
+                cornerRadii = if (left) floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f) else floatArrayOf(r, r, 0f, 0f, 0f, 0f, r, r)
+            }
+            elevation = dp(16).toFloat(); isVerticalScrollBarEnabled = false
             addView(drawerContent())
             translationX = if (left) -w.toFloat() else w.toFloat()
         }
@@ -320,7 +333,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         updateBackHandling()
         if (!state.menuDiscovered) {                     // they found the menu: stop hinting
             state.menuDiscovered = true; save()
-            handle?.hint = false
+            menuButton?.hint = false
             menuHint?.let { (it.parent as? ViewGroup)?.removeView(it) }; menuHint = null
         }
     }
@@ -332,74 +345,157 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         updateBackHandling()
         val w = panel.width.toFloat()
         scrim?.visibility = View.GONE
-        panel.animate().translationX(if (state.handleSide == 0) -w else w).setDuration(140)
+        panel.animate().translationX(if (stripLeft) -w else w).setDuration(140)
             .withEndAction { (panel.parent as? ViewGroup)?.removeView(panel); then?.invoke() }.start()
     }
+
+    private var connDot: View? = null
 
     private fun drawerContent(): View {
         val s = state.scheme
         val p = state.profile
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(14), dp(14), dp(20)) }
+        val dim = (s.text and 0x00FFFFFF) or 0xA6000000.toInt()
+        val faint = (s.text and 0x00FFFFFF) or 0x1F000000
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(16), dp(16), dp(24)) }
 
-        fun section(t: String) = col.addView(TextView(this).apply {
-            text = t; setTextColor(s.accent); textSize = 12f; typeface = Typeface.DEFAULT_BOLD
-            letterSpacing = 0.08f; setPadding(0, dp(16), 0, dp(4))
+        fun header(t: String) = col.addView(TextView(this).apply {
+            text = t.uppercase(); setTextColor(dim); textSize = 11.5f; typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = 0.1f; setPadding(dp(6), dp(20), 0, dp(8))
         })
-        fun item(t: String, highlighted: Boolean = false, action: () -> Unit) = col.addView(TextView(this).apply {
-            text = t; textSize = 15f; setPadding(dp(10), dp(10), dp(10), dp(10))
-            setTextColor(if (highlighted) s.bg else s.text)
-            background = GradientDrawable().apply {
-                setColor(if (highlighted) s.accent else Color.TRANSPARENT); cornerRadius = dp(10).toFloat()
+        fun card(): LinearLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply { setColor(s.surface); cornerRadius = dp(16).toFloat() }
+            col.addView(this, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+        fun divider(c: LinearLayout) = c.addView(View(this).apply { setBackgroundColor(faint) },
+            LinearLayout.LayoutParams(MATCH_PARENT, 1).apply { marginStart = dp(16) })
+        fun texts(title: String, sub: String?) = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(context).apply { text = title; setTextColor(s.text); textSize = 15f })
+            if (sub != null) addView(TextView(context).apply { text = sub; setTextColor(dim); textSize = 12.5f; setPadding(0, dp(2), 0, 0) })
+        }
+        fun rowBase(c: LinearLayout) = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(12), dp(14), dp(12)); minimumHeight = dp(52)
+            if (c.childCount > 0) divider(c)
+            c.addView(this, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+        /** A tappable row: title, optional explanation, optional value, and a chevron. Closes the menu, then acts. */
+        fun row(c: LinearLayout, title: String, sub: String? = null, value: String? = null, lead: View? = null, action: () -> Unit) {
+            rowBase(c).apply {
+                lead?.let { addView(it, LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(12) }) }
+                addView(texts(title, sub), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                if (value != null) addView(TextView(context).apply {
+                    text = value; setTextColor(s.accent); textSize = 13f; setPadding(dp(8), 0, dp(4), 0); maxLines = 1
+                })
+                addView(TextView(context).apply { text = "›"; setTextColor(dim); textSize = 20f })
+                isClickable = true
+                foreground = android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(faint), null, null)
+                setOnClickListener { closeDrawer { action() } }
             }
-            setOnClickListener { closeDrawer { action() } }
-        })
+        }
+        /** An on/off row with a real switch; toggles in place. */
+        fun toggle(c: LinearLayout, title: String, sub: String?, on: Boolean, change: (Boolean) -> Unit) {
+            rowBase(c).apply {
+                addView(texts(title, sub), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                addView(android.widget.Switch(context).apply {
+                    isChecked = on
+                    val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+                    thumbTintList = android.content.res.ColorStateList(states, intArrayOf(s.accent, s.key))
+                    trackTintList = android.content.res.ColorStateList(states,
+                        intArrayOf((s.accent and 0x00FFFFFF) or 0x80000000.toInt(), faint))
+                    setOnCheckedChangeListener { _, v -> change(v) }
+                })
+            }
+        }
+        fun radio(selected: Boolean) = View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                if (selected) setColor(s.accent) else { setColor(Color.TRANSPARENT); setStroke(dp(2), dim) }
+            }
+        }
 
+        // ---- header
         col.addView(LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            addView(ImageView(context).apply { setImageResource(R.mipmap.ic_launcher) }, LinearLayout.LayoutParams(dp(40), dp(40)))
+            addView(ImageView(context).apply { setImageResource(R.mipmap.ic_launcher) }, LinearLayout.LayoutParams(dp(34), dp(34)))
             addView(TextView(context).apply {
-                text = "SillyPad"; setTextColor(s.text); textSize = 20f; typeface = Typeface.DEFAULT_BOLD
+                text = "SillyPad"; setTextColor(s.text); textSize = 21f; typeface = Typeface.DEFAULT_BOLD
                 setPadding(dp(10), 0, 0, 0)
+            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(TextView(context).apply {
+                text = "×"; setTextColor(dim); textSize = 28f; gravity = Gravity.CENTER
+                setPadding(dp(10), 0, dp(4), dp(2)); setOnClickListener { closeDrawer() }
+                contentDescription = "Close menu"
             })
         })
-        statusView = TextView(this).apply { textSize = 13f; setPadding(0, dp(4), 0, 0) }
-        padView = TextView(this).apply { textSize = 13f }
-        col.addView(statusView); col.addView(padView)
+
+        // ---- connection: status, and the place to change it
+        header("Connection")
+        val conn = card()
+        rowBase(conn).apply {
+            connDot = View(context).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL } }
+            addView(connDot, LinearLayout.LayoutParams(dp(12), dp(12)).apply { marginEnd = dp(14) })
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                statusView = TextView(context).apply { textSize = 15f; typeface = Typeface.DEFAULT_BOLD; maxLines = 2 }
+                padView = TextView(context).apply { textSize = 12.5f; setPadding(0, dp(2), 0, 0) }
+                addView(statusView); addView(padView)
+            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(TextView(context).apply {
+                text = "Change"; setTextColor(s.bg); textSize = 13f; typeface = Typeface.DEFAULT_BOLD
+                setPadding(dp(14), dp(7), dp(14), dp(7))
+                background = GradientDrawable().apply { setColor(s.accent); cornerRadius = dp(16).toFloat() }
+                setOnClickListener { closeDrawer { showConnectDialog() } }
+            })
+            isClickable = true
+            setOnClickListener { closeDrawer { showConnectDialog() } }
+        }
         onStatus(lastStatus, lastConnected)
         refreshPadLabel()
+        row(conn, "Set up your PC or Steam Deck", "Get SillyPad Bridge onto your computer") { showPcSetup() }
 
-        section("LAYOUTS  ·  TAP TO SWITCH")
+        // ---- layouts
+        header("Layouts")
+        val lays = card()
         state.all.forEachIndexed { i, prof ->
-            item((if (prof.locked) "⌨🖱  " else "▤  ") + prof.name + (if (prof.locked) "  (default)" else ""),
-                highlighted = i == state.current) { switchProfile(i) }
+            val sub = when {
+                prof.locked -> "Default: keyboard and touchpad"
+                prof.controller -> "On-screen controller"
+                prof.keyboard -> "Touchpad and keyboard"
+                else -> "Touchpad"
+            }
+            row(lays, prof.name, sub, lead = radio(i == state.current)) { switchProfile(i) }
         }
-        item("＋  New layout (copy of current)") { newLayout() }
-        item("✎  Manage layouts…") {
+        row(lays, "New layout", "Starts as a copy of the current one") { newLayout() }
+        row(lays, "Manage layouts", "Rename, duplicate or delete") {
             Dialogs.manageProfiles(this, state) { save(); router.profile = state.profile; rebuild() }
         }
 
-        section("THIS LAYOUT")
-        item(if (p.keyboard) "⌨  Hide keyboard" else "⌨  Show keyboard") {
-            requireEditable { state.profile.keyboard = !state.profile.keyboard; save(); rebuild() }
+        // ---- this layout
+        header("This layout: ${p.name}")
+        val cur = card()
+        toggle(cur, "On-screen controller", "Sticks, D-pad and buttons instead of the touchpad", p.controller) { v ->
+            closeDrawer { requireEditable { state.profile.controller = v; save(); rebuild() } }
         }
-        item("✎  Add / move on-screen buttons") { requireEditable { editing = true; rebuild() } }
-        item("🎮  Controller button mapping…") {
+        toggle(cur, "Keyboard", "Full keyboard along the bottom", p.keyboard) { v ->
+            closeDrawer { requireEditable { state.profile.keyboard = v; save(); rebuild() } }
+        }
+        row(cur, "On-screen buttons", "Add, move and edit your own buttons") { requireEditable { editing = true; rebuild() } }
+        row(cur, "Controller button mapping", "Change what each button and stick does") {
             requireEditable { Dialogs.mapping(this, state.profile) { save(); router.profile = state.profile } }
         }
 
-        section("SHARE LAYOUTS")
-        item("▣  Show QR code for this layout") { showQr(state.profile) }
-        item("📷  Scan a QR code to import") { scanQr() }
-        item("✉  Send this layout as text") { shareText(state.profile) }
-        item("📋  Import a pasted layout code") { pasteCode() }
-
-        section("EFFECTS")
-        item("🫧  Tap bubbles: ${EMOJI_SETS[state.emojiSet.coerceIn(0, EMOJI_SETS.lastIndex)].first}") { chooseEmojiSet() }
-        item("🔎  Bubble size: ${"%.1f".format(state.bubbleScale)}x…") { bubbleSizeDialog() }
-        item("✨  Rumble glow border: ${if (state.rumbleGlow) "On" else "Off"}") {
-            state.rumbleGlow = !state.rumbleGlow; save()
+        // ---- mouse & controller
+        header("Mouse and controller")
+        val mc = card()
+        row(mc, "Mouse and touchpad", "Speed, acceleration, scrolling", "%.1fx".format(state.sensitivity)) {
+            Dialogs.mouseSettings(this, state, apply = { applyMouseSettings(touchpad) }, onDone = { save() })
         }
-        item("📳  Rumble vibrates: ${if (!state.rumbleVibrate) "Off" else Rumble.TARGET_NAMES[state.rumbleTarget.coerceIn(0, 2)]}") {
+        row(mc, "Controller", "Which controller to send to the PC",
+            gamepads().firstOrNull { it.descriptor == state.controllerDescriptor }?.name ?: "Any") { chooseController() }
+        row(mc, "Rumble vibrates", null,
+            if (!state.rumbleVibrate) "Off" else listOf("Both", "Controller", "Phone")[state.rumbleTarget.coerceIn(0, 2)]) {
             AlertDialog.Builder(this).setTitle("When a game rumbles, vibrate…")
                 .setSingleChoiceItems((Rumble.TARGET_NAMES + "Nothing (glow only)").toTypedArray(),
                     if (!state.rumbleVibrate) 3 else state.rumbleTarget.coerceIn(0, 2)) { d, i ->
@@ -407,32 +503,43 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
                     save(); d.dismiss()
                 }.show()
         }
-        item("▶  Test rumble") { testRumble() }
+        toggle(mc, "Rumble glow", "Screen edges glow when the game rumbles", state.rumbleGlow) { v -> state.rumbleGlow = v; save() }
+        row(mc, "Test rumble") { testRumble() }
 
-        section("SETTINGS")
-        item("📥  Set up your PC / Steam Deck (get SillyPad Bridge)…") { showPcSetup() }
-        item("🖱  Mouse & touchpad: speed ${"%.1f".format(state.sensitivity)}x…") {
-            Dialogs.mouseSettings(this, state, apply = { applyMouseSettings(touchpad) }, onDone = { save() })
-        }
-        item(if (lastConnected) "💻  PC: connected (change…)" else "💻  Connect to PC…") { showConnectDialog() }
-        item("🎮  Which controller to use…") { chooseController() }
-
-        item("⚡  Low-latency mode: ${if (state.keepAwake) "On" else "Off (saves battery)"}") {
-            state.keepAwake = !state.keepAwake; hid.keepAwake = state.keepAwake; save()
-        }
-        item("🎨  Color scheme…") {
+        // ---- look and feel
+        header("Look and feel")
+        val look = card()
+        row(look, "Color scheme", null, state.scheme.name) {
             AlertDialog.Builder(this).setTitle("Color scheme")
                 .setSingleChoiceItems(SCHEMES.map { it.name }.toTypedArray(), state.schemeIndex) { d, i ->
                     state.schemeIndex = i; save(); d.dismiss(); rebuild()
                 }.show()
         }
-        item("⇄  Move this menu handle to the ${if (state.handleSide == 0) "right" else "left"} side") {
-            state.handleSide = 1 - state.handleSide; save(); handle?.side = state.handleSide; handle?.place(); handle?.invalidate()
+        row(look, "Tap bubbles", "Little emoji bubbles where you tap",
+            EMOJI_SETS[state.emojiSet.coerceIn(0, EMOJI_SETS.lastIndex)].first.substringBefore(" ")) { chooseEmojiSet() }
+        row(look, "Bubble size", null, "%.1fx".format(state.bubbleScale)) { bubbleSizeDialog() }
+
+        // ---- sharing
+        header("Share layouts")
+        val sh = card()
+        row(sh, "Show QR code", "A friend scans it to get this layout") { showQr(state.profile) }
+        row(sh, "Scan a QR code") { scanQr() }
+        row(sh, "Send as text", "Messages, email, Discord…") { shareText(state.profile) }
+        row(sh, "Paste a layout code") { pasteCode() }
+
+        // ---- advanced
+        header("Advanced")
+        val adv = card()
+        toggle(adv, "Low-latency mode", "Keeps the connection awake; uses a little more battery", state.keepAwake) { v ->
+            state.keepAwake = v; hid.keepAwake = v; save()
         }
+        row(adv, "Connection diagnostics", "Details to share if something isn't working") { showDiagnostics() }
+
+        val version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: ""
         col.addView(TextView(this).apply {
-            text = "Tip: drag the handle up or down to move it, or long-press it and drag it anywhere."
-            setTextColor((s.text and 0x00FFFFFF) or 0x99000000.toInt()); textSize = 12f; setPadding(0, dp(16), 0, 0)
-        })
+            text = "SillyPad $version"; setTextColor(dim); textSize = 12f; gravity = Gravity.CENTER
+            setPadding(0, dp(20), 0, 0)
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         return col
     }
 
@@ -590,13 +697,16 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         return null
     }
 
-    /** Keeps the "Menu: tap here" bubble beside the handle. */
+    /** Keeps the "Menu: tap here" bubble beside the Menu button. */
     private fun placeMenuHint() {
         val b = menuHint ?: return
-        val h = handle ?: return
+        val mb = menuButton ?: return
         b.post {
-            b.x = if (h.side == 1) h.x - b.width - dp(8) else h.x + h.width + dp(8)
-            b.y = h.y + (h.height - b.height) / 2f
+            val loc = IntArray(2); val rootLoc = IntArray(2)
+            mb.getLocationInWindow(loc); root.getLocationInWindow(rootLoc)
+            val x = (loc[0] - rootLoc[0]).toFloat(); val y = (loc[1] - rootLoc[1]).toFloat()
+            b.x = if (stripLeft) x + mb.width + dp(6) else x - b.width - dp(6)
+            b.y = y + (mb.height - b.height) / 2f
         }
     }
 
@@ -1049,11 +1159,18 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
                     "but the PC won't receive anything.")
                 .setPositiveButton("OK", null).show()
         }
-        handle?.connected = connected
+        menuButton?.connected = connected
         statusView?.let {
-            it.text = text
-            it.setTextColor(if (connected) state.scheme.accent else state.scheme.text)
+            it.text = if (connected) text else "Not connected"
+            it.setTextColor(state.scheme.text)
         }
+        // Dot: green = connected, amber = waiting for approval / searching, grey = not connected
+        (connDot?.background as? GradientDrawable)?.setColor(when {
+            connected -> Color.rgb(70, 200, 110)
+            text.startsWith("Allow this phone") || text.startsWith("Connecting") || text.startsWith("Looking") -> Color.rgb(240, 170, 40)
+            else -> (state.scheme.text and 0x00FFFFFF) or 0x66000000
+        })
+        if (!connected) padView?.let { pv -> pv.text = text; pv.setTextColor((state.scheme.text and 0x00FFFFFF) or 0xA6000000.toInt()) }
     }
 
     // ============================================================ controllers
@@ -1090,12 +1207,13 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         val pads = gamepads()
         val chosen = pads.firstOrNull { it.descriptor == state.controllerDescriptor }
         pv.text = when {
-            pads.isEmpty() -> "🎮 No controller connected"
-            chosen != null -> "🎮 ${chosen.name}"
-            state.controllerDescriptor.isNotEmpty() -> "🎮 Chosen controller is offline"
-            else -> "🎮 ${pads.first().name}" + if (pads.size > 1) " (+${pads.size - 1} more)" else ""
+            pads.isEmpty() -> "No controller connected to the phone"
+            chosen != null -> "Controller: ${chosen.name}"
+            state.controllerDescriptor.isNotEmpty() -> "Chosen controller is offline"
+            else -> "Controller: ${pads.first().name}" + if (pads.size > 1) " (+${pads.size - 1} more)" else ""
         }
-        pv.setTextColor(state.scheme.text)
+        pv.setTextColor((state.scheme.text and 0x00FFFFFF) or 0xA6000000.toInt())
+        if (!lastConnected) pv.text = lastStatus                     // while not connected, say why
     }
 
     private var flashPending = false
@@ -1135,7 +1253,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         super.onWindowFocusChanged(hasFocus)
         if (!ready) return
         if (hasFocus) runCatching { hideSystemBars() }
-        else { router.releaseAll(); reader.reset(); keyboard?.reset(); Rumble.stopAll(this, gamepads()) }  // nothing stuck
+        else { router.releaseAll(); reader.reset(); keyboard?.reset(); controllerView?.reset(); Rumble.stopAll(this, gamepads()) }  // nothing stuck
     }
 
     override fun onDestroy() {

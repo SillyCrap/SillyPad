@@ -91,6 +91,9 @@ class InputRouter(private val hid: HidController) {
         for (i in 0 until Pad.COUNT) if (screenPad[i] > 0) applyPad(out, i, 1f)
         stick(prof.leftStick, phys.lx, phys.ly, 0, out)
         stick(prof.rightStick, phys.rx, phys.ry, 1, out)
+        // On-screen controller sticks (Gaming layout) take over while they're being used.
+        if (sLx != 0f || sLy != 0f) { out.lx = sLx; out.ly = sLy }
+        if (sRx != 0f || sRy != 0f) { out.rx = sRx; out.ry = sRy }
         hid.gamepad(out)
         if (needsTicker()) startTicker()
     }
@@ -159,7 +162,18 @@ class InputRouter(private val hid: HidController) {
 
     // ---------------- reset ----------------
 
+    // ---------------- on-screen controller sticks ----------------
+
+    private var sLx = 0f; private var sLy = 0f; private var sRx = 0f; private var sRy = 0f
+
+    /** An on-screen stick moved (-1..1 each; y down = positive, like a real controller). */
+    fun screenStick(left: Boolean, x: Float, y: Float) {
+        if (left) { sLx = x; sLy = y } else { sRx = x; sRy = y }
+        update()
+    }
+
     fun releaseAll() {
+        sLx = 0f; sLy = 0f; sRx = 0f; sRy = 0f
         heldFromController.values.forEach { release(it) }
         heldFromController.clear()
         screenPad.fill(0)
