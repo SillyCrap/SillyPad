@@ -53,11 +53,16 @@ CHARACTERS = {
         # otherwise the back half of the horns follows the body and stretches, dragging the bell.
         head_rigid=lambda co: co[:, 2] > 0.32,
         # the lower jaw: hinge at the back of the mouth, which vertices move with it
-        jaw=((0, -0.62, 0.08), (0, -0.88, 0.0), lambda co: (co[:, 1] < -0.6) & (co[:, 2] < 0.07) & (co[:, 2] > -0.4) & (np.abs(co[:, 0]) < 0.24)),
+        # (his big upper front teeth hang down to z 0.03: they stay with the head; the lower jaw is all below 0.01)
+        jaw=((0, -0.62, 0.08), (0, -0.88, 0.0), lambda co: (co[:, 1] < -0.6) & (co[:, 2] < 0.014) & (co[:, 2] > -0.4) & (np.abs(co[:, 0]) < 0.24)),
+        # between the teeth (lower ones end at -0.005, upper ones start at 0.016) the lips blend, so they
+        # stretch as the mouth opens instead of tearing into a flap
+        jaw_soft=(-0.005, 0.014),
         # Parts that swing on their own in the app (spring physics on these bones), found by texture colour + place.
         jiggle=[
             ("bell", "head", bell_and_string, "highest"),        # hangs from its string, tied to the horn
-            ("tongue", "jaw", lambda co, c: pink(c) & (co[:, 1] < -0.72) & (co[:, 2] < 0.12), "back"),
+            # (the inside of his upper lip is the same pink: the tongue never reaches above his upper teeth)
+            ("tongue", "jaw", lambda co, c: pink(c) & (co[:, 1] < -0.72) & (co[:, 2] < 0.0), "back"),
         ],
     ),
     "larry": dict(
@@ -66,11 +71,12 @@ CHARACTERS = {
         neck=((0, -0.30, 0.10), (0, -0.48, 0.58)), head_tip=(0, -0.90, 0.47),
         tail=((0, 0.52, 0.02), (0, 0.72, 0.06)),
         extra=None,
-        jaw=((0, -0.58, 0.43), (0, -0.82, 0.36), lambda co: (co[:, 1] < -0.58) & (co[:, 2] < 0.42) & (co[:, 2] > 0.26) & (np.abs(co[:, 0]) < 0.2)),
+        # (his upper buck teeth sit at the very front, past where the lower jaw ends: they stay with the head)
+        jaw=((0, -0.58, 0.43), (0, -0.82, 0.36), lambda co: (co[:, 1] < -0.58) & (co[:, 1] > -0.835) & (co[:, 2] < 0.42) & (co[:, 2] > 0.26) & (np.abs(co[:, 0]) < 0.24)),
         jiggle=[
             ("mug", "hips", mug_and_strap, "highest"),           # the Llama Squad mug, hanging by its strap from his side
             ("scarf", "chest", lambda co, c: red(c) & (co[:, 1] < -0.25) & (co[:, 2] < 0.02), "top"),
-            ("tongue", "jaw", lambda co, c: pink(c) & (co[:, 1] < -0.55) & (co[:, 2] > 0.15) & (co[:, 2] < 0.5), "back"),
+            ("tongue", "jaw", lambda co, c: pink(c) & (co[:, 1] < -0.55) & (co[:, 2] > 0.15) & (co[:, 2] < 0.41), "back"),
             ("bag_L", "hips", lambda co, c: (co[:, 0] > 0.2) & (co[:, 1] > -0.05) & (co[:, 1] < 0.5) & (co[:, 2] > -0.38) & (co[:, 2] < 0.22) & ~fur(c), "top"),
             ("bag_R", "hips", lambda co, c: (co[:, 0] < -0.2) & (co[:, 1] > -0.05) & (co[:, 1] < 0.5) & (co[:, 2] > -0.38) & (co[:, 2] < 0.22) & ~fur(c), "top"),
         ],
@@ -138,6 +144,9 @@ def measure_feet(verts, floor, height):
         pts = low[sel]
         feet[name] = pts.mean(axis=0) if len(pts) else np.array([0.15 if "L" in name else -0.15, split, floor])
     return feet, split
+
+
+TEXTURE = None
 
 
 def build(src, out, who):
@@ -267,6 +276,25 @@ def build(src, out, who):
     jaw_pivot = np.array(c["jaw"][0])
     names.append("jaw")
     kj = np.clip((jaw_pivot[1] - verts[:, 1]) / 0.06, 0.0, 1.0) * c["jaw"][2](verts)
+    if c.get("jaw_soft"):
+        lo, hi = c["jaw_soft"]
+        kj = kj * np.clip((hi - verts[:, 2]) / (hi - lo), 0.0, 1.0)
+    # Soften the jaw's edge along the mesh itself: where the jaw meets the cheeks and lips the skin stretches
+    # gently, like lips, instead of tearing into flaps and spikes. (Teeth are separate pieces of mesh, so the
+    # upper teeth never pick any of it up.)
+    ed = np.array([e.vertices[:] for e in mesh.data.edges])
+    _, weld = np.unique(np.round(verts, 5), axis=0, return_inverse=True)
+    weld = weld.ravel()
+    for _ in range(4):
+        tot = np.zeros(n); cnt = np.zeros(n)
+        np.add.at(tot, ed[:, 0], kj[ed[:, 1]]); np.add.at(cnt, ed[:, 0], 1)
+        np.add.at(tot, ed[:, 1], kj[ed[:, 0]]); np.add.at(cnt, ed[:, 1], 1)
+        avg = np.where(cnt > 0, tot / np.maximum(cnt, 1), kj)
+        near = verts[:, 1] < jaw_pivot[1] + 0.03                    # only around the mouth, not the whole head
+        kj = np.where(near, 0.5 * kj + 0.5 * avg, kj)
+        # the mesh is split along its texture seams (one point, several vertices): they must share one weight,
+        # or the seam opens into a crack
+        kj = np.bincount(weld, weights=kj) [weld] / np.bincount(weld)[weld]
     W = np.hstack([W * (1 - kj)[:, None], kj[:, None]])
     # jiggle parts: their vertices follow the jiggle bone, fading in from the pin so nothing tears
     # (A part belongs only to itself and what it hangs from: the bell to the head, the mug to the tail...
@@ -329,8 +357,15 @@ def build(src, out, who):
 
     bpy.ops.object.select_all(action='DESELECT')
     mesh.select_set(True); arm.select_set(True)
+    if TEXTURE:                                 # the full-detail texture from the original model (same UV layout)
+        full = bpy.data.images.load(TEXTURE)
+        for m in mesh.data.materials:
+            for nd in (m.node_tree.nodes if m and m.use_nodes else []):
+                if nd.type == 'TEX_IMAGE' and nd.image is not None and nd.image != full:
+                    print("TEXTURE", nd.image.size[:], "->", full.size[:])
+                    nd.image = full
     bpy.ops.export_scene.gltf(filepath=out, export_format='GLB', use_selection=True,
-                              export_animation_mode='ACTIONS', export_image_format='JPEG', export_jpeg_quality=88)
+                              export_animation_mode='ACTIONS', export_image_format='JPEG', export_jpeg_quality=92)
     print("EXPORTED", out, [a.name for a in bpy.data.actions])
 
 
@@ -870,4 +905,5 @@ def animate(arm, who, leg_len, floor):
 
 if __name__ == "__main__":
     a = sys.argv[sys.argv.index("--") + 1:]
+    TEXTURE = a[3] if len(a) > 3 else None      # optional: the original model's texture, to export at full detail
     build(a[0], a[1], a[2])
