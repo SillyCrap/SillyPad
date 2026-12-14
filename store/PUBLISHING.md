@@ -11,22 +11,16 @@ Text and graphics to paste in are in `store/listing.md`, `store/icon-512.png` an
 2. **New personal accounts must run a closed test first:** at least **12 testers**, opted in for **14 days in a row**,
    before you can publish to everyone (step 9). Start recruiting friends now. Aim for 15 or more, in case someone drops out.
 
-## 2. Public downloads, private code (one time)
-The code stays private in **SillyCrap/SillyPad**. Downloads and the privacy policy are published to the public repo
-**SillyCrap/SillyPad-downloads**, which the app's **Set up your PC** screen and the Bridge's update check use.
-1. Create the public repo **SillyCrap/SillyPad-downloads** (it may be empty).
-2. Make a fine-grained token (GitHub → Settings → Developer settings → Fine-grained tokens) with access to
-   **only SillyPad-downloads** and **Contents: Read and write**. Add it to **SillyCrap/SillyPad → Settings → Secrets and
-   variables → Actions** as `DOWNLOADS_TOKEN`.
-3. Publish a release on SillyPad with a tag such as `v2.1.1`. The Build workflow attaches `SillyPad.apk`,
-   `SillyPadBridge.exe` and `SillyPadBridge-SteamDeck.tar.gz`, then copies them (with the same title and notes, a README
-   and the privacy policy) to SillyPad-downloads. For a release made before this was set up:
-   **Actions → Publish downloads (SillyPad-downloads) → Run workflow**.
-4. Check that https://github.com/SillyCrap/SillyPad-downloads/releases/latest shows those three files.
-5. Only then make SillyPad private: **Settings → General → Danger Zone → Change visibility → Private**.
+## 2. Make the downloads public (one time)
+The app's **Set up your PC** screen downloads SillyPad Bridge from this repo's **GitHub Releases**, so:
+1. On GitHub: **SillyCrap/SillyPad → Settings → General → Change visibility → Public**.
+2. Publish a release: create and push a tag such as `v1.2.0`. The Build workflow then attaches
+   `SillyPad.apk`, `SillyPadBridge.exe` and `SillyPadBridge-SteamDeck.tar.gz` to the release.
+3. Check that https://github.com/SillyCrap/SillyPad/releases/latest shows those three files.
 
-The privacy policy's public address (for Play Console) is
-`https://github.com/SillyCrap/SillyPad-downloads/blob/main/privacy-policy.md`.
+The privacy policy also needs a public web address. Once the repo is public, use
+`https://github.com/SillyCrap/SillyPad/blob/main/store/privacy-policy.md`.
+Before publishing, replace **[your contact email]** in `store/privacy-policy.md` with a real address.
 
 ## 3. Upload key → GitHub secrets (one time)
 Google signs the app for users; you sign uploads with your own **upload key** (`sillypad-upload.jks`).

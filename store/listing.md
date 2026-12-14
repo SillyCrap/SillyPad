@@ -58,7 +58,7 @@ Phones that allow Bluetooth keyboard and mouse mode can also connect without the
 - **App category:** Tools
 - **Tags (suggested):** Remote control, Gaming accessories
 - **Contact email:** your support email (shown publicly on the listing)
-- **Website (optional):** https://github.com/SillyCrap/SillyPad-downloads
+- **Website (optional):** https://github.com/SillyCrap/SillyPad
 
 ## Graphics
 | Asset | File | Notes |

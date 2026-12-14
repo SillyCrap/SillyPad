@@ -182,7 +182,7 @@ class ForegroundWatcher(threading.Thread):
 
 # ----------------------------------------------------------------------------- updates
 
-RELEASES_API = "https://api.github.com/repos/SillyCrap/SillyPad-downloads/releases/latest"
+RELEASES_API = "https://api.github.com/repos/SillyCrap/SillyPad/releases/latest"
 
 
 def latest_release(fetch=None):

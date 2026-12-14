@@ -24,8 +24,8 @@ import java.net.URL
  */
 object BridgeShare {
     /** Where the official builds are published (GitHub Releases, filled by the Build workflow). */
-    const val RELEASES_PAGE = "https://github.com/SillyCrap/SillyPad-downloads/releases/latest"
-    private const val DOWNLOAD_BASE = "https://github.com/SillyCrap/SillyPad-downloads/releases/latest/download/"
+    const val RELEASES_PAGE = "https://github.com/SillyCrap/SillyPad/releases/latest"
+    private const val DOWNLOAD_BASE = "https://github.com/SillyCrap/SillyPad/releases/latest/download/"
     const val WINDOWS = "SillyPadBridge.exe"
     const val DECK = "SillyPadBridge-SteamDeck.tar.gz"
     private const val MAX_AGE_MS = 3L * 24 * 3600 * 1000      // refresh copies older than 3 days
