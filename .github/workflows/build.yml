@@ -26,7 +26,7 @@ jobs:
       - name: Build APK
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon assembleDebug
+          ./gradlew --no-daemon testDebugUnitTest assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk SillyPad.apk
       - uses: actions/upload-artifact@v4
         with:
@@ -94,10 +94,12 @@ jobs:
           pip install -r bridge/requirements.txt
           python bridge/test_windows_startup.py
           python bridge/test_tray.py
+          python bridge/test_screen.py
+          python bridge/test_screen_windows.py
       - name: Build SillyPadBridge.exe
         run: |
           pip install -r bridge/requirements.txt pyinstaller
-          pyinstaller --onefile --noconsole --name SillyPadBridge --icon bridge/sillypad.ico --collect-all vgamepad --hidden-import pystray._win32 --hidden-import pyaudiowpatch --paths bridge bridge/sillypad_bridge.py
+          pyinstaller --onefile --noconsole --name SillyPadBridge --icon bridge/sillypad.ico --collect-all vgamepad --hidden-import pystray._win32 --hidden-import pyaudiowpatch --hidden-import mss --paths bridge bridge/sillypad_bridge.py
       - uses: actions/upload-artifact@v4
         with:
           name: SillyPadBridge-windows

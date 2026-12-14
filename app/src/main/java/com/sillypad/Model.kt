@@ -99,6 +99,8 @@ data class Profile(
     var rightStick: StickMode = StickMode.GAMEPAD,
     /** Show a full on-screen Xbox controller instead of the touchpad. */
     var controller: Boolean = false,
+    /** Second screen: show a PC window (e.g. a DS emulator's touch screen) instead of the touchpad. */
+    var screen: Boolean = false,
     /** The built-in Keyboard & Mouse layout: always available, never edited or deleted. */
     val locked: Boolean = false,
 ) {
@@ -106,7 +108,7 @@ data class Profile(
         .put("name", name).put("keyboard", keyboard)
         .put("buttons", JSONArray().apply { buttons.forEach { put(it.toJson()) } })
         .put("mapping", JSONArray().apply { mapping.forEach { put(it.toJson()) } })
-        .put("leftStick", leftStick.name).put("rightStick", rightStick.name).put("controller", controller)
+        .put("leftStick", leftStick.name).put("rightStick", rightStick.name).put("controller", controller).put("screen", screen)
 
     fun duplicate(newName: String): Profile = fromJson(toJson()).also { it.name = newName }
 
@@ -118,6 +120,7 @@ data class Profile(
             p.leftStick = runCatching { StickMode.valueOf(o.optString("leftStick")) }.getOrDefault(StickMode.GAMEPAD)
             p.rightStick = runCatching { StickMode.valueOf(o.optString("rightStick")) }.getOrDefault(StickMode.GAMEPAD)
             p.controller = o.optBoolean("controller", false)
+            p.screen = o.optBoolean("screen", false)
             return p
         }
 
@@ -144,8 +147,11 @@ data class Profile(
                 buttons += CustomButton("New tab", Action.key(KeyMap.letter('t'), KeyMap.MOD_LCTRL), 0.88f, 0.2f, 64)
                 buttons += CustomButton("Close", Action.key(KeyMap.letter('w'), KeyMap.MOD_LCTRL), 0.88f, 0.55f, 64)
             }
-            return mutableListOf(gaming, browsing, steamDeck())
+            return mutableListOf(gaming, browsing, steamDeck(), secondScreen())
         }
+
+        /** A PC window on the phone, e.g. a DS emulator's bottom screen; your controller plays. */
+        fun secondScreen() = Profile("Second screen", keyboard = false, screen = true)
 
         /** Steam's own controls, as Steam-button chords on the (virtual) Xbox controller. */
         fun steamDeck() = Profile("Steam Deck", keyboard = false).apply {
@@ -213,7 +219,7 @@ const val MODE_BLUETOOTH = 1
 
 /** Version of the starter-layout set (2 = adds Steam Deck). */
 /** Version of the starter-layout set (2 = adds Steam Deck, 3 = Gaming becomes an on-screen controller). */
-const val STARTERS = 3
+const val STARTERS = 4
 /** Default pointer speed. */
 const val DEFAULT_SPEED = 2.0f
 
@@ -253,6 +259,8 @@ class AppState(
     var buddyVolume: Float = 0.7f,
     var loveStiffles: Float = 0.3f,          // how much each buddy likes you (their long-term memory)
     var loveLarry: Float = 0.3f,
+    var screenQuality: String = "balanced",  // second screen: sharp / balanced / fast
+    var screenSmooth: Boolean = false,       // second screen: smooth scaling (off = crisp pixels)
 ) {
     fun buddyLove(who: Int) = if (who == BUDDY_LARRY) loveLarry else loveStiffles
     fun setBuddyLove(who: Int, v: Float) { if (who == BUDDY_LARRY) loveLarry = v else if (who == BUDDY_STIFFLES) loveStiffles = v }
@@ -290,7 +298,8 @@ class AppState(
                     o.optInt("buddy", BUDDY_STIFFLES).coerceIn(0, 2), o.optBoolean("buddySounds", true),
                     o.optDouble("buddySize", 1.0).toFloat().coerceIn(0.5f, 2f),
                     o.optDouble("buddyVolume", 0.7).toFloat().coerceIn(0f, 1f),
-                    o.optDouble("loveStiffles", 0.3).toFloat().coerceIn(0f, 1f), o.optDouble("loveLarry", 0.3).toFloat().coerceIn(0f, 1f))
+                    o.optDouble("loveStiffles", 0.3).toFloat().coerceIn(0f, 1f), o.optDouble("loveLarry", 0.3).toFloat().coerceIn(0f, 1f),
+                    o.optString("screenQuality", "balanced"), o.optBoolean("screenSmooth", false))
                     .also { st ->
                         // Layouts added in later versions show up once for people who already use the app.
                         if (st.starters < 2) { st.profiles.add(Profile.steamDeck()); st.starters = 2 }
@@ -304,6 +313,7 @@ class AppState(
                             if (kotlin.math.abs(st.sensitivity - 1.4f) < 0.001f) st.sensitivity = DEFAULT_SPEED
                             st.starters = 3
                         }
+                        if (st.starters < 4) { st.profiles.add(Profile.secondScreen()); st.starters = 4 }
                     }
             }.getOrElse { AppState() }
         }
@@ -320,7 +330,7 @@ class AppState(
             .put("setupOffered", setupOffered).put("menuDiscovered", menuDiscovered)
             .put("bassMode", bassMode).put("bassSensitivity", bassSensitivity.toDouble()).put("animations", animations).put("glowStrength", glowStrength.toDouble()).put("splitScreen", splitScreen)
             .put("buddy", buddy).put("buddySounds", buddySounds).put("buddySize", buddySize.toDouble()).put("buddyVolume", buddyVolume.toDouble())
-            .put("loveStiffles", loveStiffles.toDouble()).put("loveLarry", loveLarry.toDouble())
+            .put("loveStiffles", loveStiffles.toDouble()).put("loveLarry", loveLarry.toDouble()).put("screenQuality", screenQuality).put("screenSmooth", screenSmooth)
             .put("profiles", JSONArray().apply { profiles.forEach { put(it.toJson()) } })
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, o.toString()).apply()
     }

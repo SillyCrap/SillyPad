@@ -39,6 +39,27 @@ Bluetooth mode (no PC software, on phones that allow it) is still available: men
 Get **SillyPad.apk** (phone) and, optionally, **SillyPadBridge.exe** (Windows) or **SillyPadBridge-SteamDeck.tar.gz** (Steam Deck / Linux) for in-game rumble, from this repo's
 **Releases** page. Every push also builds both: open the **Actions** tab → latest run → **Artifacts**.
 
+## New in 2.0: a real silly pad
+
+### Buddies: Stiffles the Goat and Larry the Llama
+A cardboard rag-doll companion lives on your screen (menu → Look and feel → Buddy). They never block your taps.
+- **Tilt** the phone and they tumble that way, bouncing and bonking off the screen edges.
+- **Tap** them, or tap them three times to make them laugh. **Scratch their head** and they love it.
+  **Poke their butt** and they fart.
+- Game **rumble** startles them (Larry is harder to scare); **bass** makes them dance; **shaking** the phone makes them dizzy.
+- They react to your **controller** too: they bounce with button presses, lean with the sticks and brace on the triggers.
+- **Mash** a button and they get fed up: they charge that side of the screen and head-butt it.
+- Left alone, a small **AI brain** decides what they do. They have needs (energy, boredom, affection, annoyance,
+  curiosity), so they wander, lick the screen, follow your finger, check out where you tapped, nap, sulk or show off.
+  They **remember** how you treat them.
+- All their noises are synthesized in the app. `store/make_buddies.py` cuts new art into puppet pieces.
+
+### Second screen (Windows Bridge 2.0)
+Show a PC window on the phone and touch it: made for DS emulators. Pick the **Second screen** layout (or turn on
+*Second screen* in any layout), tap **Source**, pick the emulator window and **Bottom half**. Your taps become mouse
+clicks and drags there, and your controller plays as usual. The picture uses its own connection, so it never slows
+down your input, and it drops frames rather than lag behind on a slow network.
+
 ## Screen layout (landscape)
 
 No menu bar takes up space. The whole screen is touchpad and keyboard, plus a slim **handle** on the edge (▌):

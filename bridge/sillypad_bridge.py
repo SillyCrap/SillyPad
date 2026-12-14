@@ -42,6 +42,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sillypad_net as net  # noqa: E402  (shared Wi-Fi protocol)
+import sillypad_screen as screen  # noqa: E402  (second screen)
 
 VENDOR_PAGE, VENDOR_USAGE = 0xFF00, 0x0001     # SillyPad's rumble collection
 DESKTOP_PAGE, GAMEPAD_USAGE = 0x0001, 0x0005   # SillyPad's gamepad collection
@@ -540,7 +541,9 @@ class Bridge:
                 self.awaiting_approval = None
         for attempt in (1, 2):
             try:
-                self.server = net.NetServer(name, trust, self.on_net_events, tracked_approve, log=log).start()
+                on_screen = screen.screen_handler(screen.WinSource, log=log) if sys.platform == "win32" else None
+                self.server = net.NetServer(name, trust, self.on_net_events, tracked_approve, log=log,
+                                            on_screen=on_screen).start()
                 self.bass = net.BassCapture(open_wasapi_loopback,
                                             lambda lvl: self.server and self.server.send_bass(lvl), log=log)
                 return
@@ -673,6 +676,7 @@ def run_bridge(rumble):
 
 def main():
     global _console
+    screen.make_dpi_aware()          # before any window exists: real pixels for the second screen
     ap = argparse.ArgumentParser(description="SillyPad Bridge: Xbox controller + in-game rumble for SillyPad")
     ap.add_argument("--list", action="store_true", help="write HID devices to the log and exit")
     ap.add_argument("--no-rumble", action="store_true", help="don't send rumble to the phone")

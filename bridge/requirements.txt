@@ -3,3 +3,4 @@ vgamepad==0.2.0
 pystray==0.19.5
 pillow==13.0.0
 pyaudiowpatch==0.2.12.9
+mss==10.2.0

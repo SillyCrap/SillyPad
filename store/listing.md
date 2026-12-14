@@ -36,6 +36,12 @@ Connect a Bluetooth controller (GameSir, Xbox, PlayStation and more) to your pho
 • Six colour schemes, emoji tap bubbles, and a glowing border when the game rumbles
 • Game rules on Windows: the phone switches to the right layout when a game starts
 
+🐐 MEET STIFFLES AND LARRY
+A cardboard goat and llama who live on your screen. Tilt the phone and they tumble. Scratch their heads and they love you (and remember it). Poke their butts at your own risk. They jump when the game rumbles, dance to the bass, lick the screen when bored and head-butt the side if you mash buttons.
+
+🖥 SECOND SCREEN
+Show a PC window on your phone and touch it, perfect for a DS emulator's touch screen.
+
 📶 WORKS ANYWHERE
 Connect over your home Wi-Fi, your phone's hotspot or a USB cable. No internet needed, and your input never leaves your phone and computer.
 

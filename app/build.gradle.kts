@@ -17,6 +17,7 @@ android {
         // BuddyRenderTest draws the buddies to PNGs; only when asked: ./gradlew testDebugUnitTest -PbuddyFrames
         unitTests.all {
             if (project.hasProperty("buddyFrames")) it.systemProperty("buddyFrames", "1")
+            if (project.hasProperty("screenE2E")) it.systemProperty("screenE2E", "1")
             System.getenv("ROBOLECTRIC_REPO")?.let { url -> it.systemProperty("robolectric.dependency.repo.url", url) }
         }
     }
@@ -27,8 +28,8 @@ android {
         applicationId = "io.github.sillycrap.sillypad"
         minSdk = 28          // BluetoothHidDevice requires Android 9+
         targetSdk = 36       // Google Play requires Android 16 (API 36) for new apps and updates
-        versionCode = 7
-        versionName = "1.6.0"
+        versionCode = 8
+        versionName = "2.0.0"
     }
     signingConfigs {
         if (keystoreProps.isNotEmpty()) create("release") {

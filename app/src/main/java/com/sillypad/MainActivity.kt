@@ -59,6 +59,10 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     /** Stiffles / Larry. Kept across rebuilds so they don't teleport when the layout changes. */
     private var buddy: BuddyView? = null
     private val buddyVoice = BuddyVoice()
+    /** Second screen: the PC window shown in the middle (layouts with "Second screen" on). */
+    private var screenView: ScreenView? = null
+    private var screenLink: ScreenLink? = null
+    private var pickingSource = false
     private var wheel: ScrollWheelView? = null
     private var menuHint: TextView? = null
     // Camera cutout (from window insets): the scroll wheel lives in that strip.
@@ -178,7 +182,19 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         // Middle: the touchpad with its click bars, or (Gaming layout) a full on-screen controller.
         val middle = FrameLayout(this)
         controllerView = null
-        if (p.controller) {
+        screenView = null
+        if (p.screen) {
+            touchpad = null
+            val sv = ScreenView(this, s).also { it.smooth = state.screenSmooth; it.link = screenLink }
+            screenView = sv
+            middle.addView(sv, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
+            middle.addView(TextView(this).apply {
+                text = "Source"; setTextColor(s.text); textSize = 12f; typeface = Typeface.DEFAULT_BOLD
+                setPadding(dp(12), dp(5), dp(12), dp(5)); alpha = 0.85f
+                background = GradientDrawable().apply { setColor(s.surface); cornerRadius = dp(14).toFloat() }
+                setOnClickListener { pickScreenSource() }
+            }, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(0, dp(8), dp(8), 0) })
+        } else if (p.controller) {
             touchpad = null
             controllerView = VirtualControllerView(this, router, s)
             middle.addView(controllerView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
@@ -193,7 +209,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         val layer = ButtonLayer(this, router, s, p, onMoved = { save() }, onEditRequest = { editButton(it, false) })
         layer.editing = editing
         middle.addView(layer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply {
-            if (!p.controller) setMargins(dp(90), 0, dp(90), 0)
+            if (!p.controller && !p.screen) setMargins(dp(90), 0, dp(90), 0)
         })
         content.addView(middle, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
 
@@ -298,6 +314,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             }
         }
         updateBackHandling()
+        updateScreenLink()
     }
 
     /** Ask for the display's fastest refresh rate: most phones sample touch at the refresh rate. */
@@ -491,6 +508,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         state.all.forEachIndexed { i, prof ->
             val sub = when {
                 prof.locked -> "Default: keyboard and touchpad"
+                prof.screen -> "A PC window on the phone"
                 prof.controller -> "On-screen controller"
                 prof.keyboard -> "Touchpad and keyboard"
                 else -> "Touchpad"
@@ -506,7 +524,18 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         header("This layout: ${p.name}")
         val cur = card()
         toggle(cur, "On-screen controller", "Sticks, D-pad and buttons instead of the touchpad", p.controller) { v ->
-            closeDrawer { requireEditable { state.profile.controller = v; save(); rebuild() } }
+            closeDrawer { requireEditable { state.profile.controller = v; if (v) state.profile.screen = false; save(); rebuild() } }
+        }
+        toggle(cur, "Second screen", "Show a PC window here, like a DS emulator's touch screen", p.screen) { v ->
+            closeDrawer { requireEditable { state.profile.screen = v; if (v) state.profile.controller = false; save(); rebuild() } }
+        }
+        if (p.screen) {
+            row(cur, "Choose what to show", "A window on your PC, or part of it") { pickScreenSource() }
+            row(cur, "Picture", "Sharper, or faster on a slow network",
+                state.screenQuality.replaceFirstChar { it.uppercase() }) { screenQualityDialog() }
+            toggle(cur, "Smooth picture", "Off keeps pixel-art games crisp", state.screenSmooth) { v ->
+                state.screenSmooth = v; save(); screenView?.smooth = v
+            }
         }
         toggle(cur, "Keyboard", "Full keyboard along the bottom", p.keyboard) { v ->
             closeDrawer { requireEditable { state.profile.keyboard = v; save(); rebuild() } }
@@ -831,6 +860,77 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         Dialogs.showTryItDialog(this, "Bubble size", box) { save() }
     }
 
+    // ---------- Second screen ----------
+
+    private val screenListener = object : ScreenLink.Listener {
+        override fun onScreenFrame(bmp: android.graphics.Bitmap, done: () -> Unit) {
+            screenView?.show(bmp); done()
+        }
+        override fun onScreenStatus(text: String) {
+            screenView?.let { if (text.startsWith("Showing")) it.status = text else { it.status = text; it.clear() } }
+        }
+        override fun onScreenList(windows: List<Pair<String, String>>) {
+            if (!pickingSource || isFinishing) return
+            pickingSource = false
+            if (windows.isEmpty()) { Toast.makeText(this@MainActivity, "No windows found on the PC", Toast.LENGTH_LONG).show(); return }
+            AlertDialog.Builder(this@MainActivity).setTitle("Show which window?")
+                .setItems(windows.map { it.second }.toTypedArray()) { _, i ->
+                    val (id, title) = windows[i]
+                    val parts = listOf("all" to "Whole window", "bottom" to "Bottom half (DS touch screen)", "top" to "Top half",
+                        "left" to "Left half", "right" to "Right half")
+                    AlertDialog.Builder(this@MainActivity).setTitle(title)
+                        .setItems(parts.map { it.second }.toTypedArray()) { _, j ->
+                            screenLink?.select(id, parts[j].first, state.screenQuality, title)
+                        }.show()
+                }
+                .setNegativeButton("Cancel", null).show()
+        }
+    }
+
+    /** The second-screen connection runs while a second-screen layout is up and the PC is connected. */
+    private fun updateScreenLink() {
+        if (!ready) return
+        val sv = screenView
+        val target = net.target
+        val bridgeTooOld = net.connected && net.bridgeVersion.isNotEmpty() && older(net.bridgeVersion, "2.0.0") ||
+            net.connected && net.bridgeVersion.isEmpty()
+        val want = sv != null && state.connectionMode == MODE_WIFI && net.connected && target != null && !bridgeTooOld
+        if (want) {
+            val link = screenLink ?: ScreenLink(state.phoneId, screenListener).also { screenLink = it }
+            sv!!.link = link
+            link.start(target!!)
+        } else {
+            screenLink?.stop()
+            sv?.clear()
+            sv?.status = when {
+                state.connectionMode != MODE_WIFI -> "The second screen works in Wi-Fi mode: menu → Change → Use Wi-Fi instead."
+                !net.connected -> "Connect to your PC to see its screen here."
+                bridgeTooOld -> "Update SillyPad Bridge on your PC to 2.0 for the second screen: menu → Set up your PC."
+                else -> "Connecting…"
+            }
+        }
+    }
+
+    private fun pickScreenSource() {
+        val link = screenLink
+        if (link == null || !link.active) {
+            Toast.makeText(this, screenView?.status ?: "Connect to your PC first", Toast.LENGTH_LONG).show(); return
+        }
+        pickingSource = true
+        link.requestList()
+        root.postDelayed({ if (pickingSource) { pickingSource = false
+            Toast.makeText(this, "The PC didn't answer. Is SillyPad Bridge 2.0 running?", Toast.LENGTH_LONG).show() } }, 4000)
+    }
+
+    private fun screenQualityDialog() {
+        val opts = listOf("sharp" to "Sharp (good Wi-Fi or USB)", "balanced" to "Balanced", "fast" to "Fast (busy or slow network)")
+        AlertDialog.Builder(this).setTitle("Second screen picture")
+            .setSingleChoiceItems(opts.map { it.second }.toTypedArray(), opts.indexOfFirst { it.first == state.screenQuality }.coerceAtLeast(0)) { d, i ->
+                state.screenQuality = opts[i].first; save(); d.dismiss()
+                Toast.makeText(this, "Applies the next time you choose what to show", Toast.LENGTH_SHORT).show()
+            }.show()
+    }
+
     // ---------- Stiffles / Larry ----------
 
     private fun attachBuddy() {
@@ -871,8 +971,14 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     /** Keep how much the buddy likes you, so they remember next time. */
     private fun rememberBuddy() { buddy?.let { state.setBuddyLove(it.who, it.brain.affection) } }
 
+    override fun onResume() {
+        super.onResume()
+        if (ready) updateScreenLink()
+    }
+
     override fun onPause() {
         super.onPause()
+        if (ready) screenLink?.stop()                 // no streaming in the background
         if (ready && buddy != null) { rememberBuddy(); state.save(this) }
     }
 
@@ -1363,6 +1469,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
                 .setPositiveButton("OK", null).show()
         }
         menuButton?.connected = connected
+        updateScreenLink()
         statusView?.let {
             it.text = if (connected) text else "Not connected"
             it.setTextColor(state.scheme.text)
@@ -1574,6 +1681,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         if (ready) {
             (getSystemService(Context.INPUT_SERVICE) as InputManager).unregisterInputDeviceListener(this)
             shareServer?.stop()
+            screenLink?.stop()
             buddyVoice.release()
             net.stop()
             hid.stop()

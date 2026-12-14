@@ -46,7 +46,7 @@ ID_PLAYER, ID_EXTRA_PAD, ID_EXTRA_RUMBLE = 10, 11, 12
 MAX_PLAYERS = 4                 # Windows' Xbox (XInput) controllers: 4 players
 
 # The bridge's version. Must match the app's versionName (a CI test checks this).
-VERSION = "1.6.0"
+VERSION = "2.0.0"
 
 
 def version_tuple(v):
@@ -382,11 +382,13 @@ class NetServer:
     on_events(events, player)   decoded input (see InputDecoder); player 0 = no controller slot
     approve(id, name)           asked for phones not yet trusted; return True to allow (may block)
     log(msg)                    status messages
+    on_screen(sock, phone_id)   serves a phone's second-screen connection (blocks); None = not offered
     """
 
-    def __init__(self, name, trust, on_events, approve, log=print, port=PORT, host="0.0.0.0"):
+    def __init__(self, name, trust, on_events, approve, log=print, port=PORT, host="0.0.0.0", on_screen=None):
         self.name = name.replace("\n", " ").replace("\t", " ")[:40] or "PC"
         self.trust, self.on_events, self.approve, self.log = trust, on_events, approve, log
+        self.on_screen = on_screen
         self.port, self.host = port, host
         self.clients = {}               # phone id -> _Client
         self.player_of = {}             # (phone id, sub) -> player, remembered across reconnects
@@ -540,7 +542,11 @@ class NetServer:
         client = None
         try:
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)    # no batching: lowest latency
-            hello = parse_hello(self._readline(sock, 10))
+            line = self._readline(sock, 10)
+            if line.startswith("SCREEN "):
+                self._screen(sock, line)
+                return
+            hello = parse_hello(line)
             if hello is None:
                 sock.sendall(b"DENIED bad hello\n")
                 return
@@ -579,6 +585,18 @@ class NetServer:
                 sock.close()
             except OSError:
                 pass
+
+    def _screen(self, sock, line):
+        """A phone's second-screen connection: 'SCREEN 1 <phone id>'. Only for phones already allowed."""
+        parts = line.strip().split(" ")
+        if len(parts) < 3 or parts[1] != PROTO or not self.trust.trusted(parts[2][:64]):
+            sock.sendall(b"DENIED not allowed\n")
+            return
+        if self.on_screen is None:
+            sock.sendall(b"NONE This computer's SillyPad Bridge can't share its screen (yet)\n")
+            return
+        sock.sendall(b"OK\n")
+        self.on_screen(sock, parts[2][:64])
 
     def _cleanup(self, client):
         rel = client.decoder.release_all()           # never leave a key or button held down
