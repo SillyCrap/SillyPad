@@ -56,15 +56,29 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         }
 
         private val FILES = mapOf(BUDDY_STIFFLES to "pets/stiffles.glb", BUDDY_LARRY to "pets/larry.glb")
+
+        /** How fast a planted hoof moves back in each gait (model units/s, measured by store/rig_pets.py):
+         *  walk and run play at the speed that matches how fast the pet is really going, so hooves don't skate. */
+        private val GROUND_SPEED = mapOf(
+            BUDDY_STIFFLES to mapOf("walk" to 0.52f, "run" to 1.84f),
+            BUDDY_LARRY to mapOf("walk" to 0.60f, "run" to 3.04f),
+        )
     }
 
-    /** A loose part on a spring: swings about two axes. */
-    private class Jiggle(val entity: Int, val stiffness: Float, val damping: Float, val limit: Float, val gain: Float, val flutter: Float) {
+    /**
+     * A loose part: a damped pendulum (swings about two axes, [hz] times a second, settling at rate [zeta]).
+     * [hang]: it hangs towards the real "down" whatever the head or tail is doing (the bell, the mug, the scarf).
+     */
+    private class Jiggle(val entity: Int, hz: Float, zeta: Float, val limit: Float, val gain: Float, val hang: Boolean,
+                         val flutter: Float = 0f, val bounce: Boolean = false) {
+        val k = (2 * Math.PI.toFloat() * hz).let { it * it }
+        val c = 2 * zeta * 2 * Math.PI.toFloat() * hz
         var a = 0f; var b = 0f; var va = 0f; var vb = 0f        // degrees, degrees/s
     }
 
     private class Model(val asset: FilamentAsset, val animator: Animator, val clips: Map<String, Int>, val jiggles: List<Jiggle>,
-                        val centre: FloatArray, val half: FloatArray) {
+                        val jaw: Int, val centre: FloatArray, val half: FloatArray) {
+        var lastTurn = 0f
         var inScene = false
         var clip = -1; var time = 0f
         var prevClip = -1; var prevTime = 0f; var fade = 1f
@@ -130,18 +144,18 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         asset.releaseSourceData()
         val animator = asset.instance.animator
         val clips = (0 until animator.animationCount).associateBy { animator.getAnimationName(it) }
-        fun j(name: String, k: Float, c: Float, lim: Float, gain: Float, flutter: Float = 0f) =
-            asset.getFirstEntityByName(name).takeIf { it != 0 }?.let { Jiggle(it, k, c, lim, gain, flutter) }
+        fun j(name: String, hz: Float, zeta: Float, lim: Float, gain: Float, hang: Boolean, flutter: Float = 0f, bounce: Boolean = false) =
+            asset.getFirstEntityByName(name).takeIf { it != 0 }?.let { Jiggle(it, hz, zeta, lim, gain, hang, flutter, bounce) }
         val jiggles = listOfNotNull(
-            j("bell", 38f, 2.2f, 40f, 1.1f),
-            j("mug", 26f, 2.0f, 45f, 1.3f),
-            j("scarf", 55f, 4.5f, 28f, 0.8f, flutter = 7f),
-            j("tongue", 90f, 5f, 10f, 0.5f, flutter = 2f),
-            j("bag_L", 140f, 9f, 8f, 0.3f),
-            j("bag_R", 140f, 9f, 8f, 0.3f),
+            j("bell", 1.3f, 0.06f, 55f, 1.2f, hang = true),
+            j("mug", 1.0f, 0.07f, 60f, 1.3f, hang = true),
+            j("scarf", 2.0f, 0.22f, 35f, 0.9f, hang = true, flutter = 8f),
+            j("tongue", 3.2f, 0.25f, 12f, 0.5f, hang = false, flutter = 3f),
+            j("bag_L", 4.0f, 0.3f, 9f, 0.35f, hang = false, bounce = true),
+            j("bag_R", 4.0f, 0.3f, 9f, 0.35f, hang = false, bounce = true),
         )
         val box = asset.boundingBox
-        Model(asset, animator, clips, jiggles, box.center.copyOf(), box.halfExtent.copyOf()).also { models[who] = it }
+        Model(asset, animator, clips, jiggles, asset.getFirstEntityByName("jaw"), box.center.copyOf(), box.halfExtent.copyOf()).also { models[who] = it }
     }.onFailure { Log.w(TAG, "couldn't load pet $who: $it") }.getOrNull()
 
     override fun onAttachedToWindow() {
@@ -208,7 +222,7 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         }
         val dur = md.animator.getAnimationDuration(md.clip).coerceAtLeast(0.01f)
         val once = pet.anim3d == "startled" || pet.anim3d == "hop"
-        md.time += dt * (if (pet.anim3d == "run" && pet.who == BUDDY_LARRY) 1.3f else 1f)
+        md.time += dt * playbackRate(pet)
         val t = if (once) min(md.time, dur - 0.001f) else md.time % dur
         md.animator.applyAnimation(md.clip, t)
         if (md.fade < 1f && md.prevClip >= 0) {
@@ -218,29 +232,91 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
             md.animator.applyCrossFade(md.prevClip, md.prevTime % pd, 1f - md.fade)
         }
         swing(md, pet, dt)
+        talk(md, pet)
         md.animator.updateBoneMatrices()
     }
 
-    /** Springs on the loose parts, pushed by the body's acceleration (it lags, then swings back). */
+    /** Walk and run play at the pace that matches how fast the pet is moving (hooves don't skate). */
+    private fun playbackRate(pet: BuddyView): Float {
+        val gait = pet.anim3d
+        val ground = GROUND_SPEED[pet.who]?.get(gait) ?: return 1f
+        val md = models[pet.who] ?: return 1f
+        val pxPerUnit = pet.heightPx * 1.15f / (md.half[1] * 2f)
+        return (abs(pet.vxPx) / pxPerUnit / ground).coerceIn(0.5f, 2.5f)
+    }
+
+    /** The jaw moves while the pet is making a noise (on top of whatever the animation does). */
+    private fun talk(md: Model, pet: BuddyView) {
+        val open = pet.mouthOpen
+        if (md.jaw == 0 || open <= 0f) return
+        val tm = engine.transformManager
+        val inst = tm.getInstance(md.jaw); if (inst == 0) return
+        tm.getTransform(inst, tmp)
+        Matrix.rotateM(tmp, 0, 22f * open, 1f, 0f, 0f)            // + opens (measured by the rig script)
+        tm.setTransform(inst, tmp)
+    }
+
+    private val world4 = FloatArray(16)
+    private val inv4 = FloatArray(16)
+    private val vec = FloatArray(4)
+    private val out4 = FloatArray(4)
+
+    /**
+     * The loose parts: each is a damped pendulum. Hanging ones first turn to point at the real "down"
+     * (so the bell hangs straight whatever Stiffles' head is doing), then everything swings, pushed by
+     * the body speeding up / slowing down / turning, and a little by every step.
+     */
     private fun swing(md: Model, pet: BuddyView, dt: Float) {
         val tm = engine.transformManager
         val facing = if (pet.turnDeg in 90f..270f) -1f else 1f
-        val fwd = pet.accelX * facing / 2500f              // speeding up forwards swings parts back
-        val up = pet.accelY / 2500f                        // jolts up and down
+        val g = 9.8f * 230f * context.resources.displayMetrics.density                  // the pets' gravity in px/s² (see BuddyView)
+        // pendulum targets: tilt the way a hanging thing does when its pivot accelerates
+        val fwd = Math.toDegrees(kotlin.math.atan2(-pet.accelX * facing, g).toDouble()).toFloat()
+        val side = Math.toDegrees(kotlin.math.atan2(-pet.accelY, g).toDouble()).toFloat()
+        val turnRate = (pet.turnDeg - md.lastTurn).let { if (it > 180f) it - 360f else if (it < -180f) it + 360f else it } / dt
+        md.lastTurn = pet.turnDeg
         val now = System.nanoTime() / 1e9f
+        val step = when (pet.anim3d) { "walk" -> 9f; "run" -> 16f; "held" -> 10f; else -> 0f }
+        val stepWave = if (step > 0f) step * sin(now * (if (pet.anim3d == "run") 13f else 7f)) else 0f
+        // which way is down, in the 3D scene (y up there)
+        var dx = world.gx; var dy = -world.gy
+        val dl = kotlin.math.hypot(dx, dy).coerceAtLeast(0.001f); dx /= dl; dy /= dl
         for (j in md.jiggles) {
-            val flutter = if (j.flutter > 0f) sin(now * 14f + j.entity) * j.flutter * min(1f, pet.speed / 900f) else 0f
-            j.va += (-j.stiffness * j.a - j.damping * j.va + j.gain * fwd * 60f) * dt * 10f
-            j.vb += (-j.stiffness * j.b - j.damping * j.vb + j.gain * up * 60f) * dt * 10f
-            j.a = (j.a + j.va * dt).coerceIn(-j.limit, j.limit)
-            j.b = (j.b + j.vb * dt).coerceIn(-j.limit, j.limit)
             val inst = tm.getInstance(j.entity)
             if (inst == 0) continue
+            val targetA = (fwd + stepWave) * j.gain + (if (j.bounce) side * 0.6f else 0f)
+            val targetB = (-turnRate * 0.04f + (if (j.bounce) 0f else side * 0.5f)) * j.gain
+            j.va += (j.k * (targetA - j.a) - j.c * j.va) * dt
+            j.vb += (j.k * (targetB - j.b) - j.c * j.vb) * dt
+            j.a = (j.a + j.va * dt).coerceIn(-j.limit, j.limit)
+            j.b = (j.b + j.vb * dt).coerceIn(-j.limit, j.limit)
             tm.getTransform(inst, tmp)
+            if (j.hang) hangDown(tm, inst, dx, dy)
+            val flutter = if (j.flutter > 0f) sin(now * 15f + j.entity) * j.flutter * min(1f, 0.2f + pet.speed / 900f) else 0f
             Matrix.rotateM(tmp, 0, j.a + flutter, 1f, 0f, 0f)
             Matrix.rotateM(tmp, 0, j.b, 0f, 0f, 1f)
             tm.setTransform(inst, tmp)
         }
+    }
+
+    /** Turns a bone (whose local transform is in [tmp]) so that it points along the real "down" (dx, dy, 0). */
+    private fun hangDown(tm: com.google.android.filament.TransformManager, inst: Int, dx: Float, dy: Float) {
+        tm.getWorldTransform(inst, world4)
+        // the bone points along its own +Y
+        var bx = world4[4]; var by = world4[5]; var bz = world4[6]
+        val bl = kotlin.math.sqrt(bx * bx + by * by + bz * bz).coerceAtLeast(1e-6f); bx /= bl; by /= bl; bz /= bl
+        // axis = bone x down, angle between them
+        val ax = by * 0f - bz * dy; val ay = bz * dx - bx * 0f; val az = bx * dy - by * dx
+        val sinA = kotlin.math.sqrt(ax * ax + ay * ay + az * az)
+        val cosA = bx * dx + by * dy
+        val angle = Math.toDegrees(kotlin.math.atan2(sinA, cosA).toDouble()).toFloat()
+        if (sinA < 1e-4f || angle < 0.5f) return
+        // the axis, in the bone's own frame: through the inverse of its world transform (direction only)
+        if (!Matrix.invertM(inv4, 0, world4, 0)) return
+        vec[0] = ax / sinA; vec[1] = ay / sinA; vec[2] = az / sinA; vec[3] = 0f
+        Matrix.multiplyMV(out4, 0, inv4, 0, vec, 0)
+        val l = kotlin.math.sqrt(out4[0] * out4[0] + out4[1] * out4[1] + out4[2] * out4[2]).coerceAtLeast(1e-6f)
+        Matrix.rotateM(tmp, 0, angle, out4[0] / l, out4[1] / l, out4[2] / l)
     }
 
     /** Puts the model where the pet is: feet on its floor line, turned, tipped and rolled like the cardboard one. */

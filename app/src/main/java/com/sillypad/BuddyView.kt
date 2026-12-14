@@ -599,6 +599,22 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         if (!force && now - lastSound < 450) return
         lastSound = now
         voice?.play(who, s)
+        talkStart = now
+        talkUntil = now + when (s) {                     // roughly how long each noise lasts: the mouth moves meanwhile
+            BuddySound.SNORE -> 1400L; BuddySound.LAUGH, BuddySound.SLURP -> 900L; BuddySound.MUNCH -> 800L
+            BuddySound.TAP, BuddySound.HMPH -> 300L; else -> 600L
+        }
+    }
+    private var talkStart = 0L
+    private var talkUntil = 0L
+
+    /** How open the mouth should be right now (0..1), while making a noise. For the 3D jaw. */
+    val mouthOpen: Float get() {
+        val now = SystemClock.uptimeMillis()
+        if (now >= talkUntil) return 0f
+        val t = (now - talkStart) / 1000f
+        val fade = min(1f, (talkUntil - now) / 120f)
+        return (0.45f + 0.55f * abs(sin(t * 18f))) * fade
     }
 
     /** Jump away from "down". */
@@ -904,6 +920,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
     var accelX = 0f; private set
     var accelY = 0f; private set
     val speed get() = hypot(vx, vy)
+    val vxPx get() = vx
     val squashAmount get() = squash
     val shown get() = placed && !away
 
