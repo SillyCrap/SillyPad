@@ -37,6 +37,8 @@ StartLimitIntervalSec=0
 
 [Service]
 ExecStart=/usr/bin/python3 $DEST/sillypad_bridge_linux.py
+# Bass rumble listens to this user's audio session
+Environment=SILLYPAD_USER=$TARGET_USER
 Restart=always
 RestartSec=2
 # Input forwarding gets priority over background work, for low latency.

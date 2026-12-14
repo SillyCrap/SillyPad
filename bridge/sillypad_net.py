@@ -14,13 +14,17 @@ Protocol (port 47800, UDP for discovery and TCP for input)
              bridge -> phone: 4 rumble [big, small], 0 ping,
                               5 switch layout: utf-8 "<layout name>\n<program>" ("" name = back to before)
              phone -> bridge: 7 layout list starts, 6 one layout name (utf-8) - sent on connect/changes
+             bridge -> phone: 8 bass level [0-255] (only while the phone asked for it)
+             phone -> bridge: 9 bass wanted [1 = measure the PC's bass, 0 = stop]
   Either side drops the connection after 6 s of silence (both ping every second).
 
 Security: a phone must be approved once (Windows asks; Steam Deck accepts new phones only
 during a pairing window after it starts). Approved phones are remembered.
 """
 import json
+import math
 import os
+from array import array
 import socket
 import struct
 import threading
@@ -32,6 +36,7 @@ PROTO = "1"
 DISCOVER = b"SILLYPAD_DISCOVER 1"
 ID_PING, ID_KEYBOARD, ID_MOUSE, ID_GAMEPAD, ID_RUMBLE = 0, 1, 2, 3, 4
 ID_SWITCH_LAYOUT, ID_LAYOUT_NAME, ID_LAYOUTS_CLEAR = 5, 6, 7
+ID_BASS, ID_BASS_WANTED = 8, 9
 REPORT_SIZES = {ID_KEYBOARD: 8, ID_MOUSE: 5, ID_GAMEPAD: 13}
 IDLE_TIMEOUT = 10.0     # seconds of silence before giving up on a phone (Wi-Fi hiccups are shorter)
 
@@ -101,6 +106,8 @@ class InputDecoder:
         rid, body = payload[0], bytes(payload[1:])
         if rid == ID_LAYOUTS_CLEAR:
             return [("layouts_clear",)]
+        if rid == ID_BASS_WANTED:
+            return [("bass_wanted", bool(body[:1] == b"\x01"))]
         if rid == ID_LAYOUT_NAME:
             return [("layout_name", body.decode("utf-8", "replace")[:60])] if body else []
         if REPORT_SIZES.get(rid) != len(body):
@@ -205,6 +212,120 @@ class TrustStore:
             pass
 
 
+# ----------------------------------------------------------------------------- bass rumble
+
+class BassMeter:
+    """How much deep bass (below ~120 Hz) is in an audio stream, as 0..1 levels (50 per second).
+
+    Two one-pole low-pass filters keep the bass, a very slow one removes the DC offset, and the
+    RMS of each 20 ms window is compared with the loudest recent bass (which fades over ~10 s),
+    so it adapts to the volume. True silence is 0. Pure Python: no audio libraries needed."""
+
+    def __init__(self, rate=48000, channels=2, cutoff=120.0, window_ms=20, sensitivity=1.0):
+        self.rate, self.channels = rate, max(1, channels)
+        self.a = 1 - math.exp(-2 * math.pi * cutoff / rate)
+        self.adc = 1 - math.exp(-2 * math.pi * 15.0 / rate)
+        self.lp1 = self.lp2 = self.dc = 0.0
+        self.window = max(1, int(rate * window_ms / 1000))
+        self.acc, self.n = 0.0, 0
+        self.peak = 0.02
+        self.sensitivity = sensitivity
+        self._tail = b""
+
+    def feed(self, pcm):
+        """16-bit little-endian interleaved PCM bytes -> list of new levels."""
+        pcm = self._tail + bytes(pcm)
+        frame = 2 * self.channels
+        usable = len(pcm) - len(pcm) % frame
+        self._tail = pcm[usable:]
+        samples = array("h")
+        samples.frombytes(pcm[:usable])
+        a, adc, lp1, lp2, dc = self.a, self.adc, self.lp1, self.lp2, self.dc
+        acc, n, win, ch = self.acc, self.n, self.window, self.channels
+        # Mix every channel: on 5.1/7.1 the subwoofer has its own (LFE) channel, and that's the bass we want.
+        scale = 1 / (32768 * ch)
+        levels = []
+        for i in range(0, len(samples), ch):
+            if ch == 2:
+                x = (samples[i] + samples[i + 1]) * scale
+            elif ch == 1:
+                x = samples[i] * scale
+            else:
+                x = sum(samples[i:i + ch]) * scale
+            lp1 += a * (x - lp1)
+            lp2 += a * (lp1 - lp2)
+            dc += adc * (lp2 - dc)
+            y = lp2 - dc
+            acc += y * y
+            n += 1
+            if n >= win:
+                levels.append(self._level(math.sqrt(acc / n)))
+                acc, n = 0.0, 0
+        self.lp1, self.lp2, self.dc, self.acc, self.n = lp1, lp2, dc, acc, n
+        return levels
+
+    def _level(self, rms):
+        self.peak = max(rms, self.peak * 0.9986, 0.02)      # loudest recent bass, fading over ~10 s
+        if rms < 0.003:                                      # silence (about -50 dB)
+            return 0.0
+        return min(1.0, (rms / self.peak) ** 1.6 * self.sensitivity)
+
+
+class BassCapture:
+    """Listens to what the computer is playing and sends bass levels, while the phone wants them.
+
+    open_source() -> (read, rate, channels, close): platform-specific (WASAPI loopback on Windows,
+    PipeWire monitor on Linux). The sound itself never leaves the computer: only the level does."""
+
+    def __init__(self, open_source, send_level, log=print):
+        self.open_source, self.send_level, self.log = open_source, send_level, log
+        self.running = False
+        self.thread = None
+
+    def set_wanted(self, on):
+        if on and not self.running:
+            self.running = True
+            self.thread = threading.Thread(target=self._run, daemon=True)
+            self.thread.start()
+        elif not on and self.running:
+            self.running = False
+
+    def _run(self):
+        failures = 0
+        last = -1
+        while self.running:
+            try:
+                read, rate, channels, close = self.open_source()
+            except Exception as e:  # noqa: BLE001
+                failures += 1
+                if failures == 1:
+                    self.log(f"Bass rumble: can't listen to the computer's audio ({e!r}); retrying.")
+                time.sleep(min(30, 2 * failures))
+                continue
+            self.log("Bass rumble: listening to the computer's audio (only the bass level is sent).")
+            meter = BassMeter(rate, channels)
+            try:
+                while self.running:
+                    data = read()
+                    if not data:
+                        break
+                    for lvl in meter.feed(data):
+                        q = int(lvl * 255)
+                        if q != last:
+                            last = q
+                            self.send_level(lvl)
+            except Exception as e:  # noqa: BLE001  (device changed, stream ended…)
+                self.log(f"Bass rumble: audio stream ended ({e!r}); reopening.")
+            finally:
+                try:
+                    close()
+                except Exception:  # noqa: BLE001
+                    pass
+            time.sleep(0.5)
+        self.send_level(0.0)
+        self.log("Bass rumble: stopped listening.")
+
+
 # ----------------------------------------------------------------------------- server
 
 class NetServer:
@@ -271,6 +392,10 @@ class NetServer:
     # --- outgoing ---
     def send_rumble(self, big, small):
         self._send(bytes([ID_RUMBLE, max(0, min(255, int(big))), max(0, min(255, int(small)))]))
+
+    def send_bass(self, level):
+        """Bass level 0..1 for the phone's bass rumble."""
+        self._send(bytes([ID_BASS, max(0, min(255, int(level * 255)))]))
 
     def send_switch_layout(self, layout, program=""):
         """Ask the phone to switch to a layout ("" = back to the one it had before)."""
@@ -368,6 +493,8 @@ class NetServer:
             rel = decoder.release_all()             # never leave a key or button held down
             if rel:
                 self._deliver(rel)
+            if self.client is sock or self.client is None:
+                self._deliver([("bass_wanted", False)])   # nobody to send bass to: stop listening
             was_current = self.client is sock
             self._drop_client(only=sock)
             try:

@@ -76,10 +76,51 @@ class TouchpadView(ctx: Context, private val hid: HidController, private val sch
         background = GradientDrawable().apply { setColor(scheme.pad); cornerRadius = 14 * density }
     }
 
+    // ---- animations: a ripple where the finger lands, a fading trail while it moves
+    private class Ripple(val x: Float, val y: Float, val t: Long)
+    private val ripples = ArrayList<Ripple>()
+    private val trail = java.util.ArrayDeque<FloatArray>()           // x, y, time
+    private val fxPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    private fun addRipple(x: Float, y: Float) {
+        if (!Fx.on) return
+        if (ripples.size > 6) ripples.removeAt(0)
+        ripples += Ripple(x, y, SystemClock.uptimeMillis()); postInvalidateOnAnimation()
+    }
+
+    private fun addTrail(x: Float, y: Float) {
+        if (!Fx.full) return
+        trail.addLast(floatArrayOf(x, y, SystemClock.uptimeMillis().toFloat()))
+        while (trail.size > 24) trail.removeFirst()
+        postInvalidateOnAnimation()
+    }
+
+    private fun drawFx(c: Canvas) {
+        val now = SystemClock.uptimeMillis()
+        val rippleMs = if (Fx.full) 420f else 260f
+        val it = ripples.iterator()
+        while (it.hasNext()) {
+            val r = it.next(); val t = (now - r.t) / rippleMs
+            if (t >= 1f) { it.remove(); continue }
+            fxPaint.style = Paint.Style.STROKE; fxPaint.strokeWidth = 2.5f * density * (1f - t)
+            fxPaint.color = (scheme.accent and 0x00FFFFFF) or (((1f - t) * 180).toInt() shl 24)
+            c.drawCircle(r.x, r.y, (10 + 46 * t) * density, fxPaint)
+        }
+        while (trail.isNotEmpty() && now - trail.first()[2] > 260) trail.removeFirst()
+        fxPaint.style = Paint.Style.FILL
+        for (p in trail) {
+            val a = 1f - (now - p[2]) / 260f
+            fxPaint.color = (scheme.accent and 0x00FFFFFF) or ((a * 90).toInt().coerceIn(0, 255) shl 24)
+            c.drawCircle(p[0], p[1], 7 * density * a, fxPaint)
+        }
+        if (ripples.isNotEmpty() || trail.isNotEmpty()) postInvalidateOnAnimation()
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        drawFx(canvas)
         val cx = width / 2f; var y = height / 2f - 10 * density
-        for (line in listOf("tap = left click  ·  hold = right click", "2 fingers = scroll")) {
+        for (line in listOf("tap = left click  ·  hold = right click", "2 fingers = scroll  ·  pinch = zoom")) {
             canvas.drawText(line, cx, y, hintPaint); y += 20 * density
         }
     }
@@ -96,6 +137,7 @@ class TouchpadView(ctx: Context, private val hid: HidController, private val sch
             MotionEvent.ACTION_DOWN -> {
                 requestUnbufferedDispatch(e)   // deliver moves immediately, not once per frame
                 downTime = SystemClock.uptimeMillis(); maxPointers = 1; travel = 0f; pinched = false; twoMode = 0
+                addRipple(e.x, e.y)
                 lastX = e.x; lastY = e.y; remX = 0f; remY = 0f; longPressFired = false
                 postDelayed(longPress, holdMs)
             }
@@ -151,6 +193,7 @@ class TouchpadView(ctx: Context, private val hid: HidController, private val sch
                     remX += dx / density * gain; remY += dy / density * gain
                     val ix = remX.toInt(); val iy = remY.toInt()
                     if (ix != 0 || iy != 0) { hid.mouseMove(ix, iy); remX -= ix; remY -= iy }
+                    addTrail(e.x, e.y)                                 // drawn after the move was sent
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {

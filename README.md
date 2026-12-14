@@ -239,6 +239,17 @@ It also works on any Linux PC: `sudo python3 bridge/linux/sillypad_bridge_linux.
 - Tips: two Bluetooth links (controller → phone → PC) work best with Wi-Fi on **5 GHz** or off,
   since 2.4 GHz Wi-Fi shares the radio band. Keep the phone within a few meters of the PC.
 
+## Bass rumble
+Menu → Mouse and controller → **Bass rumble**: **Off / Glow only / Glow + vibrate**, with a sensitivity slider.
+SillyPad Bridge listens to what your PC or Steam Deck is playing and sends the phone only **how strong the deep bass is**
+(below ~120 Hz, including a 5.1/7.1 subwoofer channel), 50 times a second. No sound ever leaves the computer, and it
+only listens while bass rumble is on. It uses about 1% of one CPU core. **Glow strength** sets how bright the glow is.
+
+## Animations
+Touchpad ripples and trails, key pops, controller button flashes and stick trails, a staggered menu, a shimmer when
+the PC connects, and a crossfade when switching layouts. Menu → Look and feel → **Animations**: Full / Subtle / Off.
+They're always drawn after your input has been sent, so they never add lag.
+
 ## Color schemes
 **Drawer → Color scheme**: Midnight, Ocean, Ember, Forest, Neon, Light.
 

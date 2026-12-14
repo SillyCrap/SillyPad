@@ -88,6 +88,22 @@ object Rumble {
         }
     }
 
+    /** A short buzz (bass hits): [ms] long at [strength] 0..1, on the controller, the phone or both. */
+    fun pulse(ctx: Context, target: Int, devices: List<InputDevice>, strength: Float, ms: Long = 70) {
+        val amp = amp(strength)
+        if (target != PHONE) for (dev in devices) runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = dev.vibratorManager
+                if (vm.vibratorIds.isNotEmpty())
+                    vm.vibrate(CombinedVibration.createParallel(VibrationEffect.createOneShot(ms, amp)))
+            } else @Suppress("DEPRECATION") dev.vibrator.takeIf { it.hasVibrator() }?.vibrate(VibrationEffect.createOneShot(ms, amp))
+        }
+        if (target != CONTROLLER || devices.none { controllerCanRumble(it) }) runCatching {
+            phoneVibrator(ctx)?.takeIf { it.hasVibrator() }?.vibrate(VibrationEffect.createOneShot(ms,
+                if (phoneVibrator(ctx)?.hasAmplitudeControl() == true) amp else VibrationEffect.DEFAULT_AMPLITUDE))
+        }
+    }
+
     fun stopAll(ctx: Context, devices: List<InputDevice>) {
         controllers(devices, 0f, 0f)
         phone(ctx, 0f, 0f)

@@ -88,7 +88,7 @@ jobs:
       - name: Build SillyPadBridge.exe
         run: |
           pip install -r bridge/requirements.txt pyinstaller
-          pyinstaller --onefile --noconsole --name SillyPadBridge --icon bridge/sillypad.ico --collect-all vgamepad --hidden-import pystray._win32 --paths bridge bridge/sillypad_bridge.py
+          pyinstaller --onefile --noconsole --name SillyPadBridge --icon bridge/sillypad.ico --collect-all vgamepad --hidden-import pystray._win32 --hidden-import pyaudiowpatch --paths bridge bridge/sillypad_bridge.py
       - uses: actions/upload-artifact@v4
         with:
           name: SillyPadBridge-windows

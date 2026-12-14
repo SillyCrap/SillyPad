@@ -83,6 +83,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             runCatching { hideSystemBars() }
             runCatching { preferFastestDisplayMode() }   // nice-to-have: never worth a crash
             state = AppState.load(this)
+            Fx.level = state.animations
             hid = HidController(applicationContext).also {
                 it.listener = this; it.keepAwake = state.keepAwake
                 it.autoHost = state.lastHost.ifEmpty { null }
@@ -155,7 +156,12 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         if (ready) shareLayoutNames()                  // layout added/renamed/removed: tell the PC
     }
 
-    private fun rebuild() {
+    /** Rebuild the screen. With [crossfade], the old screen fades out over the new one. */
+    private fun rebuild(crossfade: Boolean = false) {
+        val snapshot = if (crossfade && Fx.on && ::root.isInitialized && root.width > 0) runCatching {
+            android.graphics.Bitmap.createBitmap(root.width, root.height, android.graphics.Bitmap.Config.ARGB_8888)
+                .also { root.draw(android.graphics.Canvas(it)) }
+        }.getOrNull() else null
         val s = state.scheme
         val p = state.profile
         window.decorView.setBackgroundColor(s.bg)
@@ -252,12 +258,19 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         effects = EffectsView(this, s).also {
             it.emojis = EMOJI_SETS[state.emojiSet.coerceIn(0, EMOJI_SETS.lastIndex)].second
             it.bubbleScale = state.bubbleScale
+            it.glowStrength = state.glowStrength
         }
         root.addView(effects, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         root.onFingerDown = { x, y -> effects?.tap(x, y) }
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placeMenuHint() }
 
         setContentView(root)
+        snapshot?.let { bmp ->
+            val img = ImageView(this).apply { setImageBitmap(bmp); scaleType = ImageView.ScaleType.FIT_XY }
+            root.addView(img, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            img.animate().alpha(0f).setDuration(if (Fx.full) 260 else 150)
+                .withEndAction { (img.parent as? ViewGroup)?.removeView(img); bmp.recycle() }.start()
+        }
         root.isFocusableInTouchMode = true
         root.requestFocus()
         // Low latency: hand touch and controller events to us the instant they arrive,
@@ -330,6 +343,12 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         panel.animate().translationX(0f).setDuration(160).start()
         scrim?.apply { alpha = 0f; visibility = View.VISIBLE; animate().alpha(1f).setDuration(160).start() }
         drawer = panel
+        if (Fx.full) (panel.getChildAt(0) as? ViewGroup)?.let { col ->
+            for (i in 0 until col.childCount) col.getChildAt(i).apply {
+                alpha = 0f; translationX = if (left) -dp(24).toFloat() else dp(24).toFloat()
+                animate().alpha(1f).translationX(0f).setStartDelay(60L + 18L * i).setDuration(200).start()
+            }
+        }
         updateBackHandling()
         if (!state.menuDiscovered) {                     // they found the menu: stop hinting
             state.menuDiscovered = true; save()
@@ -504,6 +523,9 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
                 }.show()
         }
         toggle(mc, "Rumble glow", "Screen edges glow when the game rumbles", state.rumbleGlow) { v -> state.rumbleGlow = v; save() }
+        row(mc, "Glow strength", "How bright the rumble and bass glow is", "%.1fx".format(state.glowStrength)) { glowStrengthDialog() }
+        row(mc, "Bass rumble", "Glow (and vibrate) with the bass of what the PC plays",
+            listOf("Off", "Glow", "Glow + vibrate")[state.bassMode.coerceIn(0, 2)]) { bassDialog() }
         row(mc, "Test rumble") { testRumble() }
 
         // ---- look and feel
@@ -512,12 +534,19 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         row(look, "Color scheme", null, state.scheme.name) {
             AlertDialog.Builder(this).setTitle("Color scheme")
                 .setSingleChoiceItems(SCHEMES.map { it.name }.toTypedArray(), state.schemeIndex) { d, i ->
-                    state.schemeIndex = i; save(); d.dismiss(); rebuild()
+                    state.schemeIndex = i; save(); d.dismiss(); rebuild(crossfade = true)
                 }.show()
         }
         row(look, "Tap bubbles", "Little emoji bubbles where you tap",
             EMOJI_SETS[state.emojiSet.coerceIn(0, EMOJI_SETS.lastIndex)].first.substringBefore(" ")) { chooseEmojiSet() }
         row(look, "Bubble size", null, "%.1fx".format(state.bubbleScale)) { bubbleSizeDialog() }
+        row(look, "Animations", "Ripples, key pops, menu and layout transitions",
+            listOf("Off", "Subtle", "Full")[state.animations.coerceIn(0, 2)]) {
+            AlertDialog.Builder(this).setTitle("Animations")
+                .setSingleChoiceItems(arrayOf("Off", "Subtle", "Full"), state.animations) { d, i ->
+                    state.animations = i; Fx.level = i; save(); d.dismiss()
+                }.show()
+        }
 
         // ---- sharing
         header("Share layouts")
@@ -583,7 +612,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         state.current = i; save()
         editing = false
         router.profile = state.profile   // releases anything held by the old layout
-        rebuild()
+        rebuild(crossfade = true)
     }
 
     private fun uniqueName(base: String): String {
@@ -719,6 +748,49 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         if (::router.isInitialized) router.sensitivity = state.stickSpeed
     }
 
+    /** Glow strength, previewed live with a test pulse while you drag. */
+    private fun glowStrengthDialog() {
+        var lastPreview = 0L
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), 0, dp(20), 0) }
+        box.addView(Dialogs.slider(this, "Glow strength", 0.2f, 2f, state.glowStrength, { "%.1fx".format(it) }) { v ->
+            state.glowStrength = v; effects?.glowStrength = v
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - lastPreview > 500) {                       // a short preview pulse
+                lastPreview = now
+                effects?.rumble(0.8f, 0.8f); root.postDelayed({ effects?.rumble(0f, 0f) }, 350)
+            }
+        })
+        Dialogs.showTryItDialog(this, "Rumble glow", box) { save() }
+    }
+
+    /** Bass rumble: off / glow / glow + vibrate, and how sensitive it is. */
+    private fun bassDialog() {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(4), dp(20), 0) }
+        box.addView(TextView(this).apply {
+            text = "Pulses with the deep bass (explosions, engines, subwoofer-heavy music) of whatever your PC or " +
+                "Steam Deck is playing. The PC only sends how strong the bass is; no sound leaves your computer."
+            textSize = 13f; alpha = 0.8f
+        })
+        val group = android.widget.RadioGroup(this)
+        listOf("Off", "Glow only", "Glow + vibrate").forEachIndexed { i, t ->
+            group.addView(android.widget.RadioButton(this).apply { text = t; id = 500 + i; isChecked = state.bassMode == i })
+        }
+        group.setOnCheckedChangeListener { _, id ->
+            state.bassMode = (id - 500).coerceIn(0, 2)
+            net.sendBassWanted(state.bassMode > 0)
+            if (state.bassMode == 0) effects?.bass(0f)
+        }
+        box.addView(group)
+        box.addView(Dialogs.slider(this, "Sensitivity", 0.3f, 3f, state.bassSensitivity, { "%.1fx".format(it) }) { v ->
+            state.bassSensitivity = v
+        })
+        box.addView(TextView(this).apply {
+            text = "Needs SillyPad Bridge 1.5 or newer on the computer, connected over Wi-Fi."
+            textSize = 12f; alpha = 0.6f; setPadding(0, dp(8), 0, 0)
+        })
+        Dialogs.showTryItDialog(this, "Bass rumble", box) { save() }
+    }
+
     /** Size slider that pops sample bubbles while you drag, so you see the size live. */
     private fun bubbleSizeDialog() {
         var lastSample = 0L
@@ -798,10 +870,29 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
 
     override fun onNetRumble(big: Float, small: Float) { doRumble(big, small) }
 
+    private var lastBassPulse = 0L
+    private var lastBass = 0f
+
+    override fun onNetBass(level: Float) {
+        if (state.bassMode == 0) return
+        val l = (level * state.bassSensitivity).coerceIn(0f, 1f)
+        effects?.bass(l)
+        if (state.bassMode == 2) {
+            // Buzz on bass hits: when the bass jumps up past the threshold (not continuously).
+            val now = android.os.SystemClock.uptimeMillis()
+            if (l > 0.45f && (lastBass <= 0.45f || now - lastBassPulse > 160)) {
+                lastBassPulse = now
+                Rumble.pulse(this, state.rumbleTarget, rumbleControllers(), l, (40 + 60 * l).toLong())
+            }
+        }
+        lastBass = l
+    }
+
     override fun onBridgeConnected(bridge: NetLink.Bridge) {
         val enc = bridge.encode()
         if (state.lastBridge != enc) { state.lastBridge = enc; save() }
         sentLayoutNames = null; shareLayoutNames()
+        net.sendBassWanted(state.bassMode > 0)
     }
 
     // ---------- game rules from the PC: switch layout while a game is in front ----------
@@ -1148,6 +1239,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     }
 
     override fun onStatus(text: String, connected: Boolean) {
+        if (connected && !lastConnected) effects?.shimmer()       // a sweep of light when the PC connects
         lastStatus = text; lastConnected = connected
         refreshWaitingLabel()
         // Important problems pop up; normal status stays in the drawer.

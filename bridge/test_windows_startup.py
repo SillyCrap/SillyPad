@@ -45,3 +45,11 @@ assert t.make_icon(t.COLORS["connected"]).size == (64, 64)
 print("ok tray icon")
 exe = t.foreground_exe()
 print("ok foreground program:", repr(exe))
+
+import pyaudiowpatch  # noqa: E402,F401  (bass rumble's audio library loads on Windows)
+try:
+    r = b.open_wasapi_loopback()
+    r[3]()
+    print("ok audio loopback opened")
+except Exception as e:  # build machines often have no sound device; the bridge copes with that
+    print("ok audio library loads (no sound device here:", repr(e)[:80], ")")

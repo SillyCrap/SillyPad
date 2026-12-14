@@ -36,6 +36,8 @@ class NetLink(
         fun onBridgeConnected(bridge: Bridge)
         /** The PC asks for a layout because a game came to the front ("" = back to the previous one). */
         fun onNetSwitchLayout(layout: String, program: String) {}
+        /** Bass level 0..1 of what the PC is playing (bass rumble). */
+        fun onNetBass(level: Float) {}
     }
 
     data class Bridge(val host: String, val port: Int, val id: String, val name: String) {
@@ -251,6 +253,9 @@ class NetLink(
                     val big = (payload[1].toInt() and 0xFF) / 255f
                     val small = (payload[2].toInt() and 0xFF) / 255f
                     main.post { listener.onNetRumble(big, small) }
+                } else if (n >= 2 && payload[0].toInt() == 8) {
+                    val level = (payload[1].toInt() and 0xFF) / 255f
+                    main.post { listener.onNetBass(level) }
                 } else if (n >= 1 && payload[0].toInt() == 5) {
                     val text = String(payload, 1, n - 1, Charsets.UTF_8)
                     val layout = text.substringBefore("\n"); val program = text.substringAfter("\n", "")
@@ -269,6 +274,11 @@ class NetLink(
         main.post { listener.onNetRumble(0f, 0f) }                 // stop any rumble in progress
         if (message != null) status(message, false)
         if (running) net.postDelayed({ attempt() }, 400)           // reconnect right away, not in 3 s
+    }
+
+    /** Ask the PC to start/stop measuring its bass (bass rumble). Safe to call from any thread. */
+    fun sendBassWanted(on: Boolean) {
+        net.post { if (connected) send(9, byteArrayOf(if (on) 1 else 0)) }
     }
 
     /** Tells the PC our layout names (for its game rules). Safe to call from any thread. */

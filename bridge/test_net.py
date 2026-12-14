@@ -62,7 +62,7 @@ def test_gamepad_and_bad_reports():
     pad = bytes([3]) + bytes(13)
     assert d.decode(pad) == [("pad", bytes(13))]
     assert d.decode(bytes([3, 1, 2])) == []               # wrong length
-    assert d.decode(bytes([9, 1])) == []                  # unknown id
+    assert d.decode(bytes([42, 1])) == []                 # unknown id
     assert d.decode(b"") == []
 
 
@@ -250,6 +250,78 @@ def test_second_bridge_cannot_share_the_port():
         assert c.recv(256).split()[3].decode() == srv.trust.bridge_id
     finally:
         srv.stop()
+
+
+# ---- bass rumble ----
+
+def tone(freq, seconds, amp=0.5, rate=48000, channels=2):
+    import math
+    from array import array
+    a = array("h")
+    for i in range(int(rate * seconds)):
+        v = int(amp * 32767 * math.sin(2 * math.pi * freq * i / rate))
+        a.extend([v] * channels)
+    return a.tobytes()
+
+
+def test_bass_meter_hears_bass_not_treble_or_silence():
+    m = n.BassMeter()
+    bass = m.feed(tone(55, 1.0))
+    assert len(bass) == 50                                   # 50 levels a second
+    assert sum(bass[-10:]) / 10 > 0.8, bass[-10:]            # steady bass reads high
+    m2 = n.BassMeter()
+    treble = m2.feed(tone(2000, 1.0))
+    assert max(treble[1:]) == 0.0, max(treble[1:])           # a loud 2 kHz tone reads 0 (after the filter
+    assert treble[0] < 0.1                                   # settles: a tiny blip at the very first 20 ms)
+    m3 = n.BassMeter()
+    assert max(m3.feed(bytes(48000 * 4))) == 0.0             # silence is exactly 0
+
+
+def test_bass_meter_follows_a_bass_hit_in_music():
+    m = n.BassMeter()
+    m.feed(tone(5000, 0.5, amp=0.6))                         # music without bass
+    quiet = m.feed(tone(5000, 0.2, amp=0.6))
+    hit = m.feed(tone(40, 0.2, amp=0.6))                     # an explosion / kick drum
+    assert max(quiet) < 0.05 and max(hit) > 0.8, (max(quiet), max(hit))
+
+
+def test_bass_meter_adapts_to_volume_and_handles_odd_chunks():
+    m = n.BassMeter()
+    loud = m.feed(tone(60, 0.5, amp=0.8))
+    soft = m.feed(tone(60, 0.5, amp=0.2))
+    assert soft[-1] < loud[-1]                               # quieter bass right after loud bass reads lower
+    data = tone(60, 0.1)
+    m2 = n.BassMeter()
+    out = []
+    for i in range(0, len(data), 333):                       # chunks that split samples and frames
+        out += m2.feed(data[i:i + 333])
+    assert len(out) == 5
+
+
+def test_bass_meter_hears_the_subwoofer_channel_in_5_1():
+    import math
+    from array import array
+    a = array("h")
+    for i in range(48000):                                    # 5.1: FL FR FC LFE SL SR; bass only on LFE
+        lfe = int(0.6 * 32767 * math.sin(2 * math.pi * 45 * i / 48000))
+        a.extend([0, 0, 0, lfe, 0, 0])
+    lv = n.BassMeter(channels=6).feed(a.tobytes())
+    assert sum(lv[-10:]) / 10 > 0.8, lv[-10:]
+
+
+def test_bass_wanted_message_and_capture_lifecycle():
+    d = n.InputDecoder()
+    assert d.decode(bytes([9, 1])) == [("bass_wanted", True)]
+    assert d.decode(bytes([9, 0])) == [("bass_wanted", False)]
+    sent, chunks = [], [tone(50, 0.1)] * 3
+    def source():
+        it = iter(chunks)
+        return (lambda: next(it, b""), 48000, 2, lambda: None)
+    cap = n.BassCapture(source, sent.append, log=lambda m: None)
+    cap.set_wanted(True)
+    assert wait_for(lambda: any(v > 0.5 for v in sent))    # bass is reported (only changes are sent)
+    cap.set_wanted(False)
+    assert wait_for(lambda: sent and sent[-1] == 0.0)        # stopping sends a final 0 (glow off)
 
 
 def test_trust_store_persists():

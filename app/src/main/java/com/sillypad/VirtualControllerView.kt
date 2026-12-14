@@ -20,6 +20,7 @@ import kotlin.math.min
  *  - two analog sticks (drag from the center; a quick tap clicks the stick = L3/R3)
  *  - D-pad you can slide your thumb across (diagonals included)
  *  - A / B / X / Y, LB / RB, LT / RT, View / Guide / Menu
+ *  - L3 / R3 buttons (click the sticks in; hold them to hold)
  * It feeds the same virtual gamepad as a real controller (through the InputRouter).
  */
 @SuppressLint("ViewConstructor", "ClickableViewAccessibility")
@@ -53,7 +54,9 @@ class VirtualControllerView(ctx: Context, private val router: InputRouter, priva
     private val view = Btn(Pad.BACK, "View", null, true)
     private val menu = Btn(Pad.START, "Menu", null, true)
     private val guide = Btn(Pad.GUIDE, "Guide", null, true)
-    private val buttons = listOf(a, b, x, y, lb, rb, lt, rt, view, menu, guide)
+    private val l3 = Btn(Pad.L3, "L3", null, true)
+    private val r3 = Btn(Pad.R3, "R3", null, true)
+    private val buttons = listOf(a, b, x, y, lb, rb, lt, rt, view, menu, guide, l3, r3)
     private val leftStick = Stick(true)
     private val rightStick = Stick(false)
     private val dpad = DPad()
@@ -79,6 +82,8 @@ class VirtualControllerView(ctx: Context, private val router: InputRouter, priva
         circle(x, fx - sp / w, fy, br); circle(y, fx, fy - sp / h, br)
         val cr = m * 0.06f
         circle(view, 0.42f, 0.24f, cr); circle(menu, 0.58f, 0.24f, cr); circle(guide, 0.50f, 0.12f, cr * 1.1f)
+        // Stick clicks: small buttons tucked beside each stick
+        circle(l3, 0.045f, 0.90f, cr); circle(r3, 0.765f, 0.92f, cr)
     }
 
     // ---------------------------------------------------------------- drawing
@@ -87,6 +92,37 @@ class VirtualControllerView(ctx: Context, private val router: InputRouter, priva
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; isFakeBoldText = true }
 
     private fun alpha(c: Int, a: Int) = (c and 0x00FFFFFF) or (a shl 24)
+
+    // ---- animations: a ring flashes out of a pressed button; sticks leave a short glow trail
+    private val flashAt = HashMap<Btn, Long>()
+    private val trails = HashMap<Stick, java.util.ArrayDeque<FloatArray>>()   // x, y, time
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+
+    private fun drawFx(c: Canvas): Boolean {
+        val now = SystemClock.uptimeMillis()
+        var busy = false
+        val it = flashAt.entries.iterator()
+        while (it.hasNext()) {
+            val (btn, t0) = it.next()
+            val t = (now - t0) / 300f
+            if (t >= 1f || !Fx.on) { it.remove(); continue }
+            val r = btn.r
+            ring.strokeWidth = 3 * d * (1f - t)
+            ring.color = alpha(btn.color ?: scheme.accent, ((1f - t) * 200).toInt())
+            c.drawCircle(r.centerX(), r.centerY(), maxOf(r.width(), r.height()) / 2 * (1f + 0.45f * t), ring)
+            busy = true
+        }
+        for ((s, pts) in trails) {
+            while (pts.isNotEmpty() && now - pts.first()[2] > 220) pts.removeFirst()
+            for (p in pts) {
+                val a = 1f - (now - p[2]) / 220f
+                fill.color = alpha(scheme.accent, (a * 70).toInt().coerceIn(0, 255))
+                c.drawCircle(p[0], p[1], s.radius * 0.42f * (0.6f + 0.4f * a), fill)
+            }
+            if (pts.isNotEmpty()) busy = true
+        }
+        return busy
+    }
 
     override fun onDraw(c: Canvas) {
         // Sticks: base, then a knob that follows the thumb
@@ -121,6 +157,7 @@ class VirtualControllerView(ctx: Context, private val router: InputRouter, priva
             text.textSize = r.height() * (if (btn.round && btn.label.length > 1) 0.28f else 0.42f)
             c.drawText(btn.label, r.centerX(), r.centerY() - (text.descent() + text.ascent()) / 2, text)
         }
+        if (drawFx(c)) postInvalidateOnAnimation()           // effects on top, after everything
     }
 
     // ---------------------------------------------------------------- touch
@@ -140,7 +177,10 @@ class VirtualControllerView(ctx: Context, private val router: InputRouter, priva
     private fun press(btn: Btn) {
         val n = pressed[btn] ?: 0
         pressed[btn] = n + 1
-        if (n == 0) { router.press(Action.pad(btn.pad)); performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY) }
+        if (n == 0) {
+            router.press(Action.pad(btn.pad)); performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            if (Fx.on) flashAt[btn] = SystemClock.uptimeMillis()          // after the press was sent
+        }
     }
 
     private fun release(btn: Btn) {
@@ -154,6 +194,10 @@ class VirtualControllerView(ctx: Context, private val router: InputRouter, priva
         if (len > 1f) { nx /= len; ny /= len }
         s.kx = nx; s.ky = ny
         router.screenStick(s.left, nx, ny)
+        if (Fx.full) trails.getOrPut(s) { java.util.ArrayDeque() }.apply {     // after the stick was sent
+            addLast(floatArrayOf(s.cx + nx * s.radius * 0.55f, s.cy + ny * s.radius * 0.55f, SystemClock.uptimeMillis().toFloat()))
+            while (size > 14) removeFirst()
+        }
     }
 
     private fun updateDpad(px: Float, py: Float) {

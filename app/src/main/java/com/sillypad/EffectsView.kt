@@ -29,6 +29,9 @@ class EffectsView(ctx: Context, private val scheme: Scheme) : View(ctx) {
     var emojis: List<String> = emptyList()
         set(v) { field = v; v.forEach { emojiBitmap(it) } }
 
+    /** Rumble/bass glow strength (0.2x – 2x), from the Glow strength slider. */
+    var glowStrength = 1f
+
     /** Bubble size multiplier (0.4x – 3x), from the Bubble size slider. */
     var bubbleScale = 1f
 
@@ -99,6 +102,25 @@ class EffectsView(ctx: Context, private val scheme: Scheme) : View(ctx) {
     }
 
     /** Rumble strength 0..1 for the big (left) and small (right) motors. 0,0 = stop. */
+    // ---- bass rumble: follows the music quickly (no long hold like game rumble)
+    private var bassTarget = 0f
+    private var bassAt = 0L
+
+    /** Bass level 0..1 from the PC. */
+    fun bass(level: Float) {
+        bassTarget = level.coerceIn(0f, 1f); bassAt = SystemClock.uptimeMillis()
+        if (bassTarget > 0f) kick()
+    }
+
+    // ---- connection shimmer: a band of light sweeping across the screen
+    private var shimmerAt = 0L
+    private val shimmerMs = 900L
+
+    fun shimmer() {
+        if (!Fx.full) return
+        shimmerAt = SystemClock.uptimeMillis(); kick()
+    }
+
     fun rumble(left: Float, right: Float) {
         targetL = left.coerceIn(0f, 1f); targetR = right.coerceIn(0f, 1f)
         rumbleUntil = SystemClock.uptimeMillis() + 5000   // safety: never glow forever
@@ -113,17 +135,39 @@ class EffectsView(ctx: Context, private val scheme: Scheme) : View(ctx) {
         lastFrame = now
 
         if (now > rumbleUntil) { targetL = 0f; targetR = 0f }
+        if (now - bassAt > 160) bassTarget = 0f                        // bass stopped arriving: fade out
+        val wantL = maxOf(targetL, bassTarget); val wantR = maxOf(targetR, bassTarget)
         val ease = (dt * 14f).coerceAtMost(1f)
-        curL += (targetL - curL) * ease; curR += (targetR - curR) * ease
+        // fast attack, a little slower release, so bass hits punch and then breathe
+        curL += (wantL - curL) * (if (wantL > curL) ease else ease * 0.6f)
+        curR += (wantR - curR) * (if (wantR > curR) ease else ease * 0.6f)
         if (curL < 0.005f) curL = 0f; if (curR < 0.005f) curR = 0f
 
         drawGlow(canvas, now, dt)
+        drawShimmer(canvas, now)
         drawSparks(canvas, now, dt)
         drawBubbles(canvas, now)
 
-        if (bubbles.isNotEmpty() || sparks.isNotEmpty() || curL > 0f || curR > 0f || targetL > 0f || targetR > 0f)
+        if (bubbles.isNotEmpty() || sparks.isNotEmpty() || curL > 0f || curR > 0f || targetL > 0f || targetR > 0f ||
+            bassTarget > 0f || now - shimmerAt < shimmerMs)
             postInvalidateOnAnimation()
         else running = false
+    }
+
+    private val shimmerPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    private fun drawShimmer(c: Canvas, now: Long) {
+        val t = (now - shimmerAt).toFloat() / shimmerMs
+        if (t < 0f || t >= 1f) return
+        val w = width.toFloat(); val h = height.toFloat()
+        val e = 1f - (1f - t) * (1f - t)                                 // ease out
+        val x = -w * 0.4f + e * w * 1.8f                                   // band travels left to right
+        val band = w * 0.22f
+        val a = (1f - t) * 0.55f
+        shimmerPaint.shader = LinearGradient(x - band, 0f, x + band, h * 0.35f,
+            intArrayOf(accentA(0f), whiteA(a), accentA(0f)), floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, w, h, shimmerPaint)
+        shimmerPaint.shader = null
     }
 
     private fun accentA(a: Float) = (scheme.accent and 0x00FFFFFF) or ((a.coerceIn(0f, 1f) * 255).toInt() shl 24)
@@ -133,7 +177,7 @@ class EffectsView(ctx: Context, private val scheme: Scheme) : View(ctx) {
         if (curL <= 0f && curR <= 0f) return
         val w = width.toFloat(); val h = height.toFloat()
         val buzz = 0.82f + 0.18f * sin(now * 0.045f)   // fast shimmer, feels like vibration
-        val l = curL * buzz; val r = curR * buzz
+        val l = (curL * buzz * glowStrength).coerceAtMost(1f); val r = (curR * buzz * glowStrength).coerceAtMost(1f)
         val depthL = (16 + 22 * curL) * d; val depthR = (16 + 22 * curR) * d
 
         fun strip(x0: Float, y0: Float, x1: Float, y1: Float, gx0: Float, gy0: Float, gx1: Float, gy1: Float, a: Float) {

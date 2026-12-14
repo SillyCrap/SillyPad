@@ -197,6 +197,13 @@ val EMOJI_SETS: List<Pair<String, List<String>>> = run {
 //  Saved state
 // ============================================================================
 
+/** Animation level for every view: 0 off, 1 subtle, 2 full (from AppState.animations). */
+object Fx {
+    @Volatile var level = 2
+    val on get() = level > 0
+    val full get() = level >= 2
+}
+
 const val MODE_WIFI = 0
 const val MODE_BLUETOOTH = 1
 
@@ -231,6 +238,10 @@ class AppState(
     var bubbleScale: Float = 1f,             // tap-bubble emoji size
     var setupOffered: Boolean = false,       // first-run "set up your PC" offer shown
     var menuDiscovered: Boolean = false,     // the menu has been opened at least once (stops the hint)
+    var bassMode: Int = 0,                   // bass rumble: 0 off, 1 glow, 2 glow + vibrate
+    var bassSensitivity: Float = 1f,
+    var animations: Int = 2,                 // 0 off, 1 subtle, 2 full
+    var glowStrength: Float = 1f,            // rumble / bass glow intensity
 ) {
     private val base = Profile.keyboardMouse()
     /** Keyboard & Mouse first, then the user's layouts. */
@@ -258,7 +269,9 @@ class AppState(
                     o.optInt("accel", 2).coerceIn(0, 3), o.optDouble("scrollSpeed", 1.0).toFloat().coerceIn(0.2f, 4f),
                     o.optBoolean("naturalScroll", true), o.optDouble("stickSpeed", 1.4).toFloat().coerceIn(0.2f, 4f),
                     o.optDouble("bubbleScale", 1.0).toFloat().coerceIn(0.4f, 3f),
-                    o.optBoolean("setupOffered", false), o.optBoolean("menuDiscovered", false))
+                    o.optBoolean("setupOffered", false), o.optBoolean("menuDiscovered", false),
+                    o.optInt("bassMode", 0).coerceIn(0, 2), o.optDouble("bassSensitivity", 1.0).toFloat().coerceIn(0.3f, 3f),
+                    o.optInt("animations", 2).coerceIn(0, 2), o.optDouble("glowStrength", 1.0).toFloat().coerceIn(0.2f, 2f))
                     .also { st ->
                         // Layouts added in later versions show up once for people who already use the app.
                         if (st.starters < 2) { st.profiles.add(Profile.steamDeck()); st.starters = 2 }
@@ -286,6 +299,7 @@ class AppState(
             .put("accel", accel).put("scrollSpeed", scrollSpeed.toDouble()).put("naturalScroll", naturalScroll)
             .put("stickSpeed", stickSpeed.toDouble()).put("bubbleScale", bubbleScale.toDouble())
             .put("setupOffered", setupOffered).put("menuDiscovered", menuDiscovered)
+            .put("bassMode", bassMode).put("bassSensitivity", bassSensitivity.toDouble()).put("animations", animations).put("glowStrength", glowStrength.toDouble())
             .put("profiles", JSONArray().apply { profiles.forEach { put(it.toJson()) } })
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, o.toString()).apply()
     }

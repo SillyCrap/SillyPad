@@ -325,6 +325,37 @@ class WinInput:
             self._push(items)
 
 
+def open_wasapi_loopback():
+    """What the PC is playing, from the default speakers' loopback (Windows). Raises if unavailable."""
+    import pyaudiowpatch as pyaudio
+    p = pyaudio.PyAudio()
+    try:
+        wasapi = p.get_host_api_info_by_type(pyaudio.paWASAPI)
+        spk = p.get_device_info_by_index(wasapi["defaultOutputDevice"])
+        if not spk.get("isLoopbackDevice"):
+            for lb in p.get_loopback_device_info_generator():
+                if spk["name"] in lb["name"]:
+                    spk = lb
+                    break
+            else:
+                raise OSError(f"no loopback for {spk['name']}")
+        rate = int(spk["defaultSampleRate"])
+        channels = int(spk["maxInputChannels"]) or 2
+        frames = rate // 100                                   # 10 ms per read
+        stream = p.open(format=pyaudio.paInt16, channels=channels, rate=rate, input=True,
+                        input_device_index=spk["index"], frames_per_buffer=frames)
+    except Exception:
+        p.terminate()
+        raise
+
+    def close():
+        try:
+            stream.stop_stream(); stream.close()
+        finally:
+            p.terminate()
+    return (lambda: stream.read(frames, exception_on_overflow=False)), rate, channels, close
+
+
 class Bridge:
     def __init__(self, hid, vg, rumble=True, inject=None):
         self.hid, self.vg, self.rumble_on = hid, vg, rumble   # hid / vg may be None (missing)
@@ -336,6 +367,7 @@ class Bridge:
         self.lock = threading.Lock()
         self.last_rumble = None
         self.warned_no_vigem = False
+        self.bass = None              # bass rumble: listens to the PC's audio while the phone wants it
         self.pad_type = "x360"        # "x360" or "ds4" (see sillypad_tray.PAD_TYPES)
         self.bt_connected = False
         self.awaiting_approval = None # name of a phone waiting for the user's OK
@@ -453,7 +485,10 @@ class Bridge:
         """Input from the phone over Wi-Fi: applied the moment it arrives."""
         for ev in events:
             kind = ev[0]
-            if kind == "layouts_clear":
+            if kind == "bass_wanted":
+                if self.bass is not None:
+                    self.bass.set_wanted(ev[1])
+            elif kind == "layouts_clear":
                 self.phone_layouts = []
             elif kind == "layout_name":
                 self.phone_layouts = self.phone_layouts + [ev[1]]
@@ -484,6 +519,8 @@ class Bridge:
         for attempt in (1, 2):
             try:
                 self.server = net.NetServer(name, trust, self.on_net_events, tracked_approve, log=log).start()
+                self.bass = net.BassCapture(open_wasapi_loopback,
+                                            lambda lvl: self.server and self.server.send_bass(lvl), log=log)
                 return
             except OSError as e:
                 self.server = None

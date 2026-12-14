@@ -361,6 +361,29 @@ def log(msg):
     print(msg, flush=True)
 
 
+def open_pipewire_monitor():
+    """What the Deck/PC is playing: PipeWire's monitor of the default speakers, recorded as the
+    desktop user (the bridge runs as root, but the audio session belongs to the user)."""
+    base = ["pw-record", "-P", "{ stream.capture.sink=true }", "--format", "s16",
+            "--rate", "48000", "--channels", "2", "-"]
+    if os.geteuid() == 0:
+        import pwd
+        user = os.environ.get("SILLYPAD_USER") or "deck"
+        uid = pwd.getpwnam(user).pw_uid
+        cmd = ["runuser", "-u", user, "--", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}"] + base
+    else:
+        cmd = base
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+    def close():
+        proc.terminate()
+        try:
+            proc.wait(2)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    return (lambda: proc.stdout.read(1920)), 48000, 2, close     # 1920 bytes = 10 ms
+
+
 PAIRING_WINDOW = 600   # seconds after the bridge starts during which a new phone is accepted
 
 
@@ -374,6 +397,7 @@ def run(rumble_on=True, wifi=True):
     started = time.monotonic()
     bt = {"fd": None, "last": None}
     server = [None]
+    bass = [None]
 
     def send_rumble(strong, weak):
         if not rumble_on:
@@ -401,6 +425,12 @@ def run(rumble_on=True, wifi=True):
         kbm = VirtualKeyboardMouse()
 
         def on_events(events):
+            for e in events:
+                if e[0] == "bass_wanted" and bass[0] is not None:
+                    bass[0].set_wanted(e[1])
+            events = [e for e in events if e[0] in ("pad", "key", "button", "move", "wheel")]
+            if not events:
+                return
             pads = [e for e in events if e[0] == "pad"]
             for e in pads:
                 st = parse_gamepad(bytes([ID_GAMEPAD]) + e[1])
@@ -419,6 +449,8 @@ def run(rumble_on=True, wifi=True):
         try:
             name = os.uname().nodename or "Steam Deck"
             server[0] = net.NetServer(name, net.TrustStore(trust_path()), on_events, approve, log=log).start()
+            bass[0] = net.BassCapture(open_pipewire_monitor,
+                                      lambda lvl: server[0] and server[0].send_bass(lvl), log=log)
         except OSError as e:
             log(f"Wi-Fi mode couldn't start ({e}).")
     log("Waiting for SillyPad (Wi-Fi, or Bluetooth if the phone supports it)...")

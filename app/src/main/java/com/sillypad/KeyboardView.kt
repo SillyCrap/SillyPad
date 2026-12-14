@@ -106,6 +106,7 @@ class KeyboardView(ctx: Context, private val hid: HidController, var scheme: Sch
         canvas.drawColor(scheme.bg)
         val radius = 6 * density
         val pressedKeys = active.values.map { it.first }.toSet()
+        animating = false
         for (row in rows) for (k in row) {
             val modActive = isMod(k.usage) && modState.containsKey(k.usage)
             keyPaint.color = when {
@@ -114,7 +115,23 @@ class KeyboardView(ctx: Context, private val hid: HidController, var scheme: Sch
                 k.isLetter || k.label.length == 1 -> scheme.key
                 else -> scheme.surface
             }
-            canvas.drawRoundRect(k.rect, radius, radius, keyPaint)
+            // Animation: a pressed key pops up a little; a released key glows briefly as it settles.
+            val now = android.os.SystemClock.uptimeMillis()
+            if (Fx.full && k in pressedKeys) {
+                val t = ((now - (pressAt[k] ?: now)) / 90f).coerceIn(0f, 1f)
+                val grow = 0.07f * (1f - (1f - t) * (1f - t))
+                val dw = k.rect.width() * grow / 2; val dh = k.rect.height() * grow / 2
+                fxRect.set(k.rect.left - dw, k.rect.top - dh, k.rect.right + dw, k.rect.bottom + dh)
+                canvas.drawRoundRect(fxRect, radius, radius, keyPaint)
+                animating = true
+            } else canvas.drawRoundRect(k.rect, radius, radius, keyPaint)
+            releasedAt[k]?.let { r ->
+                val t = (now - r) / 220f
+                if (Fx.on && t < 1f) {
+                    glowPaint.color = (scheme.accent and 0x00FFFFFF) or (((1f - t) * 110).toInt() shl 24)
+                    canvas.drawRoundRect(k.rect, radius, radius, glowPaint); animating = true
+                } else releasedAt.remove(k)
+            }
 
             val showFn = fnOn && k.fnLabel != null
             var label = if (showFn) k.fnLabel!! else k.label
@@ -127,6 +144,7 @@ class KeyboardView(ctx: Context, private val hid: HidController, var scheme: Sch
                 canvas.drawText(k.fnLabel, k.rect.right - 4 * density, k.rect.top + smallPaint.textSize + 2 * density, smallPaint)
             }
         }
+        if (animating) postInvalidateOnAnimation()
     }
 
     private fun keyAt(x: Float, y: Float): Key? {
@@ -144,14 +162,23 @@ class KeyboardView(ctx: Context, private val hid: HidController, var scheme: Sch
                 keyAt(e.getX(i), e.getY(i))?.let { press(e.getPointerId(i), it) }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP ->
-                active.remove(e.getPointerId(e.actionIndex))?.let { release(it.second) }
+                active.remove(e.getPointerId(e.actionIndex))?.let {
+                    release(it.second); releasedAt[it.first] = android.os.SystemClock.uptimeMillis()
+                }
             MotionEvent.ACTION_CANCEL -> { active.values.forEach { release(it.second) }; active.clear() }
         }
         invalidate()
         return true
     }
 
+    private val pressAt = HashMap<Key, Long>()
+    private val releasedAt = HashMap<Key, Long>()
+    private val fxRect = RectF()
+    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var animating = false
+
     private fun press(pointer: Int, k: Key) {
+        pressAt[k] = android.os.SystemClock.uptimeMillis()
         if (isMod(k.usage)) {
             when (modState[k.usage]) {
                 LATCHED -> { unlatch(k.usage); active[pointer] = k to NOOP }    // tap again = cancel
