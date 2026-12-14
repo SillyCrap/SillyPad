@@ -90,4 +90,27 @@ class PetTogetherTest {
         assertTrue("hooves skate: the legs would have to play ${worst}x ($worstWhat)", worst <= 3.05f)
         assertTrue("Larry should scoot", scooted > 30)
     }
+
+    @Test fun theGoatJumpsHighTheLlamaJumpsFar() {
+        setUp(); goat.render3d = true; llama.render3d = true
+        run(2f)
+        var tries = 0
+        while (!(goat.standing && llama.standing) && tries++ < 600) run(1f / 60f)
+        goat.perform(BuddyAct.FROLIC); llama.perform(BuddyAct.FROLIC)
+        val g0 = goat.py; val l0 = llama.py
+        var goatUp = 0f; var llamaUp = 0f; var goatGo = 0f; var llamaGo = 0f
+        var gx = goat.px; var lx = llama.px; var leapt = false; var ragdoll = false; var spun = false
+        run(3f) {
+            goatUp = maxOf(goatUp, g0 - goat.py); llamaUp = maxOf(llamaUp, l0 - llama.py)
+            goatGo += kotlin.math.abs(goat.px - gx); llamaGo += kotlin.math.abs(llama.px - lx); gx = goat.px; lx = llama.px
+            if (goat.anim3d == "leap" || llama.anim3d == "leap") leapt = true
+            if (goat.flung || llama.flung) ragdoll = true
+            if (kotlin.math.abs(goat.rollDeg3d) > 30f || kotlin.math.abs(llama.rollDeg3d) > 30f) spun = true
+        }
+        assertTrue("they should leap", leapt)
+        assertTrue("Stiffles is the high jumper: $goatUp vs $llamaUp", goatUp > llamaUp * 1.5f)
+        assertTrue("Larry is quick and covers the ground: $llamaGo vs $goatGo", llamaGo > goatGo)
+        assertTrue("a happy leap isn't a fling (no floppy ragdoll legs)", !ragdoll)
+        assertTrue("no cartwheels in 3D", !spun)
+    }
 }

@@ -13,6 +13,34 @@ import bpy
 import numpy as np
 from mathutils import Vector
 
+def inside(co, x0, x1, y0, y1, z0, z1):
+    return (co[:, 0] > x0) & (co[:, 0] < x1) & (co[:, 1] > y0) & (co[:, 1] < y1) & (co[:, 2] > z0) & (co[:, 2] < z1)
+
+
+def bell_and_string(co, c):
+    """Stiffles' bell and the string it hangs from, up to where it's tied on the horn (the horn isn't brass)."""
+    box = inside(co, -0.08, 0.32, 0.14, 0.5, 0.26, 0.71)
+    return box & (brass(c) | (co[:, 2] < 0.6))        # in the bell's own height, the clapper and rim count too
+
+
+def mug_and_strap(co, c):
+    """Larry's mug (grey metal, its bright highlights and white lettering) and the strap it hangs by, not his wool."""
+    box = inside(co, -0.42, -0.04, 0.5, 0.93, -0.5, 0.0)
+    wide = inside(co, -0.47, 0.03, 0.45, 0.98, -0.55, 0.04)       # the handle and rim poke out of the box
+    neutral = wide & (c.max(1) - c.min(1) < 0.12)
+    core = neutral & box & (c.min(1) < 0.5)
+    brown = box & (c[:, 0] > c[:, 2] + 0.1) & (c.min(1) < 0.45)
+    g = co[core]
+    def near(mask, r):
+        out = np.zeros(len(co), bool)
+        for i in np.nonzero(mask)[0]:
+            if np.min(np.sum((g - co[i]) ** 2, axis=1)) < r * r: out[i] = True
+        return out
+    shiny = near(neutral & ~core, 0.03)                    # the metal's highlights, however bright
+    letters = near(box & (c.min(1) > 0.5) & ~neutral & (co[:, 0] < -0.18), 0.015)
+    return core | shiny | brown | letters
+
+
 # Landmarks per character (Blender coordinates after glTF import: Z up, the head towards -Y).
 CHARACTERS = {
     "stiffles": dict(
@@ -28,7 +56,7 @@ CHARACTERS = {
         jaw=((0, -0.62, 0.08), (0, -0.88, 0.0), lambda co: (co[:, 1] < -0.6) & (co[:, 2] < 0.07) & (co[:, 2] > -0.4) & (np.abs(co[:, 0]) < 0.24)),
         # Parts that swing on their own in the app (spring physics on these bones), found by texture colour + place.
         jiggle=[
-            ("bell", "head", lambda co, c: brass(c) & (co[:, 1] > 0.2) & (co[:, 2] > 0.15), "top"),
+            ("bell", "head", bell_and_string, "highest"),        # hangs from its string, tied to the horn
             ("tongue", "jaw", lambda co, c: pink(c) & (co[:, 1] < -0.72) & (co[:, 2] < 0.12), "back"),
         ],
     ),
@@ -40,7 +68,7 @@ CHARACTERS = {
         extra=None,
         jaw=((0, -0.58, 0.43), (0, -0.82, 0.36), lambda co: (co[:, 1] < -0.58) & (co[:, 2] < 0.42) & (co[:, 2] > 0.26) & (np.abs(co[:, 0]) < 0.2)),
         jiggle=[
-            ("mug", "tail", lambda co, c: (co[:, 1] > 0.74) & (co[:, 2] < -0.03), "top"),   # the Llama Squad mug, on its rope
+            ("mug", "hips", mug_and_strap, "highest"),           # the Llama Squad mug, hanging by its strap from his side
             ("scarf", "chest", lambda co, c: red(c) & (co[:, 1] < -0.25) & (co[:, 2] < 0.02), "top"),
             ("tongue", "jaw", lambda co, c: pink(c) & (co[:, 1] < -0.55) & (co[:, 2] > 0.15) & (co[:, 2] < 0.5), "back"),
             ("bag_L", "hips", lambda co, c: (co[:, 0] > 0.2) & (co[:, 1] > -0.05) & (co[:, 1] < 0.5) & (co[:, 2] > -0.38) & (co[:, 2] < 0.22) & ~fur(c), "top"),
@@ -57,6 +85,7 @@ def brass(c): return (c[:, 0] > 0.35) & (c[:, 2] < 0.25) & (c[:, 0] - c[:, 2] > 
 def pink(c): return (c[:, 0] > 0.55) & (c[:, 1] > 0.2) & (c[:, 1] < 0.55) & (c[:, 2] > 0.25) & (c[:, 0] - c[:, 1] > 0.2)
 def red(c): return (c[:, 0] > 0.35) & (c[:, 1] < 0.2) & (c[:, 2] < 0.2) & (c[:, 0] > 2 * c[:, 1])
 def fur(c): return c.min(axis=1) > 0.55          # Larry's cream wool
+
 
 
 def main_pieces(mesh, sel):
@@ -161,16 +190,14 @@ def build(src, out, who):
     colours = vertex_colours(mesh)
     jiggle = []
     for name, parent, select, pin in c.get("jiggle", []):
-        sel = main_pieces(mesh, select(verts, colours))
-        if sel.sum() >= 10 and name in ("bell", "mug"):
-            # Hanging things: also take every bit inside the part's outline (a clapper, a rim, the rope),
-            # which may be a separate piece of mesh or not quite the right colour.
-            lo, hi = verts[sel].min(axis=0) - 0.015, verts[sel].max(axis=0) + 0.015
-            sel = sel | (np.all((verts >= lo) & (verts <= hi), axis=1) & (verts[:, 2] > c["belly"]))
+        # hanging things are picked out exactly (colour, inside their own box); the rest keep their main pieces
+        sel = select(verts, colours) if pin == "highest" else main_pieces(mesh, select(verts, colours))
         if sel.sum() < 10:
             print("JIGGLE skipped (not found)", name); continue
         pts = verts[sel]; mid = pts.mean(axis=0)
-        if pin == "top":
+        if pin == "highest":                            # where its string or strap is tied on
+            pivot = pts[np.argmax(pts[:, 2])].copy()
+        elif pin == "top":
             pivot = np.array([mid[0], mid[1], pts[:, 2].max()])
         else:                                           # "back": the end nearest the body (largest Y)
             pivot = np.array([mid[0], pts[:, 1].max(), pts[:, 2].max()])
@@ -246,6 +273,7 @@ def build(src, out, who):
     # never to the body around it, or it stretches when the head moves.)
     parent_of = {name: parent for name, parent, _, _ in c.get("jiggle", [])}
     rigid_parts = {"mug", "bell"}                 # solid objects: they swing whole, never stretch
+    polys = None
     for jn, sel, pivot, reach, along in jiggle:
         if along is not None:                      # the tongue chain: blend down the chain by distance from the root
             u = along * 3.0                        # 0 at the root (jaw), 1, 2, 3 at the ends of each bone
@@ -262,8 +290,20 @@ def build(src, out, who):
                 W[rows[m], names.index(owners[node + 1])] = fr[m]
             continue
         names.append(jn)
-        if jn in rigid_parts:                       # only the very top (the rope or hook) blends into what it hangs from
-            k = np.clip(np.linalg.norm(verts - pivot, axis=1) / 0.03, 0.0, 1.0)
+        if jn in rigid_parts:
+            # Solid things swing whole. The mesh has long triangles bridging the part to what's around it: pull
+            # their outside corners in (a few rings), so a swing never tears out spikes. Only the top of the
+            # string or strap blends into what it hangs from.
+            if polys is None: polys = [tuple(p.vertices) for p in mesh.data.polygons]
+            far = np.linalg.norm(verts - pivot, axis=1) > 0.08
+            for _ in range(4):
+                add = set()
+                for pv in polys:
+                    a = sel[list(pv)]
+                    if a.any() and not a.all(): add.update(i for i in pv if not sel[i] and far[i])
+                if not add: break
+                sel = sel.copy(); sel[list(add)] = True
+            k = np.clip(np.linalg.norm(verts - pivot, axis=1) / 0.08, 0.0, 1.0)
         else:
             k = np.clip(np.linalg.norm(verts - pivot, axis=1) / (0.35 * reach), 0.0, 1.0)
         W = np.hstack([W, np.zeros((n, 1))])
@@ -780,6 +820,29 @@ def animate(arm, who, leg_len, floor):
         rz("tail", 30 * S(TAU * 2 * t)); ry("chest", 8 * S(TAU * t)); rz("chest", 5 * S(TAU * t)); rz("hips", -5 * S(TAU * t))
         gait(t, [0.0, 0.5, 0.5, 0.0], 0.0, 0.18 * leg_len, 0.5, sway=0.3)   # stepping on the spot, diagonal pairs
     action("dance", 16, dance, ground=True)
+
+    # leap: one bound through the air while frolicking. Goats pronk (stiff legs, arched back, a twist and a
+    # head toss mid-air); Larry bounds (front legs tucked up, back legs kicked out behind, then reaching to land).
+    def leap(t):
+        up = S(math.pi * t)                                   # 0 at take-off and landing, 1 at the top
+        if not fast:
+            for leg in legs:                                  # stiff, straight legs, splayed a touch
+                rx(f"{leg}_upper", (LEG if leg[0] == "F" else -LEG) * 10 * up)
+            twist = S(TAU * t)
+            rz("chest", 18 * twist); rz("hips", -18 * twist); ry("chest", 8 * twist)
+            rx("chest", -CHEST * 10 * up); rx("hips", -HIP * 10 * up)          # back arched
+            rx("neck", -NECK * 18 * up); rz("head", 25 * S(TAU * t + 0.6)); jaw(20 * up)
+            rx("tail", TAIL * 35 * up); rz("tail", 25 * S(TAU * 2 * t))
+        else:
+            tuck = up
+            ext = max(0.0, 1 - t / 0.25) + max(0.0, (t - 0.7) / 0.3)          # stretched out at take-off and landing
+            rx("FL_upper", LEG * (55 * tuck + 20 * ext)); rx("FL_lower", -LEG * 90 * tuck)
+            rx("FR_upper", LEG * (60 * tuck + 15 * ext)); rx("FR_lower", -LEG * 95 * tuck)
+            rx("BL_upper", -LEG * (45 * (1 - tuck) + 10)); rx("BL_lower", LEG * 30 * tuck)
+            rx("BR_upper", -LEG * (40 * (1 - tuck) + 15)); rx("BR_lower", LEG * 35 * tuck)
+            rx("chest", -CHEST * 8 * up); rx("neck", -NECK * 12 * up); jaw(16 * up)
+            rx("tail", TAIL * 30 * up); rz("tail", 20 * S(TAU * 2 * t))
+    action("leap", 18, leap)
 
     # scoot (Larry): sat on his bottom, hauling himself along with his front legs, bum wiggling
     S_STRIDE, S_DUTY, S_FRAMES = 0.7 * leg_len, 0.55, 24

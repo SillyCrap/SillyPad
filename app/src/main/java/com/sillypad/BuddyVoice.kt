@@ -14,7 +14,8 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /** What the companion is reacting to; each has its own noise. */
-enum class BuddySound { TAP, HAPPY, STARTLED, LAUGH, BONK, DIZZY, SNORE, CHEER, SAD, SLURP, CHARGE, PURR, FART, HMPH, MUNCH, YAWN, BOING, SNEEZE, SPIT, SHAKE }
+enum class BuddySound { TAP, HAPPY, STARTLED, LAUGH, BONK, DIZZY, SNORE, CHEER, SAD, SLURP, CHARGE, PURR, FART, HMPH, MUNCH, YAWN, BOING, SNEEZE, SPIT, SHAKE,
+    TAG, HELLO, EW, HEY, WHOOSH, POW, YIPPEE }
 
 /**
  * Goat and llama noises, synthesized: a buzzy "throat" (sawtooth plus a little breath noise)
@@ -248,6 +249,46 @@ object BuddySynth {
                     out[i] += bp.run(rng.bi()) * 1.6 * flap * flap * sin(PI * t / 0.7)
                 }
             }
+            // ---- a noise for every word they shout
+            BuddySound.TAG -> if (goat) {                                     // "neh-NEH!": a cheeky two-note bleat
+                bleat(0.0, 0.16, 520.0, 560.0, EH, 12.0, 0.8); bleat(0.2, 0.3, 700.0, 760.0, AH, 14.0, 1.0)
+            } else { bleat(0.0, 0.15, 260.0, 290.0, MM, 6.0, 0.8); bleat(0.18, 0.32, 360.0, 420.0, AH, 6.0, 1.0) }
+            BuddySound.HELLO -> if (goat) {                                   // a bright rising "meh-heh?"
+                bleat(0.0, 0.2, 420.0, 470.0, EH, 9.0, 0.8); bleat(0.24, 0.32, 480.0, 600.0, EH, 10.0, 0.9)
+            } else { bleat(0.0, 0.2, 230.0, 250.0, MM, 5.0, 0.8); bleat(0.22, 0.35, 260.0, 330.0, OO, 5.0, 0.9) }
+            BuddySound.EW -> {                                                // a disgusted, sinking "eeugh" with a sputter
+                voice(out, 0, 0.55, rng, EH, glide((if (goat) 520.0 else 280.0) * p, (if (goat) 300.0 else 170.0) * p, 0.55),
+                    env(0.55, 0.02, 0.2), 20.0, 0.5, 0.25)
+                val bp = BandPass(2500.0, 1500.0); val at = (0.58 * RATE).toInt()
+                for (i in 0 until (0.12 * RATE).toInt()) if (at + i < out.size) out[at + i] += bp.run(rng.bi()) * 2.0 * exp(-i.toDouble() / RATE * 25)
+            }
+            BuddySound.HEY -> if (goat) bleat(0.0, 0.3, 560.0, 440.0, AH, 10.0, 1.0)   // an indignant "HEH!"
+                else bleat(0.0, 0.3, 300.0, 230.0, AH, 6.0, 1.0)
+            BuddySound.WHOOSH -> {                                            // cartoon zip: noise sweeping up, then away
+                var bp = BandPass(400.0, 300.0)
+                val n = (0.55 * RATE).toInt()
+                for (i in 0 until n) {
+                    val t = i.toDouble() / n
+                    if (i % 64 == 0) bp = BandPass(400.0 + 3600.0 * t, 300.0 + 1200.0 * t)
+                    out[i] += bp.run(rng.bi()) * 3.0 * sin(PI * min(1.0, t * 1.3))
+                }
+            }
+            BuddySound.POW -> {                                               // a punchy comic-book hit and a ringing "dink"
+                var ph = 0.0
+                for (i in 0 until (0.25 * RATE).toInt()) {
+                    val t = i.toDouble() / RATE
+                    ph += (90 + 260 * exp(-t * 30)) / RATE
+                    out[i] += sin(2 * PI * ph) * exp(-t * 14) * 1.5 + (if (i < 400) rng.bi() * (1 - i / 400.0) else 0.0)
+                }
+                for (i in 0 until (0.5 * RATE).toInt()) {
+                    val t = i.toDouble() / RATE; val k = (0.08 * RATE).toInt() + i
+                    if (k < out.size) out[k] += (sin(2 * PI * 1760 * t) + 0.5 * sin(2 * PI * 2637 * t)) * exp(-t * 7) * 0.35
+                }
+            }
+            BuddySound.YIPPEE -> if (goat) {                                  // "meh-eh-EHHH!" rising with joy
+                bleat(0.0, 0.12, 480.0, 520.0, EH, 12.0, 0.7); bleat(0.14, 0.12, 560.0, 600.0, EH, 12.0, 0.8)
+                bleat(0.28, 0.42, 640.0, 820.0, AH, 13.0, 1.0)
+            } else { bleat(0.0, 0.14, 250.0, 280.0, MM, 6.0, 0.7); bleat(0.16, 0.5, 300.0, 460.0, AH, 6.0, 1.0) }
             BuddySound.BOING -> {
                 var ph = 0.0
                 for (i in 0 until (0.35 * RATE).toInt()) {

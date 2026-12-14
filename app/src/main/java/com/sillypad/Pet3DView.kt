@@ -58,7 +58,7 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         private val FILES = mapOf(BUDDY_STIFFLES to "pets/stiffles.glb", BUDDY_LARRY to "pets/larry.glb")
 
         /** Clips that play once and hold their last frame, rather than loop. */
-        private val ONCE = setOf("startled", "hop", "sneeze", "spit")
+        private val ONCE = setOf("startled", "hop", "sneeze", "spit", "leap")
         /** How fast a planted hoof moves back in each gait (model units/s, measured by store/rig_pets.py):
          *  walk and run play at the speed that matches how fast the pet is really going, so hooves don't skate.
          *  The head-down charge uses the run's legs. */
@@ -99,6 +99,7 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         val neckX = Spring(2.6f, 0.25f); val headX = Spring(3.0f, 0.3f)
         val chestZ = Spring(2.4f, 0.35f); val hipsZ = Spring(2.4f, 0.35f)
         var rag = 0f
+        val legDir = FloatArray(12)
     }
 
     private class Model(val asset: FilamentAsset, val animator: Animator, val clips: Map<String, Int>, val jiggles: List<Jiggle>,
@@ -274,6 +275,7 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
     /** Walk and run play at the pace that matches how fast the pet is moving (hooves don't skate). */
     private fun playbackRate(pet: BuddyView): Float {
         if (pet.windingUp) return 3f                                         // legs a blur on the spot
+        if (pet.anim3d == "leap") return 1.4f                                // one bound, over in about a hop's flight
         val gait = pet.anim3d
         val ground = GROUND_SPEED[pet.who]?.get(gait) ?: return 1f
         val md = models[pet.who] ?: return 1f
@@ -305,13 +307,28 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         sb.headX.step(if (sleepy) 0f else 4f * up - 6f * fwd, dt, 20f)
         sb.chestZ.step(-turn, dt, 16f)
         sb.hipsZ.step(turn, dt, 16f)
+        // the legs hang off the spine: remember which way each upper leg points, bend the back, then turn the
+        // legs back to it, so a bending back doesn't lift the hooves off the ground
+        for (i in 0 until 4) {
+            val inst = sb.legs[i * 2].let { if (it == 0) 0 else tm.getInstance(it) }
+            if (inst == 0) continue
+            tm.getWorldTransform(inst, world4)
+            sb.legDir[i * 3] = world4[4]; sb.legDir[i * 3 + 1] = world4[5]; sb.legDir[i * 3 + 2] = world4[6]
+        }
         bend(tm, sb.hips, sb.hipsX.x, 1f, 0f); bend(tm, sb.hips, sb.hipsZ.x, 0f, 1f)
         bend(tm, sb.chest, sb.chestX.x, 1f, 0f); bend(tm, sb.chest, sb.chestZ.x, 0f, 1f)
+        for (i in 0 until 4) {
+            val inst = sb.legs[i * 2].let { if (it == 0) 0 else tm.getInstance(it) }
+            if (inst == 0) continue
+            tm.getTransform(inst, tmp)
+            alignTo(tm, inst, sb.legDir[i * 3], sb.legDir[i * 3 + 1], sb.legDir[i * 3 + 2], 1f)
+            tm.setTransform(inst, tmp)
+        }
         bend(tm, sb.neck, sb.neckX.x, 1f, 0f); bend(tm, sb.head, sb.headX.x, 1f, 0f)
         // ragdoll: dangling from a finger, or flying after a fling or a knock, the legs go floppy
-        val ragTarget = when {
+        val ragTarget = when {                                       // only when thrown or knocked flying, not on a hop or a leap
             pet.heldUp -> 0.45f
-            pet.secondsInAir > 0.25f -> 0.8f
+            pet.flung && pet.secondsInAir > 0.12f -> 0.8f
             else -> 0f
         }
         sb.rag += (ragTarget - sb.rag) * min(1f, (if (ragTarget > sb.rag) 5f else 9f) * dt)
@@ -399,15 +416,21 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
     }
 
     /** Turns a bone (whose local transform is in [tmp]) so that it points along the real "down" (dx, dy, 0). */
-    private fun hangDown(tm: com.google.android.filament.TransformManager, inst: Int, dx: Float, dy: Float, amount: Float = 1f) {
+    private fun hangDown(tm: com.google.android.filament.TransformManager, inst: Int, dx: Float, dy: Float, amount: Float = 1f) =
+        alignTo(tm, inst, dx, dy, 0f, amount)
+
+    /** Turns a bone (whose local transform is in [tmp]) so that it points (by [amount]) along the world direction (dx, dy, dz). */
+    private fun alignTo(tm: com.google.android.filament.TransformManager, inst: Int, tx: Float, ty: Float, tz: Float, amount: Float) {
+        val tl = kotlin.math.sqrt(tx * tx + ty * ty + tz * tz).coerceAtLeast(1e-6f)
+        val dx = tx / tl; val dy = ty / tl; val dz = tz / tl
         tm.getWorldTransform(inst, world4)
         // the bone points along its own +Y
         var bx = world4[4]; var by = world4[5]; var bz = world4[6]
         val bl = kotlin.math.sqrt(bx * bx + by * by + bz * bz).coerceAtLeast(1e-6f); bx /= bl; by /= bl; bz /= bl
         // axis = bone x down, angle between them
-        val ax = by * 0f - bz * dy; val ay = bz * dx - bx * 0f; val az = bx * dy - by * dx
+        val ax = by * dz - bz * dy; val ay = bz * dx - bx * dz; val az = bx * dy - by * dx
         val sinA = kotlin.math.sqrt(ax * ax + ay * ay + az * az)
-        val cosA = bx * dx + by * dy
+        val cosA = bx * dx + by * dy + bz * dz
         val angle = Math.toDegrees(kotlin.math.atan2(sinA, cosA).toDouble()).toFloat()
         if (sinA < 1e-4f || angle < 0.5f) return
         // the axis, in the bone's own frame: through the inverse of its world transform (direction only)
@@ -429,7 +452,7 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         val pivotY = md.centre[1] - md.half[1] + 0.4f * modelH
         Matrix.setIdentityM(m, 0)
         Matrix.translateM(m, 0, pet.px, h - pet.py, depth)
-        Matrix.rotateM(m, 0, -pet.rollDeg, 0f, 0f, 1f)
+        Matrix.rotateM(m, 0, -pet.rollDeg3d, 0f, 0f, 1f)                 // no cartoon tumbling in 3D: they stand the way down is
         Matrix.rotateM(m, 0, 12f - pet.tipDeg, 1f, 0f, 0f)        // seen from a little above
         Matrix.rotateM(m, 0, 90f - pet.turnDeg, 0f, 1f, 0f)       // head to the right at turn 0; a three-quarter view
         Matrix.scaleM(m, 0, s * sxz, s * sy, s * sxz)

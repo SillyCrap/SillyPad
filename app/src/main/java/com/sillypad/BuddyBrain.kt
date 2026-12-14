@@ -10,6 +10,7 @@ enum class BuddyAct {
     SCRATCH, ZOOMIES, ROLL, SNIFF, STRETCH, YAWN,          // little things they do on their own
     SIT, SNEEZE, REAR, GROOM, TAIL_CHASE, WAVE, SHAKE_OFF,  // more of their own
     SCOOT,                                                 // Larry's bum scoot
+    FROLIC,                                                // bounding about for the joy of it
     CHASE_BALL, EAT, PLAY_FRIEND,                          // only when there's a ball, a treat, or the other pet
     PLAY_TAG, SPIT_AT, GROOM_FRIEND, SNIFF_FRIEND, NAP_TOGETHER,   // only with the other pet around
     FLEE,                                                  // running from whoever's "it" (never chosen: tag starts it)
@@ -42,10 +43,13 @@ class Personality(
     val likes: Map<BuddyAct, Float> = emptyMap(),   // favourite activities (score multipliers)
 ) {
     companion object {
-        // Stiffles: screaming, hopping chaos.
-        val STIFFLES = Personality(1 / 35f, 1 / 400f, 1.0f, 1 / 40f, 1.0f, 1.0f, hops = true, speed = 1f,
+        // Stiffles: screaming, hopping chaos, and lazy with it: tires fast, loves a sit and a nap, but when he
+        // does get going he jumps HIGH.
+        val STIFFLES = Personality(1 / 45f, 1 / 240f, 1.0f, 1 / 40f, 1.0f, 1.0f, hops = true, speed = 0.85f,
             likes = mapOf(BuddyAct.ROLL to 1.4f, BuddyAct.SCRATCH to 1.3f, BuddyAct.SHOW_OFF to 1.3f, BuddyAct.LICK to 1.3f, BuddyAct.SNIFF to 1.2f,
-                BuddyAct.REAR to 1.6f, BuddyAct.SNIFF_FRIEND to 1.4f, BuddyAct.TAIL_CHASE to 1.3f))
+                BuddyAct.REAR to 1.6f, BuddyAct.SNIFF_FRIEND to 1.4f, BuddyAct.TAIL_CHASE to 1.3f, BuddyAct.FROLIC to 1.3f,
+                BuddyAct.REST to 1.5f, BuddyAct.SIT to 1.6f, BuddyAct.NAP to 1.4f, BuddyAct.YAWN to 1.4f, BuddyAct.ZOOMIES to 0.5f,
+                BuddyAct.WANDER to 0.7f))
         // Larry, "Speed Scoot": cape and goggles for a reason. Fast, loves the zoomies and the ball, cool-headed but holds a grudge.
         val LARRY = Personality(1 / 50f, 1 / 450f, 0.6f, 1 / 110f, 0.8f, 0.6f, hops = false, speed = 1.8f,
             likes = mapOf(BuddyAct.ZOOMIES to 1.9f, BuddyAct.CHASE_BALL to 1.5f, BuddyAct.EAT to 1.3f, BuddyAct.SULK to 1.2f, BuddyAct.WANDER to 1.2f,
@@ -148,6 +152,7 @@ class BuddyBrain(val who: Int, affection: Float = 0.3f, private val random: () -
             BuddyAct.TAIL_CHASE to (0.05f + boredom * 0.3f + excitement * 0.3f) * energy,
             BuddyAct.WAVE to if (c.fingerNear && affection > 0.5f) affection * 0.7f else 0f,
             BuddyAct.SHAKE_OFF to 0.05f,
+            BuddyAct.FROLIC to (0.08f + excitement * 0.9f + boredom * 0.25f + affection * 0.1f) * energy,
             BuddyAct.SCOOT to if (who == BUDDY_LARRY) 0.14f + boredom * 0.25f else 0f,          // only Larry has the moves
             BuddyAct.PLAY_TAG to if (c.friend && !c.friendAsleep && !grumpy) (0.1f + boredom * 0.5f + excitement * 0.4f) * energy else 0f,
             // Larry, cross, spits. Stiffles has no such talent.
