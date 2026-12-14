@@ -264,7 +264,7 @@ class AppState(
     var animations: Int = 2,                 // 0 off, 1 subtle, 2 full
     var glowStrength: Float = 1f,            // rumble / bass glow intensity
     var splitScreen: Boolean = true,         // extra controllers on this phone become extra players
-    var petsEverywhere: Boolean = false,     // the pets also hang out on the other layouts
+    var petsEverywhere: Boolean = false,     // the pets also hang out on the other (non-gamepad) layouts
     var playPets: Int = PETS_BOTH,           // which pets: 1 Stiffles, 2 Larry, 3 both
     var floatGravity: Boolean = false,       // floaty, moon-like gravity for the pets
     var pets3d: Boolean = true,              // Pet World draws the pets in 3D (falls back to 2D if the phone can't)
@@ -275,6 +275,7 @@ class AppState(
     var loveLarry: Float = 0.3f,
     var screenQuality: String = "balanced",  // second screen: sharp / balanced / fast
     var screenSmooth: Boolean = false,       // second screen: smooth scaling (off = crisp pixels)
+    var petsOnPads: Boolean = false,         // the pets on the on-screen gamepad layouts too (cardboard pets, mash-chaos)
 ) {
     fun buddyLove(who: Int) = if (who == BUDDY_LARRY) loveLarry else loveStiffles
     fun setBuddyLove(who: Int, v: Float) { if (who == BUDDY_LARRY) loveLarry = v else if (who == BUDDY_STIFFLES) loveStiffles = v }
@@ -317,6 +318,7 @@ class AppState(
                     o.optDouble("loveStiffles", 0.3).toFloat().coerceIn(0f, 1f), o.optDouble("loveLarry", 0.3).toFloat().coerceIn(0f, 1f),
                     o.optString("screenQuality", "balanced"), o.optBoolean("screenSmooth", false))
                     .also { st ->
+                        st.petsOnPads = o.optBoolean("petsOnPads", st.petsEverywhere)     // before 2.2 one switch did both
                         // 2.0 had one setting, "buddy" (0 none, 1 Stiffles, 2 Larry), shown on every layout: keep that choice.
                         if (!o.has("petsEverywhere") && o.has("buddy")) {
                             val b = o.optInt("buddy", BUDDY_NONE)
@@ -352,7 +354,7 @@ class AppState(
             .put("stickSpeed", stickSpeed.toDouble()).put("bubbleScale", bubbleScale.toDouble())
             .put("setupOffered", setupOffered).put("menuDiscovered", menuDiscovered)
             .put("bassMode", bassMode).put("bassSensitivity", bassSensitivity.toDouble()).put("animations", animations).put("glowStrength", glowStrength.toDouble()).put("splitScreen", splitScreen)
-            .put("petsEverywhere", petsEverywhere).put("playPets", playPets).put("floatGravity", floatGravity).put("pets3d", pets3d).put("buddySounds", buddySounds).put("buddySize", buddySize.toDouble()).put("buddyVolume", buddyVolume.toDouble())
+            .put("petsEverywhere", petsEverywhere).put("petsOnPads", petsOnPads).put("playPets", playPets).put("floatGravity", floatGravity).put("pets3d", pets3d).put("buddySounds", buddySounds).put("buddySize", buddySize.toDouble()).put("buddyVolume", buddyVolume.toDouble())
             .put("loveStiffles", loveStiffles.toDouble()).put("loveLarry", loveLarry.toDouble()).put("screenQuality", screenQuality).put("screenSmooth", screenSmooth)
             .put("profiles", JSONArray().apply { profiles.forEach { put(it.toJson()) } })
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, o.toString()).apply()

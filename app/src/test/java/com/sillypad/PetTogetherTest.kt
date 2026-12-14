@@ -76,16 +76,18 @@ class PetTogetherTest {
     @Test fun feetKeepUpWithTheBody() {
         setUp(); goat.render3d = true; llama.render3d = true
         run(2f)
-        var worst = 0f; var moving = 0; var scooted = 0
+        var worst = 0f; var moving = 0; var scooted = 0; var worstWhat = ""
         for (round in 0 until 4) {
             goat.perform(BuddyAct.WANDER); llama.perform(if (round % 2 == 0) BuddyAct.WANDER else BuddyAct.SCOOT)
             run(4f) {
-                for (p in listOf(goat, llama)) if (p.standing && p.legRate > 0f) { moving++; worst = maxOf(worst, p.legRate) }
+                for (p in listOf(goat, llama)) if (p.standing && p.legRate > 0f) {
+                    moving++; if (p.legRate > worst) { worst = p.legRate; worstWhat = "${p.who} ${p.anim3d}" }
+                }
                 if (llama.anim3d == "scoot") scooted++
             }
         }
         assertTrue("they should get about", moving > 100)
-        assertTrue("hooves skate: the legs would have to play ${worst}x", worst <= 3.05f)
+        assertTrue("hooves skate: the legs would have to play ${worst}x ($worstWhat)", worst <= 3.05f)
         assertTrue("Larry should scoot", scooted > 30)
     }
 }

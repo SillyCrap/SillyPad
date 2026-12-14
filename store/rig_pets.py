@@ -245,6 +245,7 @@ def build(src, out, who):
     # (A part belongs only to itself and what it hangs from: the bell to the head, the mug to the tail...
     # never to the body around it, or it stretches when the head moves.)
     parent_of = {name: parent for name, parent, _, _ in c.get("jiggle", [])}
+    rigid_parts = {"mug", "bell"}                 # solid objects: they swing whole, never stretch
     for jn, sel, pivot, reach, along in jiggle:
         if along is not None:                      # the tongue chain: blend down the chain by distance from the root
             u = along * 3.0                        # 0 at the root (jaw), 1, 2, 3 at the ends of each bone
@@ -261,7 +262,10 @@ def build(src, out, who):
                 W[rows[m], names.index(owners[node + 1])] = fr[m]
             continue
         names.append(jn)
-        k = np.clip(np.linalg.norm(verts - pivot, axis=1) / (0.35 * reach), 0.0, 1.0)
+        if jn in rigid_parts:                       # only the very top (the rope or hook) blends into what it hangs from
+            k = np.clip(np.linalg.norm(verts - pivot, axis=1) / 0.03, 0.0, 1.0)
+        else:
+            k = np.clip(np.linalg.norm(verts - pivot, axis=1) / (0.35 * reach), 0.0, 1.0)
         W = np.hstack([W, np.zeros((n, 1))])
         W[sel] = 0.0
         W[sel, names.index(parent_of[jn])] = 1.0 - k[sel]
@@ -399,7 +403,25 @@ def animate(arm, who, leg_len, floor):
             turn_sign[nm_] = 1.0 if wrap(a1 - a0) > 0 else -1.0
     reset()
 
+    IK_WORST = [0.0]
+    CONTACT = {}
+    PLANTED = {}                                  # hooves the current move has put somewhere (this frame)
+
     def plant(leg, ty, tz):
+        """Put the hoof on (y, z): solve exactly in the leg's plane, then nudge the aim by whatever is left over
+        (the body's sway tilts the leg's plane a little) until the hoof lands where it should."""
+        PLANTED[leg] = (ty, tz)
+        aim_y, aim_z = ty, tz
+        for _ in range(4):
+            plant_once(leg, aim_y, aim_z)
+            f = fk_tail(f"{leg}_lower")
+            ey, ez = ty - f.y, tz - f.z
+            if abs(ey) + abs(ez) < 2e-4: break
+            aim_y += ey; aim_z += ez
+        f = fk_tail(f"{leg}_lower")
+        IK_WORST[0] = max(IK_WORST[0], abs(ty - f.y) + abs(tz - f.z))
+
+    def plant_once(leg, ty, tz):
         """Two-bone IK, solved exactly in the side plane: the hoof goes to (y, z), the knee (front) points
         forward and the hock (hind) points back, as on the real animal."""
         up, lo = f"{leg}_upper", f"{leg}_lower"
@@ -460,39 +482,67 @@ def animate(arm, who, leg_len, floor):
     WALK_PH = [0.0, 0.5, 0.05, 0.55] if fast else [0.25, 0.75, 0.0, 0.5]
     RUN_PH = [0.5, 0.6, 0.0, 0.1]                # a rotary gallop: hinds push, then fronts reach
     W_STRIDE, W_HEIGHT, W_DUTY, W_FRAMES = 0.8 * leg_len, 0.2 * leg_len, (0.6 if fast else 0.66), 32
-    R_STRIDE, R_HEIGHT, R_DUTY, R_FRAMES = (1.3 if fast else 1.15) * leg_len, 0.38 * leg_len, 0.38, (16 if fast else 20)
+    R_STRIDE, R_HEIGHT, R_DUTY, R_FRAMES = (1.1 if fast else 1.0) * leg_len, 0.38 * leg_len, 0.38, (16 if fast else 20)
     def crouch_for(stride):
         """How far the body must sink so a leg can reach half a stride forward and back without going straight."""
         L = leg_len + 0.04
         return L - math.sqrt(max(1e-6, L * L - (stride / 2) ** 2)) + 0.04 * leg_len
     CROUCH = crouch_for(W_STRIDE)
-    R_CROUCH = crouch_for(R_STRIDE)
+    R_CROUCH = crouch_for(R_STRIDE) + 0.06 * leg_len    # the back flexes in a gallop: a little more room
 
     grounded = set()
 
     def action(name, frames, fn, ground=False):
         act = bpy.data.actions.new(name); act.use_fake_user = True
         arm.animation_data_create(); arm.animation_data.action = act
-        m0 = IK_MISSES[0]
+        m0 = IK_MISSES[0]; IK_WORST[0] = 0.0
+        feet_z = {l: [] for l in legs}; feet_y = {l: [] for l in legs}
         for f in range(frames + 1):
             t = f / frames                      # 0..1 across the loop
-            reset()
+            reset(); PLANTED.clear()
             fn(t)
+            placed = dict(PLANTED)
             if ground:
                 # Any leg the move doesn't use stays planted where it stands: the body leans and sways over
                 # its feet (its weight goes where it should) instead of the feet sliding about.
-                for l in legs:
-                    if pb[f"{l}_upper"].rotation_euler.x == 0 and pb[f"{l}_lower"].rotation_euler.x == 0:
-                        plant(l, rest_foot[l].y, rest_foot[l].z)
+                free = [l for l in legs if pb[f"{l}_upper"].rotation_euler.x == 0 and pb[f"{l}_lower"].rotation_euler.x == 0]
+                # If the move lifts the body (breathing, turning the head, a yawn), a straight leg can't reach the
+                # ground any more and the hoof would float: sink the body just enough that every planted leg reaches.
+                need = 0.0
+                for l in free:
+                    hip = bone_ends(f"{l}_upper")[0]
+                    reach = (pb[f"{l}_upper"].bone.length + pb[f"{l}_lower"].bone.length) * 0.97
+                    dy, dz = rest_foot[l].y - hip.y, rest_foot[l].z - hip.z
+                    if dy * dy + dz * dz > reach * reach and reach > abs(dy):
+                        need = max(need, -dz - math.sqrt(reach * reach - dy * dy))
+                if need > 0:
+                    lift(-need)
+                    for l, (py_, pz_) in placed.items(): plant(l, py_, pz_)    # the move's own footing, put back
+                for l in free:
+                    plant(l, rest_foot[l].y, rest_foot[l].z)
                 # keep the lowest hoof exactly on the floor: real ground contact
                 settle()
                 lowest = min(world_tail(f"{l}_lower").z for l in legs)
                 lift(floor + 0.02 - lowest)
+                settle()
+                for l in legs:
+                    w = world_tail(f"{l}_lower"); feet_z[l].append(w.z); feet_y[l].append(w.y)
             for b in pb:
                 b.keyframe_insert("rotation_euler", frame=f + 1)
                 b.keyframe_insert("location", frame=f + 1)
         arm.animation_data.action = None
-        if IK_MISSES[0] > m0: print("IK misses in", name, IK_MISSES[0] - m0, "of", (frames + 1) * 4)
+        if ground and feet_z["FL"]:
+            fl = floor + 0.02
+            on = {l: sum(1 for z in feet_z[l] if z - fl < 0.004) / len(feet_z[l]) for l in legs}
+            # a planted hoof should glide back evenly (gaits) or stay put: how unevenly does it move while down?
+            skate = 0.0
+            for l in legs:
+                d = [feet_y[l][i + 1] - feet_y[l][i] for i in range(len(feet_y[l]) - 1)
+                     if feet_z[l][i] - fl < 0.004 and feet_z[l][i + 1] - fl < 0.004]
+                if len(d) > 2: skate = max(skate, max(d) - min(d))
+            CONTACT[name] = (on, skate)
+        if IK_MISSES[0] > m0 or IK_WORST[0] > 0.005:
+            print("IK in", name, "out of reach", IK_MISSES[0] - m0, "of", (frames + 1) * 4, "worst hoof error", round(IK_WORST[0], 4))
         if ground: grounded.add(name)
 
     # idle: breathing, looking about (left, right, up), a little chew now and then
@@ -670,10 +720,10 @@ def animate(arm, who, leg_len, floor):
     # playbow: front end down, rear up, tail going: "play with me!"
     def playbow(t):
         rx("chest", CHEST * 22); rx("hips", -HIP * 10)
-        for leg in ("FL", "FR"):
-            rx(f"{leg}_upper", LEG * 40); rx(f"{leg}_lower", -LEG * 35)
         rx("neck", -NECK * 12); rz("head", 12 * S(TAU * t)); jaw(10 + 6 * S(TAU * 2 * t))
         rz("tail", 40 * S(TAU * 3 * t)); rx("tail", TAIL * 25)
+        for leg in ("FL", "FR"):                          # elbows down, front hooves reaching forward on the ground
+            plant(leg, rest_foot[leg].y - 0.3 * leg_len, rest_foot[leg].z)
     action("playbow", 24, playbow, ground=True)
 
     # spit: wind up, then a big forward thrust with the mouth open
@@ -725,11 +775,11 @@ def animate(arm, who, leg_len, floor):
     # dance: bouncing to the beat, head bopping, stepping side to side
     def dance(t):
         b = abs(S(TAU * t))
-        lift(0.025 * b); rx("neck", NECK * 10 * S(TAU * 2 * t)); rz("head", 12 * S(TAU * t)); jaw(10 * b)
-        for i, leg in enumerate(legs):
-            rx(f"{leg}_upper", LEG * 12 * S(TAU * t + (i % 2) * math.pi))
-        rz("tail", 30 * S(TAU * 2 * t)); ry("chest", 8 * S(TAU * t))
-    action("dance", 16, dance)
+        lift(-CROUCH - 0.04 * leg_len * b)                # bouncing down on the beat
+        rx("neck", NECK * 10 * S(TAU * 2 * t)); rz("head", 12 * S(TAU * t)); jaw(10 * b)
+        rz("tail", 30 * S(TAU * 2 * t)); ry("chest", 8 * S(TAU * t)); rz("chest", 5 * S(TAU * t)); rz("hips", -5 * S(TAU * t))
+        gait(t, [0.0, 0.5, 0.5, 0.0], 0.0, 0.18 * leg_len, 0.5, sway=0.3)   # stepping on the spot, diagonal pairs
+    action("dance", 16, dance, ground=True)
 
     # scoot (Larry): sat on his bottom, hauling himself along with his front legs, bum wiggling
     S_STRIDE, S_DUTY, S_FRAMES = 0.7 * leg_len, 0.55, 24
@@ -749,6 +799,8 @@ def animate(arm, who, leg_len, floor):
     speeds = {"walk": ground_speed(W_STRIDE, W_DUTY, W_FRAMES), "run": ground_speed(R_STRIDE, R_DUTY, R_FRAMES)}
     if fast: speeds["scoot"] = ground_speed(S_STRIDE, S_DUTY, S_FRAMES)
     print("IK misses", IK_MISSES[0])
+    for n, (on, skate) in sorted(CONTACT.items()):
+        print("CONTACT %-10s" % n, " ".join("%s %3d%%" % (l, round(100 * v)) for l, v in on.items()), " uneven glide %.4f" % skate)
     print("GAIT", who, "model_h", round(model_h, 3), {k: round(v, 3) for k, v in speeds.items()},
           "heights/s", {k: round(v * 1.15 / model_h, 3) for k, v in speeds.items()})
 

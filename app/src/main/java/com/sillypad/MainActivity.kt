@@ -590,7 +590,13 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         header("Pets")
         val pc = card()
         row(pc, "Pet World", "A grassy meadow with just the pets: pet them, fling them, feed them") { openPlayground() }
-        toggle(pc, "Pets on other layouts", "They hang out on top of your other screens too (taps go through them)",
+        toggle(pc, "Pets on gamepad layouts", "Cardboard chaos on the on-screen controller: mash buttons and see (taps go through them)",
+            state.petsOnPads) { v ->
+            state.petsOnPads = v; save()
+            attachPets(state.profile); effects?.bringToFront()
+            pets().forEach { b -> b.post { b.showOff() } }
+        }
+        toggle(pc, "Pets on other layouts", "They hang out on top of your touchpad and keyboard screens too",
             state.petsEverywhere) { v ->
             state.petsEverywhere = v; save()
             attachPets(state.profile); effects?.bringToFront()
@@ -968,7 +974,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     /** Puts the right pets on screen: the playground's in the Pets layout, otherwise the "every layout" choice. */
     private fun attachPets(p: Profile) {
         rememberPets()
-        val want = if (p.pets || state.petsEverywhere) petList(state.playPets) else emptyList()
+        val want = if (p.pets || (if (p.controller) state.petsOnPads else state.petsEverywhere)) petList(state.playPets) else emptyList()
         world.playground = p.pets
         world.floaty = state.floatGravity
         meadow?.let { (it.parent as? ViewGroup)?.removeView(it) }

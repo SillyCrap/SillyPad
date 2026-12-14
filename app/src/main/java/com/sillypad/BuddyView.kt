@@ -21,6 +21,7 @@ import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sign
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -100,12 +101,171 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
     // How far each gait carries them, in body heights per second at normal playback (measured from the 3D rig,
     // store/rig_pets.py). They move at a pace their legs can keep up with, so hooves don't skate.
     private val walkHps = if (who == BUDDY_LARRY) 0.385f else 0.335f
-    private val runHps = if (who == BUDDY_LARRY) 1.978f else 1.339f
+    private val runHps = if (who == BUDDY_LARRY) 1.674f else 1.165f
     private val scootHps = 0.491f
     private val walkSpeed get() = walkHps * heightPx * 1.8f               // a brisk walk
     private val runSpeed get() = runHps * heightPx * 2.0f
     /** Pushing themselves along this frame (walking, running, scooting): no braking friction then. */
     private var driving = false
+
+    // ---- cartoon effects (anime / Looney Tunes): dust, speed lines, impact bursts, stars, comic words, sweat...
+    private enum class FxKind { PUFF, STAR, BURST, WORD, SWEAT, SPARKLE, VEIN }
+    private class Fx(val kind: FxKind, var x: Float, var y: Float, var vx: Float, var vy: Float, val born: Long, val life: Long,
+                     val size: Float, val angle: Float = 0f, val text: String = "", val color: Int = Color.WHITE)
+    private val fx = ArrayList<Fx>()
+    private val fxPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val fxLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private var lastDust = 0L
+    private fun rnd() = Math.random().toFloat()
+    private fun fx(kind: FxKind, x: Float, y: Float, vx: Float, vy: Float, life: Long, size: Float, angle: Float = 0f, text: String = "", color: Int = Color.WHITE) {
+        if (fx.size < 90) fx.add(Fx(kind, x, y, vx, vy, SystemClock.uptimeMillis(), life, size, angle, text, color))
+    }
+    /** Where the hooves meet the floor (down from the middle, whichever way down is). */
+    private fun feet(): Pair<Float, Float> {
+        val g = hypot(dgx, dgy); val ux = if (g > 2f) dgx / g else 0f; val uy = if (g > 2f) dgy / g else 1f
+        val r = heightPx * 0.42f
+        return (px + ux * r) to (py + uy * r)
+    }
+    /** A puff of dust at the hooves, kicked [dir] (-1 back... whichever way along the floor), [n] clouds. */
+    private fun dust(n: Int, dir: Float, spread: Float = 1f, big: Float = 1f) {
+        val (fxx, fyy) = feet()
+        for (k in 0 until n) fx(FxKind.PUFF, fxx + (rnd() - 0.5f) * radius * spread, fyy - rnd() * dp(4f),
+            dir * dp(60f + rnd() * 120f), -dp(30f + rnd() * 60f), 450L + (rnd() * 250).toLong(), dp(9f + rnd() * 8f) * sizeScale * big)
+    }
+    /** An impact: radial burst lines, stars flying off, and a comic word. */
+    private fun impact(x: Float, y: Float, word: String?, big: Float = 1f) {
+        fx(FxKind.BURST, x, y, 0f, 0f, 260L, dp(46f) * sizeScale * big, rnd() * 360f)
+        for (k in 0 until (4 * big).toInt().coerceAtLeast(2)) {
+            val a = rnd() * 6.283f
+            fx(FxKind.STAR, x, y, cos(a) * dp(260f + rnd() * 200f), sin(a) * dp(260f + rnd() * 200f) - dp(120f), 650L, dp(9f + rnd() * 5f) * sizeScale, rnd() * 360f,
+                color = if (k % 2 == 0) Color.rgb(255, 225, 70) else Color.WHITE)
+        }
+        if (word != null) fx(FxKind.WORD, x, y - dp(30f) * sizeScale, 0f, -dp(40f), 900L, dp(24f) * big, (rnd() - 0.5f) * 24f, word,
+            listOf(Color.rgb(255, 210, 40), Color.rgb(255, 110, 70), Color.rgb(120, 220, 255)).random())
+    }
+    private fun bonkWord() = listOf("BONK!", "POW!", "WHAM!", "THUD!", "BOINK!").random()
+
+    private fun stepFx(now: Long, dt: Float) {
+        val it = fx.iterator()
+        while (it.hasNext()) {
+            val f = it.next()
+            if (now - f.born > f.life) { it.remove(); continue }
+            when (f.kind) {
+                FxKind.STAR -> { f.vy += dp(900f) * dt; f.vx *= exp(-1.5f * dt) }
+                FxKind.PUFF -> { f.vx *= exp(-3f * dt); f.vy *= exp(-2f * dt) }
+                FxKind.SWEAT -> f.vy += dp(500f) * dt
+                else -> {}
+            }
+            f.x += f.vx * dt; f.y += f.vy * dt
+        }
+        if (!placed || away) return
+        val fastNow = abs(vx) > runSpeed * 0.7f
+        // a trail of dust off the back hooves at speed
+        if (onGround && fastNow && now - lastDust > 70) { lastDust = now; dust(1, -sign(vx), 0.5f, 0.8f) }
+        // braking hard: a skid, dust thrown forward
+        if (onGround && !driving && abs(vx) > walkSpeed * 1.4f && now - lastDust > 50) { lastDust = now; dust(1, sign(vx) * 0.6f, 0.4f, 0.9f) }
+        // sweat when held up and cross about it, sparkles when happy, a throbbing vein when sulking
+        if (grabbed && brain.grumpy && Math.random() < 2.5 * dt) {
+            val (hx, hy) = onScreen(puppet.mouthX, puppet.mouthY)
+            fx(FxKind.SWEAT, hx + dp(10f) * facing, hy - radius * 0.8f, facing * dp(60f), -dp(80f), 700L, dp(6f) * sizeScale)
+        }
+        if ((mood == Mood.HAPPY || mood == Mood.ENJOY || mood == Mood.CHEER) && Math.random() < 6 * dt)
+            fx(FxKind.SPARKLE, px + (rnd() - 0.5f) * radius * 2.4f, py - rnd() * radius * 1.6f, 0f, -dp(20f), 600L, dp(7f + rnd() * 5f) * sizeScale)
+        if (mood == Mood.SULK && fx.none { it.kind == FxKind.VEIN }) {
+            val (hx, hy) = onScreen(puppet.mouthX, puppet.mouthY)
+            fx(FxKind.VEIN, hx - dp(6f) * facing, hy - radius * 0.9f, 0f, 0f, 1600L, dp(11f) * sizeScale)
+        }
+    }
+
+    private fun drawFx(c: Canvas, now: Long) {
+        // anime speed lines streaming off the back at a gallop (or a fling)
+        val sp = hypot(vx, vy)
+        if (placed && !away && sp > runSpeed * 0.75f) {
+            val a = ((sp - runSpeed * 0.75f) / runSpeed).coerceIn(0f, 1f)
+            val ux = vx / sp; val uy = vy / sp
+            fxLine.strokeWidth = dp(2f); fxLine.color = Color.argb((150 * a).toInt(), 255, 255, 255)
+            for (k in 0 until 6) {
+                val seed = ((now / 60) + k * 7919) % 97 / 97f
+                val off = (k / 5f - 0.5f) * radius * 1.8f + (seed - 0.5f) * dp(8f)
+                val back = radius * (0.9f + seed * 0.6f)
+                val len = dp(30f + 40f * a) * (0.6f + seed)
+                val sx = px - ux * back - uy * off; val sy = py - uy * back + ux * off
+                c.drawLine(sx, sy, sx - ux * len, sy - uy * len, fxLine)
+            }
+        }
+        for (f in fx) {
+            val t = ((now - f.born).toFloat() / f.life).coerceIn(0f, 1f)
+            when (f.kind) {
+                FxKind.PUFF -> {
+                    fxPaint.color = Color.argb((150 * (1 - t)).toInt(), 235, 225, 205)
+                    c.drawCircle(f.x, f.y, f.size * (0.5f + t), fxPaint)
+                    fxPaint.color = Color.argb((90 * (1 - t)).toInt(), 255, 255, 255)
+                    c.drawCircle(f.x - f.size * 0.25f, f.y - f.size * 0.25f, f.size * (0.25f + 0.5f * t), fxPaint)
+                }
+                FxKind.STAR -> {
+                    fxPaint.color = f.color; fxPaint.alpha = (255 * (1 - t * t)).toInt()
+                    c.save(); c.translate(f.x, f.y); c.rotate(f.angle + t * 540f)
+                    c.drawPath(starPath(f.size), fxPaint); c.restore()
+                }
+                FxKind.BURST -> {                                                    // the impact frame: lines flying out
+                    fxLine.color = Color.argb((230 * (1 - t)).toInt(), 255, 245, 200); fxLine.strokeWidth = dp(3f) * (1 - t * 0.6f)
+                    for (k in 0 until 12) {
+                        val a = Math.toRadians((f.angle + k * 30f + (k % 3) * 7f).toDouble())
+                        val r0 = f.size * (0.35f + t * 0.6f); val r1 = f.size * (0.7f + t * 0.9f) * (if (k % 2 == 0) 1f else 0.75f)
+                        c.drawLine(f.x + (cos(a) * r0).toFloat(), f.y + (sin(a) * r0).toFloat(), f.x + (cos(a) * r1).toFloat(), f.y + (sin(a) * r1).toFloat(), fxLine)
+                    }
+                }
+                FxKind.WORD -> {                                                     // POW! pops in big, settles, fades
+                    val pop = if (t < 0.15f) 0.4f + t / 0.15f * 0.9f else 1.3f - 0.3f * min(1f, (t - 0.15f) / 0.2f)
+                    val alpha = if (t > 0.7f) (1 - t) / 0.3f else 1f
+                    c.save(); c.translate(f.x, f.y); c.rotate(f.angle)
+                    textPaint.textSize = f.size * pop; strokePaint.textSize = f.size * pop; strokePaint.strokeWidth = f.size * pop * 0.16f
+                    strokePaint.alpha = (255 * alpha).toInt(); textPaint.color = f.color; textPaint.alpha = (255 * alpha).toInt()
+                    c.drawText(f.text, 0f, 0f, strokePaint); c.drawText(f.text, 0f, 0f, textPaint)
+                    c.restore(); strokePaint.alpha = 200
+                }
+                FxKind.SWEAT -> {
+                    fxPaint.color = Color.argb((220 * (1 - t)).toInt(), 140, 200, 255)
+                    c.drawCircle(f.x, f.y, f.size, fxPaint)
+                    val path = android.graphics.Path().apply { moveTo(f.x - f.size, f.y); lineTo(f.x, f.y - f.size * 2.2f); lineTo(f.x + f.size, f.y); close() }
+                    c.drawPath(path, fxPaint)
+                }
+                FxKind.SPARKLE -> {
+                    fxPaint.color = Color.argb((255 * sin(PI.toFloat() * t)).toInt(), 255, 250, 200)
+                    c.save(); c.translate(f.x, f.y); c.rotate(45f * t)
+                    c.drawPath(starPath(f.size * sin(PI.toFloat() * t), 4, 0.25f), fxPaint); c.restore()
+                }
+                FxKind.VEIN -> {                                                     // the anime anger mark, throbbing
+                    val beat = 1f + 0.18f * sin(t * 40f)
+                    fxLine.color = Color.argb((255 * (1 - t * t)).toInt(), 235, 50, 50); fxLine.strokeWidth = dp(2.6f)
+                    val r = f.size * beat
+                    for (k in 0 until 4) {
+                        c.save(); c.translate(f.x, f.y); c.rotate(k * 90f)
+                        c.drawArc(r * 0.15f, r * 0.15f, r * 1.1f, r * 1.1f, 180f, 90f, false, fxLine)
+                        c.restore()
+                    }
+                }
+            }
+        }
+    }
+
+    private val starPaths = HashMap<Int, android.graphics.Path>()
+    private fun starPath(r: Float, points: Int = 5, inner: Float = 0.45f): android.graphics.Path {
+        val path = android.graphics.Path()
+        for (i in 0 until points * 2) {
+            val rr = if (i % 2 == 0) r else r * inner
+            val a = PI * i / points - PI / 2
+            val x = (cos(a) * rr).toFloat(); val y = (sin(a) * rr).toFloat()
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        path.close(); return path
+    }
+
+    /** Looney Tunes: legs spinning on the spot before they take off. */
+    private var windupUntil = 0L
+    val windingUp get() = SystemClock.uptimeMillis() < windupUntil
+    /** Stretched along the way they're flying (0 standing); for the 3D squash and stretch. */
+    val toonStretch get() = if (onGround || grabbed) 0f else (hypot(vx, vy) / dp(2600f)).coerceIn(0f, 0.28f)
 
     /** A glob of llama spit in flight (screen px, px/s), aimed at [target]. */
     private class Glob(var x: Float, var y: Float, var vx: Float, var vy: Float, val target: BuddyView?, val born: Long)
@@ -500,6 +660,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
     fun knocked(dirX: Float) {
         activity(); brain.on(BuddyEvent.BULLIED); brain.on(BuddyEvent.BONK)
         vx = dirX * dp(1400f); hop(dp(500f)); spinVel += 12f * dirX; kickAll(18f); squash = 0.3f
+        impact(px - dirX * radius * 0.6f, py - radius * 0.2f, "WHAM!", 1.2f)
         yawVel += 700f * dirX
         setMood(Mood.DIZZY, 2000); shakeNext = true
         say(BuddySound.BONK, force = true)
@@ -682,7 +843,12 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
                 say(BuddySound.CHEER)
             }
             BuddyAct.SCRATCH -> setMood(Mood.SCRATCH, 1700)
-            BuddyAct.ZOOMIES -> { setMood(Mood.ZOOMIES, 3400); zoomDir = if (px < width / 2f) 1f else -1f; say(BuddySound.LAUGH) }
+            BuddyAct.ZOOMIES -> {
+                setMood(Mood.ZOOMIES, 3800); zoomDir = if (px < width / 2f) 1f else -1f; say(BuddySound.LAUGH)
+                windupUntil = now + 420                                   // legs a blur on the spot... then ZOOM
+                postDelayed({ if (mood == Mood.ZOOMIES) { dust(5, -zoomDir, 1f, 1.3f); val (fx0, fy0) = feet()
+                    fx(FxKind.WORD, fx0 - zoomDir * radius, fy0 - radius * 1.2f, -zoomDir * dp(60f), -dp(30f), 700L, dp(20f), -zoomDir * 8f, "ZOOM!", Color.rgb(120, 220, 255)) } }, 420)
+            }
             BuddyAct.ROLL -> if (onGround) { setMood(Mood.ROLL, 1300); spinVel = 7f * facing; hop(dp(150f)) }
             BuddyAct.SNIFF -> setMood(Mood.SNIFF, 2300)
             BuddyAct.STRETCH -> setMood(Mood.STRETCH, 1900)
@@ -955,18 +1121,20 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
             spinVel += (-vx / dp(900f) - spin * 6f - spinVel * 3f) * dt * 10f
         } else {
             driving = false
+            if (mood == Mood.CHARGE && now - moodStart < 350 && onGround && now - lastDust > 90) { lastDust = now; dust(1, -chargeSide, 0.3f) }   // pawing the ground
             if (isCharging) { vx += (chargeSide * runSpeed * 1.4f - vx) * min(1f, 10f * dt); facing = chargeSide; driving = true }
             if (mood == Mood.ZOOMIES) {                                // tear back and forth
                 if (px < w * 0.15f) zoomDir = 1f else if (px > w * 0.85f) zoomDir = -1f
                 facing = zoomDir
-                if (onGround) { vx += (zoomDir * runSpeed * 1.3f - vx) * min(1f, 6f * dt); driving = true }
+                if (onGround && windingUp) { vx *= exp(-20f * dt); driving = true; if (now - lastDust > 60) { lastDust = now; dust(1, -zoomDir, 0.4f) } }
+                else if (onGround) { vx += (zoomDir * runSpeed * 1.3f - vx) * min(1f, 6f * dt); driving = true }
                 if (onGround && brain.personality.hops && !render3d && now > nextStep) { nextStep = now + 300; hop(dp(220f)) }
             }
             if (mood == Mood.SCOOT && onGround) {                     // Larry, sat down, hauling himself along on his bum
                 if (px < w * 0.12f) facing = 1f else if (px > w * 0.88f) facing = -1f
                 vx += (facing * scootHps * heightPx * 1.3f - vx) * min(1f, 6f * dt); driving = true
             }
-            if (mood == Mood.SNIFF && onGround) { vx += (facing * walkSpeed * 0.3f - vx) * min(1f, 4f * dt); driving = true }
+            if (mood == Mood.SNIFF && onGround) { vx += (facing * walkSpeed * 0.3f - vx) * min(1f, 12f * dt); driving = true }
             vx += gx * k * dt * (if (isCharging) 0.2f else 1f); vy += gy * k * dt
             if (stickX != 0f || stickY != 0f) {
                 vx += stickX * dp(900f) * dt; vy += stickY * dp(500f) * dt
@@ -997,7 +1165,10 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
                 val gn = dgx * -nx + dgy * -ny
                 if (gn > 3f) onGround = true
                 // hooves grip: they stop where they stop, unless they're pushing themselves along
-                val f = exp(-(if (driving) 0f else 14f) * dt); vx = vx * (1 - abs(tx)) + vx * abs(tx) * f; vy = vy * (1 - abs(ty)) + vy * abs(ty) * f
+                // (on a steep slope, a tipped phone, they still slide down it)
+                val level = (gn / hypot(dgx, dgy).coerceAtLeast(0.01f) - 0.8f) / 0.2f
+                val grip = if (driving) 0f else 3f + 11f * level.coerceIn(0f, 1f)
+                val f = exp(-grip * dt); vx = vx * (1 - abs(tx)) + vx * abs(tx) * f; vy = vy * (1 - abs(ty)) + vy * abs(ty) * f
             } else if (dgx * -nx + dgy * -ny > 3f) onGround = true
         }
         val floor = h - world.floorInset
@@ -1009,21 +1180,28 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
             lastBonk = now; squash = 0.35f; kickAll(20f)
             val (_, my) = onScreen(puppet.mouthX, puppet.mouthY)
             marks.add(Mark(if (chargeSide > 0) w - dp(3f) else dp(3f), my, true, now, (Math.random() * 360).toFloat(), dp(46f) * sizeScale))
+            impact(if (chargeSide > 0) w - dp(20f) else dp(20f), my, bonkWord(), 1.3f)
             say(BuddySound.BONK, force = true)
             performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
             vx = -chargeSide * dp(500f); hop(dp(250f))
             setMood(Mood.DIZZY, 2200); spinVel += 10f * -chargeSide
             postDelayed({ say(BuddySound.DIZZY, force = true) }, 450)
         } else if (impact > dp(650f) && now - lastBonk > 700) {
-            lastBonk = now; squash = min(0.35f, impact / dp(4000f)); kickAll(impact / dp(120f))
+            lastBonk = now; squash = min(0.45f, impact / dp(3000f)); kickAll(impact / dp(120f))
+            dust((impact / dp(400f)).toInt().coerceIn(2, 7), 0f, 1.6f, 1.2f)                       // a ring of dust
+            if (impact > dp(1300f)) { val (fx0, fy0) = feet(); impact(fx0, fy0 - radius * 0.3f, bonkWord(), 0.8f) }
             say(BuddySound.BONK); brain.on(BuddyEvent.BONK)
             if (impact > dp(1300f) && mood != Mood.DIZZY) { setMood(Mood.DIZZY, 1600); activity() }
         }
+        if (onGround && airSince == 0L && prevAir > 0.18f && impact <= dp(650f)) { squash = max(squash, 0.18f); dust(2, 0f, 1.2f, 0.8f) }  // a little landing
         squash *= exp(-9f * dt)
 
+        prevAir = secondsInAir
+        if (onGround) airSince = 0L else if (airSince == 0L) airSince = now
         bumpPets(now)
         playWithToys(now, dt)
         stepGlobs(now, dt)
+        stepFx(now, dt)
 
         // Face the way they're moving; stand with feet towards "down".
         if (mood != Mood.ZOOMIES && mood != Mood.CHARGE && mood != Mood.SULK && !grabbed) {
@@ -1155,7 +1333,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         mood == Mood.CHARGE -> "headbutt"
         mood == Mood.DANCE -> "dance"
         mood == Mood.YAWN -> "yawn"
-        mood == Mood.SNIFF -> "sniff"
+        mood == Mood.SNIFF -> if (abs(vx) > walkSpeed * 0.6f) "walk" else "sniff"     // still slowing down from a walk
         mood == Mood.SIT -> "sit"
         mood == Mood.SHAKEOFF -> "shake"
         mood == Mood.SNEEZE -> "sneeze"
@@ -1188,6 +1366,11 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
     val speed get() = hypot(vx, vy)
     val vxPx get() = vx
     val squashAmount get() = squash
+    /** Held up by a finger, or flying through the air for a moment (for the 3D ragdoll legs). */
+    val heldUp get() = grabbed
+    val secondsInAir get() = if (onGround || grabbed || airSince == 0L) 0f else (SystemClock.uptimeMillis() - airSince) / 1000f
+    private var airSince = 0L
+    private var prevAir = 0f
     val shown get() = placed && !away
 
     /** Tests: how many times "it" has changed hands in the current game of tag; spit in the air. */
@@ -1195,7 +1378,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
     internal val spitFlying get() = globs.size
     /** How many times normal speed the 3D legs must play to keep up with the body (the 3D view plays up to 3x). */
     internal val legRate: Float get() {
-        val hps = when (anim3d) { "walk", "sniff" -> walkHps; "run", "headbutt" -> runHps; "scoot" -> scootHps; else -> return 0f }
+        val hps = when (anim3d) { "walk" -> walkHps; "sniff" -> walkHps * 0.3f; "run", "headbutt" -> runHps; "scoot" -> scootHps; else -> return 0f }
         return abs(vx) / (hps * heightPx)
     }
     /** Tests: picked up / standing on the floor. */
@@ -1437,6 +1620,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         }
 
         for (m in marks) drawMark(canvas, m, now)
+        drawFx(canvas, now)
         drawMood(canvas, now)
         drawGlobs(canvas)
         postInvalidateOnAnimation()
@@ -1581,7 +1765,16 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         }
         val up = dp(34f) * sizeScale
         when (mood) {
-            Mood.STARTLED -> glyph("!", hx + dp(14f), hy - up * (0.8f + min(0.4f, t)), 30f, Color.rgb(255, 80, 60))
+            Mood.STARTLED -> {
+                glyph("!", hx + dp(14f), hy - up * (0.8f + min(0.4f, t)), 30f, Color.rgb(255, 80, 60))
+                if (t < 0.6f) {                                               // anime shock lines round the head
+                    fxLine.color = Color.argb((255 * (1 - t / 0.6f)).toInt(), 255, 255, 255); fxLine.strokeWidth = dp(2.4f)
+                    for (k in 0 until 7) {
+                        val a = Math.toRadians((200.0 + k * 22.0)); val r0 = up * (0.7f + t * 0.4f); val r1 = r0 + dp(12f)
+                        canvas.drawLine(hx + (cos(a) * r0).toFloat(), hy + (sin(a) * r0).toFloat(), hx + (cos(a) * r1).toFloat(), hy + (sin(a) * r1).toFloat(), fxLine)
+                    }
+                }
+            }
             Mood.SLEEP -> for (k in 0 until 3) {
                 val ph = ((t * 0.5f + k / 3f) % 1f)
                 glyph(if (k % 2 == 0) "z" else "Z", hx + dp(10f) + ph * dp(26f), hy - up * 0.4f - ph * dp(50f), 14f + 8f * ph,

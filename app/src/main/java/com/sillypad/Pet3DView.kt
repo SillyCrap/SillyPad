@@ -63,8 +63,8 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
          *  walk and run play at the speed that matches how fast the pet is really going, so hooves don't skate.
          *  The head-down charge uses the run's legs. */
         private val GROUND_SPEED = mapOf(
-            BUDDY_STIFFLES to mapOf("walk" to 0.50f, "run" to 2.00f, "headbutt" to 2.00f),
-            BUDDY_LARRY to mapOf("walk" to 0.64f, "run" to 3.27f, "headbutt" to 3.27f, "scoot" to 0.81f),
+            BUDDY_STIFFLES to mapOf("walk" to 0.50f, "sniff" to 0.15f, "run" to 1.74f, "headbutt" to 1.74f),
+            BUDDY_LARRY to mapOf("walk" to 0.64f, "sniff" to 0.19f, "run" to 2.77f, "headbutt" to 2.77f, "scoot" to 0.81f),
         )
     }
 
@@ -80,8 +80,29 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         var a = 0f; var b = 0f; var va = 0f; var vb = 0f        // degrees, degrees/s
     }
 
+    /** A damped spring for one bend of the spine (degrees). */
+    private class Spring(hz: Float, zeta: Float) {
+        val k = (2 * Math.PI.toFloat() * hz).let { it * it }
+        val c = 2 * zeta * 2 * Math.PI.toFloat() * hz
+        var x = 0f; var v = 0f
+        fun step(target: Float, dt: Float, limit: Float) { v += (k * (target - x) - c * v) * dt; x = (x + v * dt).coerceIn(-limit, limit) }
+    }
+
+    /**
+     * The soft body: the spine bends with what happens to it (sags and bounces on landing, the head lags when
+     * they set off, the back curves into a turn, a bump makes them wobble), and the legs go floppy (ragdoll)
+     * when they're held up or flying. Bone names and bend directions come from store/rig_pets.py
+     * (both pets: +X on the chest lowers the front, -X on the hips lowers the rear, +X on the neck lowers the head).
+     */
+    private class Soft(val chest: Int, val hips: Int, val neck: Int, val head: Int, val legs: IntArray) {
+        val chestX = Spring(3.2f, 0.28f); val hipsX = Spring(3.2f, 0.28f)
+        val neckX = Spring(2.6f, 0.25f); val headX = Spring(3.0f, 0.3f)
+        val chestZ = Spring(2.4f, 0.35f); val hipsZ = Spring(2.4f, 0.35f)
+        var rag = 0f
+    }
+
     private class Model(val asset: FilamentAsset, val animator: Animator, val clips: Map<String, Int>, val jiggles: List<Jiggle>,
-                        val jaw: Int, val centre: FloatArray, val half: FloatArray) {
+                        val jaw: Int, val centre: FloatArray, val half: FloatArray, val soft: Soft) {
         var lastTurn = 0f
         var lastMouth = 0f
         var inScene = false
@@ -165,7 +186,10 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
             j("bag_R", 4.0f, 0.3f, 9f, 0.35f, bounce = true),
         )
         val box = asset.boundingBox
-        Model(asset, animator, clips, jiggles, asset.getFirstEntityByName("jaw"), box.center.copyOf(), box.halfExtent.copyOf()).also { models[who] = it }
+        fun e(n: String) = asset.getFirstEntityByName(n)
+        val soft = Soft(e("chest"), e("hips"), e("neck"), e("head"),
+            intArrayOf(e("FL_upper"), e("FL_lower"), e("FR_upper"), e("FR_lower"), e("BL_upper"), e("BL_lower"), e("BR_upper"), e("BR_lower")))
+        Model(asset, animator, clips, jiggles, e("jaw"), box.center.copyOf(), box.halfExtent.copyOf(), soft).also { models[who] = it }
     }.onFailure { Log.w(TAG, "couldn't load pet $who: $it") }.getOrNull()
 
     override fun onAttachedToWindow() {
@@ -242,17 +266,68 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
             md.animator.applyCrossFade(md.prevClip, md.prevTime % pd, 1f - md.fade)
         }
         talk(md, pet)                                               // the jaw first: the tongue swings from where it ends up
+        soften(md, pet, dt)                                         // then the spine and floppy legs: the bell and mug hang from there
         swing(md, pet, dt)
         md.animator.updateBoneMatrices()
     }
 
     /** Walk and run play at the pace that matches how fast the pet is moving (hooves don't skate). */
     private fun playbackRate(pet: BuddyView): Float {
+        if (pet.windingUp) return 3f                                         // legs a blur on the spot
         val gait = pet.anim3d
         val ground = GROUND_SPEED[pet.who]?.get(gait) ?: return 1f
         val md = models[pet.who] ?: return 1f
         val pxPerUnit = pet.heightPx * 1.15f / (md.half[1] * 2f)
         return (abs(pet.vxPx) / pxPerUnit / ground).coerceIn(0.4f, 3f)
+    }
+
+    private fun bend(tm: com.google.android.filament.TransformManager, entity: Int, deg: Float, x: Float, z: Float) {
+        if (entity == 0 || kotlin.math.abs(deg) < 0.01f) return
+        val inst = tm.getInstance(entity); if (inst == 0) return
+        tm.getTransform(inst, tmp)
+        Matrix.rotateM(tmp, 0, deg, x, 0f, z)
+        tm.setTransform(inst, tmp)
+    }
+
+    private fun soften(md: Model, pet: BuddyView, dt: Float) {
+        val sb = md.soft
+        val tm = engine.transformManager
+        val g = 9.8f * 230f * context.resources.displayMetrics.density
+        val facing = if (pet.turnDeg in 90f..270f) -1f else 1f
+        val fwd = (pet.accelX * facing / g).coerceIn(-2f, 2f)          // speeding up (+) or braking
+        val up = (-pet.accelY / g).coerceIn(-1.5f, 4f)                   // a landing or a bump from below (+), falling (-)
+        val turn = ((pet.turnDeg - md.lastTurn).let { if (it > 180f) it - 360f else if (it < -180f) it + 360f else it } / dt.coerceAtLeast(1e-3f) * 0.02f)
+            .coerceIn(-14f, 14f)
+        val sleepy = pet.anim3d == "sleep"
+        sb.chestX.step(if (sleepy) 0f else 5f * up + 4f * fwd, dt, 22f)
+        sb.hipsX.step(if (sleepy) 0f else -(5f * up - 3f * fwd), dt, 22f)
+        sb.neckX.step(if (sleepy) 0f else 8f * up - 12f * fwd, dt, 28f)
+        sb.headX.step(if (sleepy) 0f else 4f * up - 6f * fwd, dt, 20f)
+        sb.chestZ.step(-turn, dt, 16f)
+        sb.hipsZ.step(turn, dt, 16f)
+        bend(tm, sb.hips, sb.hipsX.x, 1f, 0f); bend(tm, sb.hips, sb.hipsZ.x, 0f, 1f)
+        bend(tm, sb.chest, sb.chestX.x, 1f, 0f); bend(tm, sb.chest, sb.chestZ.x, 0f, 1f)
+        bend(tm, sb.neck, sb.neckX.x, 1f, 0f); bend(tm, sb.head, sb.headX.x, 1f, 0f)
+        // ragdoll: dangling from a finger, or flying after a fling or a knock, the legs go floppy
+        val ragTarget = when {
+            pet.heldUp -> 0.45f
+            pet.secondsInAir > 0.25f -> 0.8f
+            else -> 0f
+        }
+        sb.rag += (ragTarget - sb.rag) * min(1f, (if (ragTarget > sb.rag) 5f else 9f) * dt)
+        if (sb.rag > 0.02f) {
+            var dx = world.gx; var dy = -world.gy
+            val dl = kotlin.math.hypot(dx, dy).coerceAtLeast(0.001f); dx /= dl; dy /= dl
+            val now = System.nanoTime() / 1e9f
+            for (i in sb.legs.indices) {
+                val ent = sb.legs[i]; if (ent == 0) continue
+                val inst = tm.getInstance(ent); if (inst == 0) continue
+                tm.getTransform(inst, tmp)
+                hangDown(tm, inst, dx, dy, sb.rag * (if (i % 2 == 0) 0.6f else 0.8f))
+                Matrix.rotateM(tmp, 0, sb.rag * 14f * sin(now * 9f + i * 1.7f), 1f, 0f, 0f)     // a little flail
+                tm.setTransform(inst, tmp)
+            }
+        }
     }
 
     /** The jaw moves while the pet is making a noise (on top of whatever the animation does). */
@@ -346,7 +421,10 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
     /** Puts the model where the pet is: feet on its floor line, turned, tipped and rolled like the cardboard one. */
     private fun place(md: Model, pet: BuddyView, h: Float, depth: Float) {
         val modelH = md.half[1] * 2f
-        val s = pet.heightPx * 1.15f / modelH * (1f + pet.squashAmount * 0.3f)
+        val s = pet.heightPx * 1.15f / modelH
+        // cartoon squash and stretch, keeping the volume: flattened on landing, drawn out when flying
+        val sy = (1f - pet.squashAmount * 0.9f + pet.toonStretch).coerceIn(0.55f, 1.4f)
+        val sxz = 1f / kotlin.math.sqrt(sy)
         // the pivot: the body's centre, 40% of the height above the feet (as the cardboard pets stand)
         val pivotY = md.centre[1] - md.half[1] + 0.4f * modelH
         Matrix.setIdentityM(m, 0)
@@ -354,7 +432,8 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         Matrix.rotateM(m, 0, -pet.rollDeg, 0f, 0f, 1f)
         Matrix.rotateM(m, 0, 12f - pet.tipDeg, 1f, 0f, 0f)        // seen from a little above
         Matrix.rotateM(m, 0, 90f - pet.turnDeg, 0f, 1f, 0f)       // head to the right at turn 0; a three-quarter view
-        Matrix.scaleM(m, 0, s, s * (1f - pet.squashAmount * 0.5f), s)
+        Matrix.scaleM(m, 0, s * sxz, s * sy, s * sxz)
+        Matrix.translateM(m, 0, 0f, -0.4f * modelH * (1f - sy) / sy, 0f)  // squash down onto the feet, not into the air
         Matrix.translateM(m, 0, -md.centre[0], -pivotY, -md.centre[2])
         val tm = engine.transformManager
         tm.setTransform(tm.getInstance(md.asset.root), m)
