@@ -8,7 +8,7 @@ whole family can join the same game.
 1. Download `SillyPadHandheld-SteamDeck.tar.gz` from the release, in **Desktop Mode**.
 2. Extract it, open a terminal (Konsole) in that folder and run `bash install_steamdeck.sh` once.
 3. Back in **Game Mode**, start **SillyPadHandheld** from your library.
-4. The PC asks once to allow the Deck. Then the Deck shows its player number.
+4. Pick your PC and press **A**. The PC asks once to allow the Deck; then the Deck shows its player number.
 
 If the buttons don't reach the PC, set SillyPadHandheld's controller layout to **Gamepad** in Steam.
 
@@ -16,8 +16,11 @@ If the buttons don't reach the PC, set SillyPadHandheld's controller layout to *
 Run `SillyPadHandheld.exe`.
 
 ## Using it
-- The Deck's sticks, buttons, triggers and d-pad are that player's Xbox controller on the PC; rumble comes back.
-- **Hold View + Menu** for 2 seconds to quit. **Y + View** switches PC when there's more than one.
+- **It never controls the PC on its own.** It opens to a menu of the PCs it found; pick one with the d-pad
+  and press **A** to start controlling. Until then nothing is sent, so playing a game on the Deck itself is safe.
+- While controlling, the Deck's sticks, buttons, triggers and d-pad are that player's Xbox controller on the
+  PC; rumble comes back. Leaving the app (Steam button, overlay, another game) lets go of everything.
+- **Hold View + Menu** (1.5 s) to stop controlling and go back to the menu. Hold them again in the menu to quit.
 - **Player order**: on the PC, the SillyPad Bridge tray menu → *Player order* → *Make player N*.
 
 ## Coming next
