@@ -21,17 +21,50 @@ CHARACTERS = {
         neck=((0, -0.22, 0.02), (0, -0.52, 0.30)), head_tip=(0, -0.92, 0.18),
         tail=((0, 0.74, 0.00), (0, 0.95, 0.16)),
         extra=None,
+        # Parts that swing on their own in the app (spring physics on these bones), found by texture colour + place.
+        jiggle=[
+            ("bell", "head", lambda co, c: brass(c) & (co[:, 1] > 0.2) & (co[:, 2] > 0.15), "top"),
+            ("tongue", "head", lambda co, c: pink(c) & (co[:, 1] < -0.72) & (co[:, 2] < 0.12), "back"),
+        ],
     ),
     "larry": dict(
         floor=-0.95, belly=-0.44,
         hips=(0, 0.36, -0.12), chest=(0, -0.22, -0.10),
         neck=((0, -0.30, 0.10), (0, -0.48, 0.58)), head_tip=(0, -0.90, 0.47),
         tail=((0, 0.52, 0.02), (0, 0.72, 0.06)),
-        extra=("mug", (0, 0.78, -0.08), (0, 0.87, -0.42), "tail"),     # the Llama Squad mug, on its rope
+        extra=None,
+        jiggle=[
+            ("mug", "tail", lambda co, c: (co[:, 1] > 0.74) & (co[:, 2] < -0.03), "top"),   # the Llama Squad mug, on its rope
+            ("scarf", "chest", lambda co, c: red(c) & (co[:, 1] < -0.25) & (co[:, 2] < 0.02), "top"),
+            ("tongue", "head", lambda co, c: pink(c) & (co[:, 1] < -0.55) & (co[:, 2] > 0.15) & (co[:, 2] < 0.5), "back"),
+            ("bag_L", "hips", lambda co, c: (co[:, 0] > 0.2) & (co[:, 1] > -0.05) & (co[:, 1] < 0.5) & (co[:, 2] > -0.38) & (co[:, 2] < 0.22) & ~fur(c), "top"),
+            ("bag_R", "hips", lambda co, c: (co[:, 0] < -0.2) & (co[:, 1] > -0.05) & (co[:, 1] < 0.5) & (co[:, 2] > -0.38) & (co[:, 2] < 0.22) & ~fur(c), "top"),
+        ],
     ),
 }
 
 FPS = 30
+
+
+# Texture colour classes (r, g, b in 0..1).
+def brass(c): return (c[:, 0] > 0.35) & (c[:, 2] < 0.25) & (c[:, 0] - c[:, 2] > 0.25) & (c[:, 1] > 0.2) & (c[:, 1] < c[:, 0])
+def pink(c): return (c[:, 0] > 0.55) & (c[:, 1] > 0.2) & (c[:, 1] < 0.55) & (c[:, 2] > 0.25) & (c[:, 0] - c[:, 1] > 0.2)
+def red(c): return (c[:, 0] > 0.35) & (c[:, 1] < 0.2) & (c[:, 2] < 0.2) & (c[:, 0] > 2 * c[:, 1])
+def fur(c): return c.min(axis=1) > 0.55          # Larry's cream wool
+
+
+def vertex_colours(mesh):
+    """Each vertex's colour, from the base-colour texture at its UVs."""
+    img = next(i for i in bpy.data.images if i.size[0] > 0)
+    w, h = img.size
+    px = np.empty(w * h * 4, dtype=np.float32); img.pixels.foreach_get(px); px = px.reshape(h, w, 4)
+    me = mesh.data
+    uv = np.empty(len(me.loops) * 2, dtype=np.float32); me.uv_layers.active.data.foreach_get("uv", uv); uv = uv.reshape(-1, 2)
+    vi = np.empty(len(me.loops), dtype=np.int64); me.loops.foreach_get("vertex_index", vi)
+    cols = px[np.clip((uv[:, 1] * h).astype(int), 0, h - 1), np.clip((uv[:, 0] * w).astype(int), 0, w - 1), :3]
+    out = np.zeros((len(me.vertices), 3)); n = np.zeros(len(me.vertices))
+    np.add.at(out, vi, cols); np.add.at(n, vi, 1)
+    return out / np.maximum(n, 1)[:, None]
 
 
 def measure_feet(verts, floor, height):
@@ -93,6 +126,23 @@ def build(src, out, who):
         knee = (foot[0], foot[1] - 0.02, knee_z)
         bone(f"{leg}_upper", top, knee, parent)
         bone(f"{leg}_lower", knee, (foot[0], foot[1], c["floor"] + 0.02), f"{leg}_upper", True)
+    # jiggle parts: a bone from where the part hangs (its pin) towards its middle
+    colours = vertex_colours(mesh)
+    jiggle = []
+    for name, parent, select, pin in c.get("jiggle", []):
+        sel = select(verts, colours)
+        if sel.sum() < 10:
+            print("JIGGLE skipped (not found)", name); continue
+        pts = verts[sel]; mid = pts.mean(axis=0)
+        if pin == "top":
+            pivot = np.array([mid[0], mid[1], pts[:, 2].max()])
+        else:                                           # "back": the end nearest the body (largest Y)
+            pivot = np.array([mid[0], pts[:, 1].max(), pts[:, 2].max()])
+        tip = mid if np.linalg.norm(mid - pivot) > 0.03 else pivot + np.array([0, 0, -0.08])
+        bone(name, pivot, tip, parent)
+        reach = max(0.02, float(np.percentile(np.linalg.norm(pts - pivot, axis=1), 90)))
+        jiggle.append((name, sel, pivot, reach))
+        print("JIGGLE", name, int(sel.sum()), "verts, pin", np.round(pivot, 2).tolist())
     segments = {b.name: (np.array(b.head[:]), np.array(b.tail[:])) for b in eb}
     bpy.ops.object.mode_set(mode='OBJECT')
 
@@ -132,6 +182,11 @@ def build(src, out, who):
     keep = np.zeros_like(W, dtype=bool); np.put_along_axis(keep, top, True, axis=1)
     W = np.where(keep, W, 0.0)
     W /= np.maximum(W.sum(axis=1, keepdims=True), 1e-12)
+    # jiggle parts: their vertices follow the jiggle bone, fading in from the pin so nothing tears
+    for jn, sel, pivot, reach in jiggle:
+        names.append(jn)
+        k = np.clip(np.linalg.norm(verts - pivot, axis=1) / (0.35 * reach), 0.0, 1.0) * sel
+        W = np.hstack([W * (1 - k)[:, None], k[:, None]])
     for j, nm in enumerate(names):
         g = mesh.vertex_groups.new(name=nm)
         idx = np.nonzero(W[:, j] > 0.01)[0]
