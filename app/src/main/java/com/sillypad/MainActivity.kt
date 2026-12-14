@@ -1559,7 +1559,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         refreshPadLabel()
     }
 
-    private fun versionOf(v: String): List<Int> = v.trim().removePrefix("v").split(".").map { it.toIntOrNull() ?: 0 }
+    private fun versionOf(v: String): List<Int> = v.trim().removePrefix("v").removePrefix("V").split(".").map { it.toIntOrNull() ?: 0 }
     private fun older(a: String, b: String): Boolean {
         val x = versionOf(a); val y = versionOf(b)
         for (i in 0 until maxOf(x.size, y.size)) {

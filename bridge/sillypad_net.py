@@ -52,7 +52,7 @@ VERSION = "2.0.0"
 def version_tuple(v):
     """'1.6.0' -> (1, 6, 0); anything unreadable -> (0,)."""
     try:
-        return tuple(int(x) for x in str(v).strip().lstrip("v").split("."))
+        return tuple(int(x) for x in str(v).strip().lstrip("vV").split("."))
     except ValueError:
         return (0,)
 REPORT_SIZES = {ID_KEYBOARD: 8, ID_MOUSE: 5, ID_GAMEPAD: 13}
