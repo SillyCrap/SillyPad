@@ -59,7 +59,15 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     /** Stiffles / Larry. Kept across rebuilds so they don't teleport when the layout changes. */
     private val petViews = LinkedHashMap<Int, BuddyView>()     // who -> pet (kept across rebuilds)
     private val buddyVoice = BuddyVoice()
-    private val world by lazy { PetWorld(this) }
+    private val world by lazy {
+        PetWorld(this).apply {
+            // a pet ate a power-up: the anime cut-scene plays over everything, then the power kicks in
+            onPowerUp = { pet, power, done ->
+                val scene = PowerCutsceneView(this@MainActivity, power, pet.petName, pet.portraitRes, pet.facingRight, done)
+                root.addView(scene, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            }
+        }
+    }
     private var toys: PetToysView? = null
     private var meadow: PetMeadowView? = null
     private var pets3d: Pet3DView? = null
@@ -1045,6 +1053,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             val lp = { LinearLayout.LayoutParams(WRAP_CONTENT, dp(34)).apply { marginEnd = dp(8) } }
             addView(chip("🍎 Treat") { toys?.dropTreat() }, lp())
             addView(chip("⚽ Ball") { toys?.throwBall() }, lp())
+            addView(chip("✨ Power") { toys?.spawnPowerUp() }, lp())
             addView(toggleChip("Stiffles", BUDDY_STIFFLES), lp())
             addView(toggleChip("Larry", BUDDY_LARRY), lp())
             addView(chip("3D", state.pets3d) { v ->

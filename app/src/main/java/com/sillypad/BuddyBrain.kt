@@ -11,6 +11,7 @@ enum class BuddyAct {
     SIT, SNEEZE, REAR, GROOM, TAIL_CHASE, WAVE, SHAKE_OFF,  // more of their own
     SCOOT,                                                 // Larry's bum scoot
     FROLIC,                                                // bounding about for the joy of it
+    GET_POWER,                                             // a power-up! race for it
     CHASE_BALL, EAT, PLAY_FRIEND,                          // only when there's a ball, a treat, or the other pet
     PLAY_TAG, SPIT_AT, GROOM_FRIEND, SNIFF_FRIEND, NAP_TOGETHER,   // only with the other pet around
     FLEE,                                                  // running from whoever's "it" (never chosen: tag starts it)
@@ -28,6 +29,7 @@ data class BuddyContext(
     val treat: Boolean = false,          // there's a treat to eat
     val friend: Boolean = false,         // the other pet is here
     val friendAsleep: Boolean = false,   // ...and fast asleep
+    val powerUp: Boolean = false,        // a power-up is floating about
 )
 
 /** How a character's needs move, and what it likes doing. Stiffles is chaos; Larry is speed (and holds a grudge). */
@@ -152,6 +154,7 @@ class BuddyBrain(val who: Int, affection: Float = 0.3f, private val random: () -
             BuddyAct.TAIL_CHASE to (0.05f + boredom * 0.3f + excitement * 0.3f) * energy,
             BuddyAct.WAVE to if (c.fingerNear && affection > 0.5f) affection * 0.7f else 0f,
             BuddyAct.SHAKE_OFF to 0.05f,
+            BuddyAct.GET_POWER to if (c.powerUp) 2.6f else 0f,
             BuddyAct.FROLIC to (0.08f + excitement * 0.9f + boredom * 0.25f + affection * 0.1f) * energy,
             BuddyAct.SCOOT to if (who == BUDDY_LARRY) 0.14f + boredom * 0.25f else 0f,          // only Larry has the moves
             BuddyAct.PLAY_TAG to if (c.friend && !c.friendAsleep && !grumpy) (0.1f + boredom * 0.5f + excitement * 0.4f) * energy else 0f,

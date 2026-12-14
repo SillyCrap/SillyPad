@@ -47,8 +47,57 @@ class PetToysView(ctx: Context, private val world: PetWorld) : View(ctx) {
 
     fun clear() { world.toys.clear(); invalidate() }
 
-    override fun onAttachedToWindow() { super.onAttachedToWindow(); world.attach(); lastFrame = 0L; postInvalidateOnAnimation() }
-    override fun onDetachedFromWindow() { world.detach(); super.onDetachedFromWindow() }
+    /** A power-up appears, hovering at a height the pets can reach. */
+    fun spawnPowerUp(which: PowerUp = PowerUp.entries.random()) {
+        if (width == 0 || world.powerUps().isNotEmpty()) return
+        val r = dp(22f)
+        val floor = height - world.floorInset
+        world.toys.add(Toy(Toy.POWER, r * 2 + Math.random().toFloat() * (width - 4 * r), floor - dp(40f) - Math.random().toFloat() * dp(70f), r, which.icon, which))
+        invalidate()
+    }
+
+    // Every so often in Pet World, one turns up on its own.
+    private val spawner = object : Runnable {
+        override fun run() {
+            if (world.playground && world.powerUps().isEmpty() && world.pets.any { it.shown }) spawnPowerUp()
+            postDelayed(this, 20_000L + (Math.random() * 25_000).toLong())
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow(); world.attach(); lastFrame = 0L; postInvalidateOnAnimation()
+        postDelayed(spawner, 12_000L + (Math.random() * 15_000).toLong())
+    }
+    override fun onDetachedFromWindow() { removeCallbacks(spawner); world.detach(); super.onDetachedFromWindow() }
+
+    private val glow = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+
+    private fun drawPowerUp(c: Canvas, t: Toy, now: Long) {
+        val p = t.power ?: return
+        val age = (now - t.born) / 1000f
+        val left = (Toy.POWER_LIFE - (now - t.born)) / 1000f
+        val fade = if (left < 3f) (0.4f + 0.6f * kotlin.math.abs(kotlin.math.sin(left * 9f))) else 1f      // blinks before it goes
+        val bob = kotlin.math.sin(age * 3f) * dp(5f)
+        val pulse = 1f + 0.12f * kotlin.math.sin(age * 7f)
+        val cx = t.x; val cy = t.y + bob
+        for (k in 3 downTo 1) {                                          // a soft glow
+            glow.color = p.color; glow.alpha = (40 * fade / k).toInt()
+            c.drawCircle(cx, cy, t.r * (1.2f + k * 0.35f) * pulse, glow)
+        }
+        glow.color = p.color2; glow.alpha = (220 * fade).toInt(); c.drawCircle(cx, cy, t.r * pulse, glow)
+        ring.color = android.graphics.Color.WHITE; ring.alpha = (230 * fade).toInt(); ring.strokeWidth = dp(2.5f)
+        c.drawCircle(cx, cy, t.r * pulse, ring)
+        for (k in 0 until 4) {                                           // sparkles orbiting it
+            val a = age * 2.5f + k * 1.571f
+            val sx = cx + kotlin.math.cos(a) * t.r * 1.7f; val sy = cy + kotlin.math.sin(a) * t.r * 1.1f
+            glow.color = android.graphics.Color.WHITE; glow.alpha = (200 * fade).toInt()
+            c.drawCircle(sx, sy, dp(2.2f), glow)
+        }
+        paint.textSize = t.r * 1.15f; paint.alpha = (255 * fade).toInt()
+        c.drawText(p.icon, cx, cy + t.r * 0.42f, paint)
+        paint.alpha = 255
+    }
 
     override fun onDraw(c: Canvas) {
         val now = SystemClock.uptimeMillis()
@@ -56,6 +105,7 @@ class PetToysView(ctx: Context, private val world: PetWorld) : View(ctx) {
         lastFrame = now
         world.stepToys(dt, width.toFloat(), height.toFloat(), dp(230f))
         for (t in world.toys) {
+            if (t.kind == Toy.POWER) { drawPowerUp(c, t, now); continue }
             paint.textSize = t.r * 2f
             c.save()
             c.translate(t.x, t.y)

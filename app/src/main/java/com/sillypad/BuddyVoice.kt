@@ -15,7 +15,7 @@ import kotlin.math.sin
 
 /** What the companion is reacting to; each has its own noise. */
 enum class BuddySound { TAP, HAPPY, STARTLED, LAUGH, BONK, DIZZY, SNORE, CHEER, SAD, SLURP, CHARGE, PURR, FART, HMPH, MUNCH, YAWN, BOING, SNEEZE, SPIT, SHAKE,
-    TAG, HELLO, EW, HEY, WHOOSH, POW, YIPPEE }
+    TAG, HELLO, EW, HEY, WHOOSH, POW, YIPPEE, POWERUP, POWERDOWN }
 
 /**
  * Goat and llama noises, synthesized: a buzzy "throat" (sawtooth plus a little breath noise)
@@ -289,6 +289,32 @@ object BuddySynth {
                 bleat(0.0, 0.12, 480.0, 520.0, EH, 12.0, 0.7); bleat(0.14, 0.12, 560.0, 600.0, EH, 12.0, 0.8)
                 bleat(0.28, 0.42, 640.0, 820.0, AH, 13.0, 1.0)
             } else { bleat(0.0, 0.14, 250.0, 280.0, MM, 6.0, 0.7); bleat(0.16, 0.5, 300.0, 460.0, AH, 6.0, 1.0) }
+            BuddySound.POWERUP -> {                                           // a rising arpeggio with a shimmer: power!
+                val notes = doubleArrayOf(523.0, 659.0, 784.0, 1047.0, 1319.0, 1568.0)
+                for ((i, f) in notes.withIndex()) {
+                    val at = (i * 0.07 * RATE).toInt()
+                    for (j in 0 until (0.35 * RATE).toInt()) {
+                        val t = j.toDouble() / RATE; val k = at + j
+                        if (k < out.size) out[k] += (sin(2 * PI * f * t) + 0.3 * sin(2 * PI * f * 2 * t)) * exp(-t * 6) * min(1.0, t / 0.005) * 0.4
+                    }
+                }
+                var bp = BandPass(2000.0, 1500.0)
+                for (j in 0 until (0.6 * RATE).toInt()) {
+                    if (j % 64 == 0) bp = BandPass(2000.0 + 4000.0 * j / (0.6 * RATE), 1500.0)
+                    out[j] += bp.run(rng.bi()) * 0.5 * sin(PI * j / (0.6 * RATE))
+                }
+            }
+            BuddySound.POWERDOWN -> {                                         // a sad sliding "wah-wah"
+                for (i in 0 until 2) {
+                    val at = (i * 0.3 * RATE).toInt(); val f0 = if (i == 0) 440.0 else 330.0
+                    var ph = 0.0
+                    for (j in 0 until (0.32 * RATE).toInt()) {
+                        val t = j.toDouble() / RATE; val k = at + j
+                        ph += (f0 - 60 * t / 0.32) * (1 + 0.03 * sin(2 * PI * 6 * t)) / RATE
+                        if (k < out.size) out[k] += (2 * (ph % 1.0) - 1) * 0.35 * sin(PI * min(1.0, t / 0.32))
+                    }
+                }
+            }
             BuddySound.BOING -> {
                 var ph = 0.0
                 for (i in 0 until (0.35 * RATE).toInt()) {

@@ -13,13 +13,22 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.sqrt
 
-/** A toy in the pet playground: a ball to chase, or a treat to eat. Screen pixels. */
-class Toy(val kind: Int, var x: Float, var y: Float, val r: Float, val look: String) {
+/** A toy in the pet playground: a ball to chase, a treat to eat, or a power-up. Screen pixels. */
+class Toy(val kind: Int, var x: Float, var y: Float, val r: Float, val look: String, val power: PowerUp? = null) {
     var vx = 0f; var vy = 0f; var spin = 0f
     var alive = true
     var held = false
     val born = SystemClock.uptimeMillis()
-    companion object { const val BALL = 0; const val TREAT = 1 }
+    companion object { const val BALL = 0; const val TREAT = 1; const val POWER = 2; const val POWER_LIFE = 25_000L }
+}
+
+/** The power-ups: what they look like, what the anime cut-scene shouts, its colours, and how long they last. */
+enum class PowerUp(val icon: String, val title: String, val jp: String, val color: Int, val color2: Int, val seconds: Int) {
+    SPEED("⚡", "SUPER SPEED!!", "超スピード", 0xFFFF9A1F.toInt(), 0xFFFFE14A.toInt(), 10),
+    GIANT("💪", "GIANT MODE!!", "巨大化", 0xFFE8323C.toInt(), 0xFFFF8A3D.toInt(), 10),
+    TINY("🤏", "ITTY BITTY!!", "ちっちゃい", 0xFF19B6B0.toInt(), 0xFF8CF5E4.toInt(), 10),
+    MOON("🌙", "MOON JUMP!!", "ムーンジャンプ", 0xFF4B2C9E.toInt(), 0xFFB98CFF.toInt(), 11),
+    RAINBOW("🌈", "RAINBOW POWER!!", "無敵", 0xFFFF3FA4.toInt(), 0xFF3FD0FF.toInt(), 9),
 }
 
 /**
@@ -143,11 +152,22 @@ class PetWorld(private val ctx: Context) : SensorEventListener {
 
     fun ball(): Toy? = toys.firstOrNull { it.alive && it.kind == Toy.BALL }
     fun treats() = toys.filter { it.alive && it.kind == Toy.TREAT }
+    fun powerUps() = toys.filter { it.alive && it.kind == Toy.POWER }
+
+    /** A pet ate a power-up: the app plays the anime cut-scene, then calls [done] so the power starts. */
+    var onPowerUp: ((pet: BuddyView, power: PowerUp, done: () -> Unit) -> Unit)? = null
 
     /** Toys fall and bounce like the pets do. */
     fun stepToys(dt: Float, w: Float, h: Float, pxPerMs2: Float) {
+        val now = SystemClock.uptimeMillis()
         for (t in toys) {
             if (!t.alive || t.held) continue
+            if (t.kind == Toy.POWER) {                                 // power-ups hover where they are, bobbing, then fade
+                if (now - t.born > Toy.POWER_LIFE) { t.alive = false; continue }
+                t.vx *= kotlin.math.exp(-3f * dt); t.vy *= kotlin.math.exp(-3f * dt)
+                t.x = (t.x + t.vx * dt).coerceIn(t.r, w - t.r); t.y = (t.y + t.vy * dt).coerceIn(t.r, h - floorInset - t.r)
+                continue
+            }
             t.vx += gx * pxPerMs2 * dt; t.vy += gy * pxPerMs2 * dt
             val drag = kotlin.math.exp((if (floaty) -0.15f else -0.4f) * dt); t.vx *= drag; t.vy *= drag
             t.x += t.vx * dt; t.y += t.vy * dt
