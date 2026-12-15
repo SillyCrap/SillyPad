@@ -1376,7 +1376,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         // A treat dropped or the ball thrown: they notice straight away.
         val treatNow = world.treats().isNotEmpty(); val ballNow = world.ball() != null
         val powerNow = world.powerUps().isNotEmpty() && power == null
-        if (mood == Mood.IDLE && goalX.isNaN() && !held && power != PowerUp.BOXING && (now > nextThink || (treatNow && goalAct != BuddyAct.EAT && now - lastFrameThink > 600)
+        if (thinking && mood == Mood.IDLE && goalX.isNaN() && !held && power != PowerUp.BOXING && (now > nextThink || (treatNow && goalAct != BuddyAct.EAT && now - lastFrameThink > 600)
                 || (powerNow && goalAct != BuddyAct.GET_POWER && now - lastFrameThink > 400))) {
             lastFrameThink = now
             nextThink = now + 1600 + (Math.random() * 2200).toLong()
@@ -1847,6 +1847,8 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
     internal val punchesTaken get() = hitsTaken
     /** Tests: a little shove sideways (px/s). */
     internal fun nudgeForTest(dvx: Float) { vx += dvx }
+    /** Tests: off, the pet does only what it's told (no wandering off in the middle of a measurement). */
+    internal var thinking = true
     /** Tests: picked up / standing on the floor. */
     internal val isHeld get() = grabbed
     internal val standing get() = onGround

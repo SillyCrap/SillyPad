@@ -31,7 +31,7 @@ class PetMotionTest {
         val act = Robolectric.buildActivity(Activity::class.java).setup().get()
         world = PetWorld(act).apply { playground = true }
         val box = FrameLayout(act)
-        pet = BuddyView(act, who, null, 0.5f, world).apply { render3d = true }
+        pet = BuddyView(act, who, null, 0.5f, world).apply { render3d = true; thinking = false }   // still while measured
         box.addView(pet, FrameLayout.LayoutParams(-1, -1)); act.setContentView(box)
         box.measure(View.MeasureSpec.makeMeasureSpec(1600, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(720, View.MeasureSpec.EXACTLY))
         box.layout(0, 0, 1600, 720)

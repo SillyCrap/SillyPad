@@ -35,7 +35,7 @@ class PetGravityTest {
         val accel = ShadowSensor.newInstance(Sensor.TYPE_ACCELEROMETER)
         shadowOf(sm).addSensor(accel)
         val world = PetWorld(act).apply { rotationOverride = Surface.ROTATION_90 }    // landscape, top of the phone on the left
-        val pet = BuddyView(act, BUDDY_STIFFLES, null, 0.5f, world)
+        val pet = BuddyView(act, BUDDY_STIFFLES, null, 0.5f, world).apply { thinking = false }   // only gravity moves it here
         act.setContentView(pet)
         pet.measure(View.MeasureSpec.makeMeasureSpec(1600, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(720, View.MeasureSpec.EXACTLY))
         pet.layout(0, 0, 1600, 720)
