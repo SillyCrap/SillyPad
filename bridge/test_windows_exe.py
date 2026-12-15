@@ -52,7 +52,7 @@ import winreg  # noqa: E402
 with winreg.OpenKey(winreg.HKEY_CURRENT_USER, inst.UNINSTALL_KEY) as k:
     assert winreg.QueryValueEx(k, "DisplayVersion")[0] == net.VERSION
     assert "--uninstall" in winreg.QueryValueEx(k, "UninstallString")[0]
-print("ok listed in Settings → Apps with Uninstall")
+print("ok listed in Settings > Apps with Uninstall")
 assert os.path.exists(inst.start_menu_shortcut()), "no Start menu entry"
 print("ok Start menu entry")
 

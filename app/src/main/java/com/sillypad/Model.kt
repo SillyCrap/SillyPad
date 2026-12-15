@@ -105,14 +105,16 @@ data class Profile(
     var pets: Boolean = false,
     /** The built-in Keyboard & Mouse layout: always available, never edited or deleted. */
     val locked: Boolean = false,
-    /** Presenter bar: Back, hold-for-laser-pointer, Next (for slides). */
+    /** Presenter bar: Back, hold-for-laser-pointer, Next (for slides). Replaced by the Presentation layout. */
     var presenter: Boolean = false,
+    /** The Presentation layout: a clicker for slides, held upright (portrait). */
+    var slides: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("name", name).put("keyboard", keyboard)
         .put("buttons", JSONArray().apply { buttons.forEach { put(it.toJson()) } })
         .put("mapping", JSONArray().apply { mapping.forEach { put(it.toJson()) } })
-        .put("leftStick", leftStick.name).put("rightStick", rightStick.name).put("controller", controller).put("screen", screen).put("pets", pets).put("presenter", presenter)
+        .put("leftStick", leftStick.name).put("rightStick", rightStick.name).put("controller", controller).put("screen", screen).put("pets", pets).put("presenter", presenter).put("slides", slides)
 
     fun duplicate(newName: String): Profile = fromJson(toJson()).also { it.name = newName }
 
@@ -127,6 +129,7 @@ data class Profile(
             p.screen = o.optBoolean("screen", false)
             p.pets = o.optBoolean("pets", false)
             p.presenter = o.optBoolean("presenter", false)
+            p.slides = o.optBoolean("slides", false)
             return p
         }
 
@@ -158,6 +161,7 @@ data class Profile(
 
         /** Pet World: a grassy meadow with just the pets, to play with Stiffles and Larry. */
         fun petPlayground() = Profile("Pet World", keyboard = false, pets = true)
+        fun presentation() = Profile("Presentation", keyboard = false, slides = true)
 
         /** A PC window on the phone, e.g. a DS emulator's bottom screen; your controller plays. */
         fun secondScreen() = Profile("Second screen", keyboard = false, screen = true)

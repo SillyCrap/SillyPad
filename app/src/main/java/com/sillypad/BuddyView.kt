@@ -1162,7 +1162,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
             BuddyAct.FLEE -> if (!goalX.isNaN()) tagWith?.takeIf { it.shown && it.tagWith === this }?.let { fleeFrom(it) } ?: run { endTag() }
             else -> {}
         }
-        if (goalX.isNaN()) return
+        if (goalX.isNaN()) { travel = null; return }
         if (mood == Mood.PLAYBOW && (goalAct == BuddyAct.PLAY_TAG || goalAct == BuddyAct.FLEE) && now < goalUntil) return   // "ready..."
         if (now > goalUntil || (mood != Mood.IDLE && mood != Mood.LOOK) || held) {
             if (goalAct == BuddyAct.PLAY_TAG || goalAct == BuddyAct.FLEE) { tagWith?.endTag(); endTag() }
@@ -1192,11 +1192,28 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         }
         val tx = dgy / g; val ty = -dgx / g                                // along the floor
         val along = dx * tx + dy * ty
-        if (abs(along) < near) { arrived(now); return }
+        if (abs(along) < near) { travel = null; arrived(now); return }
         val dir = if (along > 0) 1f else -1f
         if (abs(tx) > 0.3f) facing = if (dir * tx > 0) 1f else -1f
-        if (!onGround) return
+        if (travel == null) travel = chooseTravel(abs(along), now)
+        if (!onGround) { if (travel == Travel.BOUND) driving = true; return }
         driving = true
+        if (travel == Travel.SCOOT) {                                     // Larry: there on his bum, in no hurry
+            val pace = scootHps * heightPx * 1.3f
+            val va = vx * tx + vy * ty
+            val dv = (dir * pace - va) * min(1f, 6f * dt)
+            vx += tx * dv; vy += ty * dv
+            return
+        }
+        if (travel == Travel.BOUND) {                                     // Stiffles: boing, boing, there
+            if (now >= nextStep) {
+                nextStep = now + (330 / fast).toLong()
+                val reach = min(abs(along), radius * 3.2f)                 // don't sail past it
+                vx = tx * dir * max(walkSpeed, reach * 1.6f) * fast; vy = ty * dir * max(walkSpeed, reach * 1.6f) * fast
+                jump(dp(if (render3d) 430f else 380f)); kickAll(4f); squash = 0.2f; dust(2, -dir, 0.6f, 0.8f)
+            }
+            return
+        }
         if (brain.personality.hops && !render3d) {                        // cardboard Stiffles hops along
             if (now > nextStep) {
                 nextStep = now + (420 / fast).toLong()
@@ -1214,6 +1231,23 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
             vx += tx * dv; vy += ty * dv
         }
     }
+
+    /** How they get there this time. Not every trip: Larry scoots about a third of his unhurried trips,
+     *  Stiffles bounds to roughly a third of his; short hops and games of tag stay a walk or a run. */
+    private enum class Travel { WALK, SCOOT, BOUND }
+    private var travel: Travel? = null
+    private fun chooseTravel(distance: Float, now: Long): Travel {
+        val far = distance > radius * 2f                               // a couple of body lengths or more
+        val hurry = goalAct == BuddyAct.PLAY_TAG || goalAct == BuddyAct.FLEE || goalAct == BuddyAct.CHASE_BALL
+        val r = Math.random()
+        return when {
+            !far || power != null -> Travel.WALK
+            who == BUDDY_LARRY && !hurry && r < 0.35 -> { goalUntil = max(goalUntil, now + 9000); Travel.SCOOT }
+            who != BUDDY_LARRY && goalAct != BuddyAct.PLAY_TAG && goalAct != BuddyAct.FLEE && r < 0.3 -> Travel.BOUND
+            else -> Travel.WALK
+        }
+    }
+    internal val travelling get() = travel?.name ?: ""
 
     private fun arrived(now: Long) {
         val what = goalAct
@@ -1702,6 +1736,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         mood == Mood.PREEN -> "eat"
         mood == Mood.HAPPY || mood == Mood.CHEER || mood == Mood.ENJOY -> "happy"
         mood == Mood.SCOOT -> "scoot"
+        travel == Travel.SCOOT && onGround && mood == Mood.IDLE -> "scoot"      // scooting over to something
         mood == Mood.ROLL -> "crouch"                                       // legs tucked in as they roll over
         mood == Mood.LICK -> "sniff"                                        // nose down to the glass, tongue out (Pet3DView)
         (mood == Mood.SAD || mood == Mood.SULK) && moodUntil - moodStart >= 1500 && onGround -> "sit"   // a good long pout
@@ -1933,7 +1968,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         if (bracing) return when (piece) {                                   // sliding down a tilt: hooves dug in
             "legs_front" -> -0.6f + 0.08f * sin(t * 30f); "legs_back" -> 0.35f; "head" -> -0.25f; "tail" -> -0.4f; else -> 0f
         }
-        return when (mood) {
+        return when (if (travel == Travel.SCOOT && onGround && mood == Mood.IDLE) Mood.SCOOT else mood) {
             Mood.LAUGH -> when (piece) { "head" -> 0.22f * sin(t * 38f); "legs_front" -> 0.3f * sin(t * 38f + 1); else -> 0f }
             Mood.STARTLED -> when (piece) { "head" -> -0.25f; "legs_front" -> -0.6f; "legs_back" -> 0.5f; "tail" -> -0.7f; else -> 0f }
             Mood.DIZZY -> if (head) 0.35f * sin(t * 9f) else 0.2f * sin(t * 7f + piece.length)

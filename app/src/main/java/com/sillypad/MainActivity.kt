@@ -187,6 +187,10 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         }.getOrNull() else null
         val s = state.scheme
         val p = state.profile
+        // the Presentation layout is held upright like a clicker; everything else is landscape
+        val wantOrientation = if (p.slides) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        if (requestedOrientation != wantOrientation) requestedOrientation = wantOrientation
         window.decorView.setBackgroundColor(s.bg)
         statusView = null; padView = null; drawer = null
 
@@ -199,7 +203,10 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         val middle = FrameLayout(this)
         controllerView = null
         screenView = null
-        if (p.pets) {
+        if (p.slides) {
+            touchpad = null
+            middle.addView(PresenterView(this, router, hid, s) { openDrawer() }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        } else if (p.pets) {
             touchpad = null
             middle.addView(petToolbar(), FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
                 .apply { topMargin = dp(8) })
@@ -233,13 +240,9 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         val layer = ButtonLayer(this, router, s, p, onMoved = { save() }, onEditRequest = { editButton(it, false) })
         layer.editing = editing
         middle.addView(layer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply {
-            if (!p.controller && !p.screen && !p.pets) setMargins(dp(90), 0, dp(90), 0)
+            if (!p.controller && !p.screen && !p.pets && !p.slides) setMargins(dp(90), 0, dp(90), 0)
         })
         content.addView(middle, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-        // Presenter bar (slides): Back, hold for the laser pointer, Next, along the top of the touchpad / controller
-        if (p.presenter && !p.pets && !p.screen)
-            middle.addView(PresenterBar(this, router, hid, s.accent),
-                FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(10) })
 
         keyboard = if (p.keyboard) KeyboardView(this, hid, s).also {
             val h = (resources.displayMetrics.heightPixels * 0.48f).toInt()
@@ -263,9 +266,10 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             // A cutout on the other side too (rare): keep content clear of it.
             setPadding(if (stripLeft) 0 else cutout.left, 0, if (stripLeft) cutout.right else 0, 0)
         }
-        if (stripLeft) mainRow.addView(strip, LinearLayout.LayoutParams(stripW, MATCH_PARENT))
+        val showStrip = !p.slides                                    // upright for slides: the clicker has its own Menu
+        if (showStrip && stripLeft) mainRow.addView(strip, LinearLayout.LayoutParams(stripW, MATCH_PARENT))
         mainRow.addView(content, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
-        if (!stripLeft) mainRow.addView(strip, LinearLayout.LayoutParams(stripW, MATCH_PARENT))
+        if (showStrip && !stripLeft) mainRow.addView(strip, LinearLayout.LayoutParams(stripW, MATCH_PARENT))
         sw.post { sw.hole = holeIn(sw) }
         root.addView(mainRow, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         attachPets(p)
@@ -545,6 +549,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             row(lays, prof.name, sub, lead = radio(i == state.current)) { switchProfile(i) }
         }
         row(lays, "New layout", "Starts as a copy of the current one") { newLayout() }
+        row(lays, "Presentation", "A clicker for slides, held upright: Next, Back, a laser pointer and a timer") { openPresentation() }
         row(lays, "Manage layouts", "Rename, duplicate or delete") {
             Dialogs.manageProfiles(this, state) { save(); router.profile = state.profile; rebuild() }
         }
@@ -564,12 +569,6 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
                 state.screenQuality.replaceFirstChar { it.uppercase() }) { screenQualityDialog() }
             toggle(cur, "Smooth picture", "Off keeps pixel-art games crisp", state.screenSmooth) { v ->
                 state.screenSmooth = v; save(); screenView?.smooth = v
-            }
-        }
-        toggle(cur, "Presenter (slides)", "Back / Next buttons, and hold Laser and point the phone for a laser dot on the PC", p.presenter) { v ->
-            closeDrawer {                                                          // fine on the Keyboard & Mouse layout too
-                if (state.profile.locked) state.basePresenter = v else state.profile.presenter = v
-                save(); rebuild()
             }
         }
         toggle(cur, "Keyboard", "Full keyboard along the bottom", p.keyboard) { v ->
@@ -1086,6 +1085,12 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     }
 
     /** Switch to the Pets layout (adding it back if it was deleted). */
+    private fun openPresentation() {
+        var i = state.all.indexOfFirst { it.slides }
+        if (i < 0) { state.profiles.add(Profile.presentation()); i = state.all.lastIndex; save() }
+        switchProfile(i)
+    }
+
     private fun openPlayground() {
         var i = state.all.indexOfFirst { it.pets }
         if (i < 0) { state.profiles.add(Profile.petPlayground()); i = state.all.lastIndex; save() }
@@ -1799,6 +1804,12 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     // Controller events are grabbed first, so the controller works no matter what you're touching.
 
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        if (ready && state.profile.slides && (e.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || e.keyCode == KeyEvent.KEYCODE_VOLUME_UP)) {
+            val key = Action.key(if (e.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) KeyMap.RIGHT else KeyMap.LEFT)   // a clicker in your pocket
+            if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) router.press(key)
+            else if (e.action == KeyEvent.ACTION_UP) router.release(key)
+            return true
+        }
         if (ready) mashKey(e)
         return (ready && (routeExtraKey(e) || reader.onKey(e))) || super.dispatchKeyEvent(e)
     }
@@ -1807,6 +1818,12 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         (ready && (routeExtraMotion(e) || reader.onMotion(e))) || super.dispatchGenericMotionEvent(e)
 
     // ============================================================ lifecycle
+
+    private var lastOrientation = 0
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (ready && newConfig.orientation != lastOrientation) { lastOrientation = newConfig.orientation; rebuild() }   // portrait <-> landscape
+    }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
