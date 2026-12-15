@@ -109,6 +109,7 @@ jobs:
           pip install -r bridge/requirements.txt pyinstaller
           pyinstaller --onefile --noconsole --name SillyPadBridge --icon bridge/sillypad.ico --collect-all vgamepad --hidden-import pystray._win32 --hidden-import pyaudiowpatch --hidden-import mss --hidden-import PIL.ImageTk --add-data "bridge/art;art" --paths bridge bridge/sillypad_bridge.py
           python bridge/test_windows_exe.py dist/SillyPadBridge.exe
+          python bridge/test_vigem_windows.py
       - name: Test and build SillyPadHandheld.exe (ROG Ally X and other Windows handhelds)
         run: |
           pip install pygame

@@ -403,6 +403,22 @@ class Panel:
         if pc:
             self._text(WIDTH - pad, y + 20, f"This PC: {pc}", self.f_small, DIM, anchor="e")
         y += 40 + 12
+        drv = getattr(m, "driver", lambda: "ok")()
+        if drv != "ok":                                         # no ViGEmBus: offer it here, one click
+            self._rrect(pad, y, WIDTH - pad, y + 70, 14, "#3A2C12", outline=AMBER, width=self.px(1.2))
+            title, body = {
+                "missing": ("Controllers need a driver", "Keyboard and mouse work now. One click installs the free "
+                            "ViGEmBus driver (Windows asks first)."),
+                "installing": ("Installing the controller driver\u2026", "Say yes when Windows asks. The bridge restarts when it's done."),
+                "failed": ("The driver didn't install", "Windows may have said no. Try again, or restart the PC and try again."),
+            }.get(drv, ("", ""))
+            room = WIDTH - 2 * pad - 28 - (100 if drv != "installing" else 0)
+            self._text(pad + 14, y + 10, self._fit(title, self.f_title, room), self.f_title, AMBER)
+            self._text(pad + 14, y + 30, body, self.f_small, TEXT, width=room)
+            if drv != "installing":
+                self._button(WIDTH - pad - 98, y + 20, WIDTH - pad - 12, y + 50, "Install" if drv == "missing" else "Try again",
+                             m.install_driver, fill=ACCENT, fg="#0B1020", hover_key="driver")
+            y += 82
         sharing = getattr(m, "sharing", lambda: [])()
         if sharing:                                             # never share the screen without saying so
             self._rrect(pad, y, WIDTH - pad, y + 52, 14, "#3A1E22", outline=DANGER, width=self.px(1))

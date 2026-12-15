@@ -333,3 +333,60 @@ def remove_folder_after_exit(folder):
     """The running exe can't delete itself: a hidden cmd waits a moment, then removes the folder."""
     subprocess.Popen(f'cmd /c ping 127.0.0.1 -n 3 >nul & rmdir /s /q "{folder}"', shell=True,
                      creationflags=NO_WINDOW | 0x00000008, close_fds=True)
+
+
+# ----------------------------------------------------------------------------- the controller driver (ViGEmBus)
+
+def vigem_installer():
+    """The ViGEmBus installer that ships inside the vgamepad library (and so inside SillyPadBridge.exe), or None.
+    Found without importing vgamepad: that import fails while the driver is missing."""
+    import importlib.util
+    arch = "x64" if sys.maxsize > 2 ** 32 else "x86"
+    rel = os.path.join("vgamepad", "win", "vigem", "install", arch, f"ViGEmBusSetup_{arch}.msi")
+    places = []
+    if getattr(sys, "_MEIPASS", None):
+        places.append(os.path.join(sys._MEIPASS, rel))
+    try:
+        spec = importlib.util.find_spec("vgamepad")
+        if spec and spec.submodule_search_locations:
+            places.append(os.path.join(os.path.dirname(list(spec.submodule_search_locations)[0]), rel))
+    except (ImportError, ValueError):
+        pass
+    return next((p for p in places if os.path.exists(p)), None)
+
+
+def install_vigem(log=print):
+    """Run the ViGEmBus installer (Windows asks for permission: drivers need it). True when it installed."""
+    msi = vigem_installer()
+    if msi is None:
+        log("The controller driver's installer isn't in this build.")
+        return False
+    q = lambda s: s.replace("'", "''")          # noqa: E731
+    script = (f"$p = Start-Process msiexec -ArgumentList '/i \"{q(msi)}\" /passive /norestart' -Verb RunAs -Wait -PassThru; "
+              "exit $p.ExitCode")
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True,
+                           timeout=600, creationflags=NO_WINDOW if sys.platform == "win32" else 0)
+    except (OSError, subprocess.SubprocessError) as e:
+        log(f"Controller driver install didn't run: {e}")
+        return False
+    ok = r.returncode in (0, 3010)                 # 3010: installed, a restart would finish it off
+    log(f"Controller driver install: exit {r.returncode}" + ("" if ok else f" {r.stderr.strip()[:200]}"))
+    return ok
+
+
+def driver_works():
+    """Can the controller driver be reached? (Asked in a fresh process: a failed import sticks in this one.)"""
+    code = "import vgamepad as v; v.VX360Gamepad()"
+    try:
+        exe = [sys.executable, "--check-driver"] if getattr(sys, "frozen", False) else [sys.executable, "-c", code]
+        r = subprocess.run(exe, capture_output=True, timeout=60, creationflags=NO_WINDOW if sys.platform == "win32" else 0)
+        return r.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def relaunch_later(command, seconds=3):
+    """Start [command] again a moment after this process has gone (the new bridge needs the old one's port)."""
+    subprocess.Popen(f'cmd /c ping 127.0.0.1 -n {seconds + 1} >nul & start "" {command}', shell=True,
+                     creationflags=NO_WINDOW | 0x00000008, close_fds=True)

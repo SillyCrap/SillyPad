@@ -413,6 +413,8 @@ class Bridge:
         self.bt_connected = False
         self.awaiting_approval = None # name of a phone waiting for the user's OK
         self.screens = None           # the second screen handler (who is watching which window)
+        self.driver_missing = sys.platform == "win32" and vg is None   # no ViGEmBus: keyboard & mouse only
+        self.on_no_driver = None      # the tray app: offer to install the driver
         self.phone_layouts = []       # the phone's layout names (Wi-Fi mode), for game rules
         self.laser = None             # the presenter's laser dot (made the first time a phone points)
         self.trust = None
@@ -442,8 +444,12 @@ class Bridge:
         if self.warned_no_vigem:
             return
         self.warned_no_vigem = True
+        self.driver_missing = True
+        if self.on_no_driver is not None:              # the taskbar popup offers to install it (one click)
+            self.on_no_driver()
+            return
         text = ("Keyboard and mouse work, but the controller needs the free ViGEmBus driver.\n\n"
-                "Install it from github.com/nefarius/ViGEmBus/releases, then restart your PC."
+                "Click the SillyPad icon by the clock, then Install controller driver."
                 + (f"\n\n(details: {detail})" if detail else ""))
         threading.Thread(target=message, args=(text,), kwargs={"error": True}, daemon=True).start()
 
@@ -739,6 +745,7 @@ def main():
     ap.add_argument("--background", action="store_true", help=argparse.SUPPRESS)   # used by the startup entry
     ap.add_argument("--welcome", action="store_true", help=argparse.SUPPRESS)      # just installed: open the panel
     ap.add_argument("--quiet", action="store_true", help=argparse.SUPPRESS)        # uninstall without a message
+    ap.add_argument("--check-driver", action="store_true", help=argparse.SUPPRESS) # exit 0 if the controller driver works
     args = ap.parse_args()
     _console = args.console
     if args.console and sys.platform == "win32" and getattr(sys, "frozen", False):
@@ -756,6 +763,13 @@ def main():
     if args.uninstall:
         uninstall(quiet=args.quiet)
         return
+    if args.check_driver:
+        try:
+            import vgamepad as vg
+            vg.VX360Gamepad()
+        except Exception:  # noqa: BLE001
+            sys.exit(1)
+        sys.exit(0)
 
     if sys.platform == "win32" and not args.console:
         running_installed = os.path.normcase(exe_path()) == os.path.normcase(installed_path())

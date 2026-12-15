@@ -259,6 +259,8 @@ class TrayApp:
         self.welcome = welcome
         self.panel = None                  # sillypad_panel.Panel once running
         self.pending = None                # name of a phone waiting for an answer in the panel
+        self.driver_state = "missing" if getattr(bridge, "driver_missing", False) else "ok"   # ok / missing / installing / failed
+        bridge.on_no_driver = self.driver_needed
         self._answer = None
         self._answered = threading.Event()
         self.bridge, self.settings, self.h = bridge, settings, helpers
@@ -375,6 +377,32 @@ class TrayApp:
     def answer(self, ok):
         self._answer = ok
         self._answered.set()
+
+    # --- the controller driver (ViGEmBus): installed from the popup in one click ---
+    def driver_needed(self):
+        if self.driver_state == "ok":
+            self.driver_state = "missing"
+        self.notify("Controllers need a driver: click the SillyPad icon, then Install.")
+
+    def install_driver(self):
+        if self.driver_state == "installing":
+            return
+
+        def work():
+            import sillypad_install as inst
+            self.driver_state = "installing"
+            ok = inst.install_vigem(log=self.h["log"]) and inst.driver_works()
+            if not ok:
+                self.driver_state = "failed"
+                return
+            self.driver_state = "ok"
+            self.h["log"]("Controller driver installed: restarting the bridge so controllers work.")
+            self.notify("Controller driver installed. SillyPad Bridge is restarting...")
+            exe = sys.executable if getattr(sys, "frozen", False) else f'"{sys.executable}" "{os.path.abspath(sys.argv[0])}"'
+            inst.relaunch_later(f'"{exe}" --background --welcome' if getattr(sys, "frozen", False) else f"{exe} --background --welcome")
+            time.sleep(0.5)
+            self.quit()
+        threading.Thread(target=work, daemon=True).start()
 
     def quit(self):
         self.icon.stop()
@@ -619,6 +647,13 @@ class PanelModel:
 
     def approving(self):
         return self.app.pending
+
+    def driver(self):
+        """The controller driver: "ok", "missing", "installing" or "failed"."""
+        return self.app.driver_state
+
+    def install_driver(self):
+        self.app.install_driver()
 
     def sound(self, who, what):
         """A pet's voice (their real ones, from the phone app), only when Pet sounds is on. Never blocks."""
