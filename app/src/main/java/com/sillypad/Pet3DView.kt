@@ -61,8 +61,11 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         private val ONCE = setOf("startled", "hop", "sneeze", "spit", "jab", "hook")
         /** How far the jaw swings up from the sculpted (wide open) mouth to close it, per pet (degrees). */
         private val CLOSE = mapOf(BUDDY_STIFFLES to 38f, BUDDY_LARRY to 22f)
-        /** How far each pet's upper lids turn from where they rest to shut (degrees, measured by the rig script). */
-        private val LID_CLOSED = mapOf(BUDDY_STIFFLES to 164f, BUDDY_LARRY to 124f)
+        /** How far Stiffles' lids (shells round his big eyes) turn from where they rest to shut (degrees, from the rig). */
+        private val LID_CLOSED = mapOf(BUDDY_STIFFLES to 169f)
+        /** Larry's deep-set eyes have curtains instead: grown from nothing (open) to full (shut), only for blinks and
+         *  sleep. In between he just stares from under his own heavy lids (a half curtain would show). */
+        private val LID_CURTAIN = setOf(BUDDY_LARRY)
         private const val BROW_TILT = 22f                       // degrees, at browTilt 1
         private const val BROW_RAISE = 0.035f                   // model units, at raise 1
         /** How open the mouth is in each clip (0 closed .. 1 as sculpted); anything else rests closed. */
@@ -357,12 +360,15 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         val f = md.face ?: return
         val tm = engine.transformManager
         val o = pet.eyeOpen
+        val curtain = pet.who in LID_CURTAIN
         val lid = if (o <= 1f) (LID_CLOSED[pet.who] ?: 140f) * (1f - o) else -50f * (o - 1f)   // past 1: wider than rest
+        val drawn = ((0.4f - o) / 0.3f).coerceIn(0.001f, 1f)                                  // a curtain: shut or not
         for (k in 0 until 4) {
             val e = f.entities[k]; if (e == 0) continue
             val inst = tm.getInstance(e); if (inst == 0) continue
             System.arraycopy(f.rest, k * 16, tmp, 0, 16)
-            if (k < 2) Matrix.rotateM(tmp, 0, lid, 0f, 1f, 0f)                         // lid_L, lid_R: about their left-right axis
+            if (k < 2 && curtain) Matrix.scaleM(tmp, 0, drawn, drawn, drawn)              // Larry: the curtain grows over the eye
+            else if (k < 2) Matrix.rotateM(tmp, 0, lid, 0f, 1f, 0f)                    // Stiffles: about the eye's left-right axis
             else {                                                                    // brow_L, brow_R: raise along up, tilt in the face
                 val left = k == 2
                 Matrix.translateM(tmp, 0, 0f, 0f, BROW_RAISE * (if (left) pet.browRaiseL else pet.browRaiseR))
