@@ -398,5 +398,40 @@ class App:
             pygame.quit()
 
 
+def _log_path():
+    base = os.path.join(os.path.expanduser("~"), "SillyPadHandheld")
+    try:
+        os.makedirs(base, exist_ok=True)
+    except OSError:
+        base = os.path.expanduser("~")
+    return os.path.join(base, "handheld.log")
+
+
+def _report_crash():
+    """It didn't start (or it fell over): keep the reason in ~/SillyPadHandheld/handheld.log, and say so on screen
+    where there's a desktop to say it on, so a failure is never just "nothing happens"."""
+    import traceback
+    path = _log_path()
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(time.strftime("\n--- %Y-%m-%d %H:%M:%S ---\n"))
+        traceback.print_exc(file=f)
+    traceback.print_exc()
+    msg = f"SillyPad Handheld stopped with an error.\n\nThe details are in {path}"
+    for cmd in (["kdialog", "--error", msg, "--title", "SillyPad Handheld"],
+                ["zenity", "--error", "--text", msg, "--title", "SillyPad Handheld"]):
+        try:
+            import subprocess
+            subprocess.run(cmd, timeout=120)
+            break
+        except (OSError, Exception):  # noqa: BLE001 - no dialog tool here: the log has it
+            continue
+
+
 if __name__ == "__main__":
-    App(fullscreen="--window" not in sys.argv).run()
+    try:
+        App(fullscreen="--window" not in sys.argv).run()
+    except SystemExit:
+        raise
+    except BaseException:  # noqa: BLE001
+        _report_crash()
+        sys.exit(1)

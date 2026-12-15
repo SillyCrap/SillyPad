@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Install SillyPad Handheld
+Comment=Double-click to add SillyPad Handheld to Steam and the app menu
+Exec=bash -c 'cd "$(dirname "%k")" && bash ./install_steamdeck.sh'
+Icon=input-gaming
+Terminal=false
+Type=Application

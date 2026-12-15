@@ -142,23 +142,51 @@ jobs:
           mkdir -p SillyPadBridge-SteamDeck
           cp bridge/linux/sillypad_bridge_linux.py bridge/sillypad_net.py bridge/sillypad_install.py bridge/linux/install.sh bridge/linux/uninstall.sh SillyPadBridge-SteamDeck/
           tar czf SillyPadBridge-SteamDeck.tar.gz SillyPadBridge-SteamDeck
-      - name: SillyPad Handheld for the Steam Deck (as a controller for a PC)
-        run: |
-          python3 -m pip install --quiet pillow pygame
-          SDL_AUDIODRIVER=dummy python3 handheld/test_handheld.py
-          mkdir -p SillyPadHandheld-SteamDeck
-          cp handheld/handheld_core.py handheld/handheld_gyro.py handheld/handheld_screen.py handheld/sillypad_handheld.py handheld/install_steamdeck.sh handheld/README.md SillyPadHandheld-SteamDeck/
-          tar czf SillyPadHandheld-SteamDeck.tar.gz SillyPadHandheld-SteamDeck
       - uses: actions/upload-artifact@v4
         with:
           name: SillyPadBridge-SteamDeck
-          path: |
-            SillyPadBridge-SteamDeck.tar.gz
-            SillyPadHandheld-SteamDeck.tar.gz
+          path: SillyPadBridge-SteamDeck.tar.gz
+
+  handheld-linux:
+    # SillyPad Handheld for the Steam Deck, as one ready-made program (Python and pygame inside).
+    # Built on an older Ubuntu so it runs on every SteamOS 3 (they have a newer glibc than this).
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test
+        run: |
+          python3 -m pip install --quiet pillow pygame pyinstaller
+          SDL_AUDIODRIVER=dummy python3 handheld/test_handheld.py
+      - name: Build and package
+        run: |
+          cd handheld
+          pyinstaller --onefile --noconfirm --log-level WARN --name SillyPadHandheld --paths . sillypad_handheld.py
+          cd ..
+          mkdir -p SillyPadHandheld-SteamDeck
+          cp handheld/dist/SillyPadHandheld handheld/install_steamdeck.sh "handheld/Install SillyPad Handheld.desktop" \
+             handheld/icon.png handheld/README.md SillyPadHandheld-SteamDeck/
+          chmod +x SillyPadHandheld-SteamDeck/SillyPadHandheld "SillyPadHandheld-SteamDeck/Install SillyPad Handheld.desktop"
+      - name: It starts (and installs) on a clean Linux
+        run: |
+          sudo apt-get install -y -qq xvfb >/dev/null
+          export HOME=$(mktemp -d)
+          bash SillyPadHandheld-SteamDeck/install_steamdeck.sh
+          test -x "$HOME/SillyPadHandheld/SillyPadHandheld.bin"
+          SDL_AUDIODRIVER=dummy timeout 8 xvfb-run -a "$HOME/SillyPadHandheld/SillyPadHandheld" --window || [ $? -eq 124 ]
+          ! grep -q Traceback "$HOME/SillyPadHandheld/handheld.log" 2>/dev/null
+          echo "ok: installed and ran for 8 s without an error"
+          tar czf SillyPadHandheld-SteamDeck.tar.gz SillyPadHandheld-SteamDeck
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SillyPadHandheld-SteamDeck
+          path: SillyPadHandheld-SteamDeck.tar.gz
 
   release:
     if: startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/V')
-    needs: [android, bridge, bridge-linux]
+    needs: [android, bridge, bridge-linux, handheld-linux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -178,10 +206,10 @@ jobs:
             ## Downloads
             - **SillyPad.apk**: the phone app. Install it on your Android phone (allow "install unknown apps" when asked).
             - **SillyPadBridge.exe**: for Windows. Open it once: it installs itself, lives in the taskbar and starts with Windows.
-              For the controller, also install the free [ViGEmBus driver](https://github.com/nefarius/ViGEmBus/releases).
+              The controller driver (ViGEmBus) installs from its tray popup in one click if it's missing.
             - **SillyPadBridge-SteamDeck.tar.gz**: for Steam Deck / Linux. Extract it and run `bash install.sh` in Desktop Mode, once.
             - **SillyPadHandheld-SteamDeck.tar.gz**: turns a Steam Deck into a controller for your PC (each Deck is its own player).
-              Extract it and run `bash install_steamdeck.sh` in Desktop Mode, once; then start it from Game Mode.
+              In Desktop Mode, extract it and double-click **Install SillyPad Handheld** (no terminal needed); then start it from Game Mode.
             - **SillyPadHandheld.exe**: the same for a ROG Ally X or other Windows handheld.
 
 

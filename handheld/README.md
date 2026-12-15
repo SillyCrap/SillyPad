@@ -5,9 +5,14 @@ SillyPad Bridge, just like the SillyPad phone app. Every phone and handheld is i
 whole family can join the same game.
 
 ## Steam Deck
-1. Download `SillyPadHandheld-SteamDeck.tar.gz` from the release, in **Desktop Mode**.
-2. Extract it, open a terminal (Konsole) in that folder and run `bash install_steamdeck.sh` once.
+1. In **Desktop Mode**, download `SillyPadHandheld-SteamDeck.tar.gz` from the release and extract it
+   (right-click it in Dolphin > *Extract* > *Extract archive here*).
+2. Open the extracted folder and double-click **Install SillyPad Handheld** (say *Execute* / *Continue* if KDE asks).
+   A window says when it's done. It's now in your Steam library and in the app menu under *Games*.
 3. Back in **Game Mode**, start **SillyPadHandheld** from your library.
+
+It's one ready-made program (nothing to download on the Deck). To remove it: app menu > *Uninstall SillyPad Handheld*.
+If it ever won't start, the reason is in `~/SillyPadHandheld/handheld.log` (and a window says so in Desktop Mode).
 4. Pick your PC and press **A**. The PC asks once to allow the Deck; then the Deck shows its player number.
 
 For the **trackpad as the PC's mouse**, set SillyPadHandheld's controller layout in Steam to
