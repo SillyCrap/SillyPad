@@ -232,6 +232,20 @@ class ScreenSession:
                     else:
                         self.cond.wait(0.25)
                         continue
+            cast = self.source.jpeg(sel.wid) if hasattr(self.source, "jpeg") else None
+            if cast is not None:                     # a game's cast view: already a JPEG, sent on as it is
+                if told != "showing":
+                    self.status("Showing " + sel.describe()); told = "showing"
+                self.rect = None                     # (touches don't click the PC's desktop)
+                if cast[1] != last_sent:
+                    with self.cond:
+                        self.in_flight += 1
+                    if not self._send(S_FRAME, cast[0]):
+                        break
+                    self.frames_sent += 1
+                    last_sent = cast[1]
+                time.sleep(1 / 60)
+                continue
             try:
                 rect = self.source.rect(sel.wid)
             except Exception:  # noqa: BLE001
@@ -453,6 +467,22 @@ def screen_handler(source_factory, log=print):
                 s.sock.shutdown(2)
             except OSError:
                 pass
+    def preselect(phone_id, wid, title, quality="fast"):
+        """Have [phone_id]'s second screen show [wid] (next time it opens, or right now if it's open)."""
+        memory[phone_id] = (wid, "all", quality, title)
+        for s in list(sessions):
+            if s.phone_id == phone_id and s.alive:
+                s.sel = Selection(wid, "all", quality, title)
+                with s.cond:
+                    s.in_flight = 0
+                    s.cond.notify_all()
+
+    def forget(phone_id, wid):
+        if memory.get(phone_id, (None,))[0] == wid:
+            memory.pop(phone_id, None)
+
+    handle.preselect = preselect
+    handle.forget = forget
     handle.active = active
     handle.stop_all = stop_all
     return handle

@@ -102,6 +102,8 @@ class App:
         self.jpeg = None; self.frame = None; self.scr_status = ""
         self.buttons_hit = {}                     # touch buttons drawn this frame: name -> Rect
         self.finger_down = False
+        self.pending_switch = None                # (from the network thread; applied on the main loop)
+        self.cast_view = False                    # showing a game's cast view of this player
         self.panel_hit = {}
         self.ui_click_held = False
         self.want_quit = False                       # the side panel's buttons this frame (taps never reach the PC)
@@ -127,7 +129,8 @@ class App:
         host, port, _bid, name = self.bridges[self.which]
         self.player = -1
         self.status = f"Connecting to {name}…"
-        self.link = core.Link(host, port, on_status=self.on_status, on_player=self.on_player, on_rumble=self.on_rumble).start()
+        self.link = core.Link(host, port, on_status=self.on_status, on_player=self.on_player, on_rumble=self.on_rumble,
+                              on_switch=self.on_switch).start()
 
     def stop_controlling(self):
         self.close_screen()
@@ -148,6 +151,22 @@ class App:
 
     def on_player(self, n):
         self.player = n
+
+    def on_switch(self, layout, program):
+        """The PC asked: a game sent this player's view here ("Second screen") or took it back ("")."""
+        self.pending_switch = layout
+
+    def _apply_switch(self):
+        layout, self.pending_switch = self.pending_switch, None
+        if layout is None:
+            return
+        if layout.lower() == "second screen":
+            self.open_screen()
+            self.scr_mode = "view"                    # straight to the picture: the PC already picked it
+            self.cast_view = True
+        elif layout == "" and self.cast_view:
+            self.cast_view = False
+            self.close_screen()
 
     def on_rumble(self, big, small):
         if self.pad is not None:
@@ -256,6 +275,7 @@ class App:
                     if "up" in dpad_pressed: self.which = (self.which - 1) % len(self.bridges)
                     if "a" in pressed and self.focused: self.start_controlling()
                 if "y" in pressed: self.search()
+        self._apply_switch()
         if self.updater.state == "ready":
             self.updater.restart()
         if self.want_quit:

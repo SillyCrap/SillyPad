@@ -417,6 +417,7 @@ class Bridge:
         self.on_no_driver = None      # the tray app: offer to install the driver
         self.phone_layouts = []       # the phone's layout names (Wi-Fi mode), for game rules
         self.laser = None             # the presenter's laser dot (made the first time a phone points)
+        self.feed = None              # game casting (sillypad_cast): a player's view on their own device
         self.trust = None
 
     def _rumble_for(self, player):
@@ -586,6 +587,26 @@ class Bridge:
                 elif kind == "wheel":
                     self.inject.wheel(ev[1], ev[2])
 
+    def on_cast(self, player, on):
+        """The game sent player N's view to their device (or took it back): pre-pick it on that device's second
+        screen and have the device switch to it (or back)."""
+        import sillypad_cast as cast
+        server, screens = self.server, self.screens
+        if server is None:
+            return
+        dev = server.device_of(player)
+        if dev is None:
+            log(f"Game: player {player} has no phone or handheld connected to show their view on.")
+            return
+        if on:
+            if screens is not None:
+                screens.preselect(dev, f"game:{player}", cast.TITLE % player)
+            server.send_switch_layout_to(player, "Second screen", "Grand Adventures")
+        else:
+            if screens is not None:
+                screens.forget(dev, f"game:{player}")
+            server.send_switch_layout_to(player, "")
+
     def start_wifi(self, approve):
         trust = self.trust = net.TrustStore(os.path.join(app_dir(), "phones.json"))
         name = os.environ.get("COMPUTERNAME") or __import__("socket").gethostname()
@@ -598,7 +619,17 @@ class Bridge:
                 self.awaiting_approval = None
         for attempt in (1, 2):
             try:
-                on_screen = screen.screen_handler(screen.WinSource, log=log) if sys.platform == "win32" else None
+                import sillypad_cast as cast
+                if self.feed is None:
+                    try:
+                        self.feed = cast.GameFeed(log=log).start()   # a game hands a player's view to their device
+                    except OSError as e:
+                        log(f"Game casting unavailable ({e!r}).")
+                base = screen.WinSource if sys.platform == "win32" else (lambda: None)
+                on_screen = screen.screen_handler((lambda: cast.CastSource(self.feed, base())) if self.feed else base,
+                                                  log=log) if (self.feed or sys.platform == "win32") else None
+                if self.feed is not None:
+                    self.feed.on_cast = self.on_cast
                 self.screens = on_screen
                 self.server = net.NetServer(name, trust, self.on_net_events, tracked_approve, log=log,
                                             on_screen=on_screen).start()

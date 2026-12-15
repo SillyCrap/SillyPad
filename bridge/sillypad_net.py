@@ -590,6 +590,23 @@ class NetServer:
         for c in targets:
             self._send(bytes([ID_SWITCH_LAYOUT]) + data, c)
 
+    def device_of(self, player):
+        """The id of the phone / handheld that is [player] itself (not one of its extra controllers), or None."""
+        with self.lock:
+            for c in self.clients.values():
+                if c.subs.get(0) == player:
+                    return c.phone_id
+        return None
+
+    def send_switch_layout_to(self, player, layout, program=""):
+        """Ask just [player]'s device to switch layout ("" = back to what it had)."""
+        data = (layout + "\n" + program).encode("utf-8")[:250]
+        with self.lock:
+            targets = [c for c in self.clients.values() if c.subs.get(0) == player]
+        for c in targets:
+            self._send(bytes([ID_SWITCH_LAYOUT]) + data, c)
+        return bool(targets)
+
     def _send(self, payload, client):
         try:
             with client.send_lock:

@@ -19,6 +19,7 @@ VERSION = "2.4.2"
 PORT = 47800
 DISCOVER = b"SILLYPAD_DISCOVER 1"
 ID_PING, ID_MOUSE, ID_GAMEPAD, ID_RUMBLE, ID_PLAYER = 0, 2, 3, 4, 10
+ID_SWITCH_LAYOUT = 5
 # Button bits in the gamepad report, in SillyPad's order (the bridge maps them to Xbox buttons).
 BUTTONS = ["a", "b", "x", "y", "lb", "rb", "back", "start", "l3", "r3", "guide"]
 
@@ -102,9 +103,10 @@ class Link:
     on_status(text, connected), on_player(n), on_rumble(big 0..1, small 0..1)."""
 
     def __init__(self, host, port, on_status=lambda t, c: None, on_player=lambda n: None, on_rumble=lambda b, s: None,
-                 dev_id=None, name=None):
+                 dev_id=None, name=None, on_switch=lambda layout, program: None):
         self.host, self.port = host, port
         self.on_status, self.on_player, self.on_rumble = on_status, on_player, on_rumble
+        self.on_switch = on_switch                      # the PC asks for a layout: "Second screen" (a game cast) or "" (back)
         self.dev_id, self.name = dev_id or device_id(), name or device_name()
         self.sock = None
         self.connected = False
@@ -225,3 +227,7 @@ class Link:
                     self.on_rumble(payload[1] / 255, payload[2] / 255)
                 elif payload[0] == ID_PLAYER and len(payload) >= 2:
                     self.on_player(payload[1])
+                elif payload[0] == ID_SWITCH_LAYOUT:
+                    text = payload[1:].decode("utf-8", "replace")
+                    layout, _, program = text.partition("\n")
+                    self.on_switch(layout, program)

@@ -472,6 +472,21 @@ def test_five_players_then_a_sixth_gets_no_controller_but_keyboard_and_mouse_sti
         srv.stop()
 
 
+def test_a_layout_switch_can_go_to_just_one_player():
+    srv, events, logs, trust = make_server()
+    try:
+        phones = []
+        for i in range(2):
+            trust.trust(f"p{i}", f"P{i}")
+            ph = Phone(srv.port, f"p{i}"); ph.line(); phones.append(ph)
+        assert wait_for(lambda: srv.device_of(2) == "p1")
+        assert srv.send_switch_layout_to(2, "Second screen", "Grand Adventures")
+        assert bytes([5]) + b"Second screen\nGrand Adventures" in phones[1].frames(0.6)
+        assert not any(f.startswith(bytes([5])) for f in phones[0].frames(0.4))
+    finally:
+        srv.stop()
+
+
 def test_versions_are_exchanged_and_older_apps_noted():
     srv, events, logs, trust = make_server()
     try:
