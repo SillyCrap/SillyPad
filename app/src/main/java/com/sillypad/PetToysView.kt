@@ -100,6 +100,34 @@ class PetToysView(ctx: Context, private val world: PetWorld) : View(ctx) {
         paint.alpha = 255
     }
 
+    private val stink = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private val stinkPath = android.graphics.Path()
+
+    /** A little pile, steaming with wavy green stink lines; fades out before it goes. */
+    private fun drawPoop(c: Canvas, t: Toy, now: Long) {
+        val age = (now - t.born) / 1000f
+        val left = (Toy.POOP_LIFE - (now - t.born)) / 1000f
+        val fade = (left / 4f).coerceIn(0f, 1f)
+        val pop = if (age < 0.25f) age / 0.25f else 1f
+        stink.strokeWidth = dp(2.2f)
+        for (k in 0 until 3) {                                           // three wisps, rising and wobbling
+            val ph = (age * 0.6f + k / 3f) % 1f
+            val x0 = t.x + (k - 1) * t.r * 0.55f
+            val y0 = t.y - t.r * 0.9f - ph * t.r * 2.2f
+            stinkPath.reset(); stinkPath.moveTo(x0, y0)
+            for (j in 1..6) {
+                val yy = y0 - j * t.r * 0.16f
+                stinkPath.lineTo(x0 + kotlin.math.sin(age * 5f + j * 1.1f + k * 2f) * t.r * 0.18f, yy)
+            }
+            stink.color = 0xFF8BC34A.toInt(); stink.alpha = (170 * (1f - ph) * fade * pop).toInt()
+            c.drawPath(stinkPath, stink)
+        }
+        paint.textSize = t.r * 2f; paint.alpha = (255 * fade).toInt()
+        c.save(); c.translate(t.x, t.y); c.scale(pop, pop)
+        c.drawText(t.look, 0f, t.r * 0.7f, paint)
+        c.restore(); paint.alpha = 255
+    }
+
     override fun onDraw(c: Canvas) {
         val now = SystemClock.uptimeMillis()
         val dt = if (lastFrame == 0L) 0.016f else ((now - lastFrame) / 1000f).coerceIn(0.001f, 0.05f)
@@ -107,6 +135,7 @@ class PetToysView(ctx: Context, private val world: PetWorld) : View(ctx) {
         world.stepToys(dt, width.toFloat(), height.toFloat(), dp(230f))
         for (t in world.toys) {
             if (t.kind == Toy.POWER) { drawPowerUp(c, t, now); continue }
+            if (t.kind == Toy.POOP) { drawPoop(c, t, now); continue }
             paint.textSize = t.r * 2f
             c.save()
             c.translate(t.x, t.y)
@@ -125,6 +154,9 @@ class PetToysView(ctx: Context, private val world: PetWorld) : View(ctx) {
             MotionEvent.ACTION_DOWN -> {
                 val t = world.toys.filter { it.alive }.minByOrNull { hypot(it.x - e.x, it.y - e.y) }
                     ?.takeIf { hypot(it.x - e.x, it.y - e.y) < it.r * 1.8f } ?: return false
+                if (t.kind == Toy.POOP) {                                   // scooped up: gone, with a sparkle
+                    t.alive = false; world.sound(PetSound.SPARKLE); invalidate(); return true
+                }
                 held = t; t.held = true; t.vx = 0f; t.vy = 0f
                 lastX = e.x; lastY = e.y; lastT = e.eventTime
             }

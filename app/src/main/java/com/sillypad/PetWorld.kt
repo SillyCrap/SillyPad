@@ -19,7 +19,8 @@ class Toy(val kind: Int, var x: Float, var y: Float, val r: Float, val look: Str
     var alive = true
     var held = false
     val born = SystemClock.uptimeMillis()
-    companion object { const val BALL = 0; const val TREAT = 1; const val POWER = 2; const val POWER_LIFE = 25_000L }
+    companion object { const val BALL = 0; const val TREAT = 1; const val POWER = 2; const val POOP = 3
+        const val POWER_LIFE = 25_000L; const val POOP_LIFE = 45_000L }
 }
 
 /** The power-ups: what they look like, what the anime cut-scene shouts, its colours, and how long they last. */
@@ -154,6 +155,8 @@ class PetWorld(private val ctx: Context) : SensorEventListener {
     fun ball(): Toy? = toys.firstOrNull { it.alive && it.kind == Toy.BALL }
     fun treats() = toys.filter { it.alive && it.kind == Toy.TREAT }
     fun powerUps() = toys.filter { it.alive && it.kind == Toy.POWER }
+    /** What the pets left behind (Pet World only). Tap one to clean it up; it goes on its own after a while. */
+    fun poops() = toys.filter { it.alive && it.kind == Toy.POOP }
 
     /** Sound effects (the app plays them through [PetSfx]; tests listen in). [loud] scales the sound's own level. */
     var sfx: ((what: PetSound, loud: Float) -> Unit)? = null
@@ -175,6 +178,7 @@ class PetWorld(private val ctx: Context) : SensorEventListener {
                 t.x = (t.x + t.vx * dt).coerceIn(t.r, w - t.r); t.y = (t.y + t.vy * dt).coerceIn(t.r, h - floorInset - t.r)
                 continue
             }
+            if (t.kind == Toy.POOP && now - t.born > Toy.POOP_LIFE) { t.alive = false; continue }
             t.vx += gx * pxPerMs2 * dt; t.vy += gy * pxPerMs2 * dt
             val drag = kotlin.math.exp((if (floaty) -0.15f else -0.4f) * dt); t.vx *= drag; t.vy *= drag
             t.x += t.vx * dt; t.y += t.vy * dt

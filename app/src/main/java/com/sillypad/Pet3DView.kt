@@ -636,6 +636,7 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         // tricks, about the body's own middle: a backflip turns about its side (+X), nose (+Z) up and over;
         // a roll turns about its length (+Z), over onto its back
         if (pet.flipDeg3d != 0f) Matrix.rotateM(m, 0, -pet.flipDeg3d, 1f, 0f, 0f)
+        if (pet.flyTilt3d > 0.1f) Matrix.rotateM(m, 0, -pet.flyTilt3d, 1f, 0f, 0f)     // flying: chest up, superhero style
         if (pet.rollDeg3dTrick != 0f) Matrix.rotateM(m, 0, pet.rollDeg3dTrick, 0f, 0f, 1f)
         Matrix.scaleM(m, 0, s * sxz, s * sy, s * sxz)
         Matrix.translateM(m, 0, 0f, -0.4f * modelH * (1f - sy) / sy, 0f)  // squash down onto the feet, not into the air

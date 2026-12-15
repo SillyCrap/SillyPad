@@ -15,6 +15,7 @@ enum class BuddyAct {
     CHASE_BALL, EAT, PLAY_FRIEND,                          // only when there's a ball, a treat, or the other pet
     PLAY_TAG, SPIT_AT, GROOM_FRIEND, SNIFF_FRIEND, NAP_TOGETHER,   // only with the other pet around
     FLEE,                                                  // running from whoever's "it" (never chosen: tag starts it)
+    SNIFF_POOP,                                            // going to see what got left behind (never chosen: a poop starts it)
 }
 
 /** Things that happen to the pet; each nudges its needs. */
