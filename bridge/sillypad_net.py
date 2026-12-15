@@ -49,7 +49,7 @@ ID_WANT_PLAYER = 14             # phone -> bridge: [which of its controllers (0 
 MAX_PLAYERS = 4                 # Windows' Xbox (XInput) controllers: 4 players
 
 # The bridge's version. Must match the app's versionName (a CI test checks this).
-VERSION = "2.3.2"
+VERSION = "2.4.0"
 
 
 def version_tuple(v):
