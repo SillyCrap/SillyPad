@@ -52,7 +52,7 @@ class PetSfxTest {
         world = PetWorld(act).apply { playground = true; sfx = { s, _ -> heard.add(s) } }
         val box = FrameLayout(act)
         toys = PetToysView(act, world); box.addView(toys, FrameLayout.LayoutParams(-1, -1))
-        for (w in who) BuddyView(act, w, null, 0.5f, world).apply { render3d = threeD }.also { pets.add(it); box.addView(it, FrameLayout.LayoutParams(-1, -1)) }
+        for (w in who) BuddyView(act, w, null, 0.5f, world).apply { render3d = threeD; thinking = !threeD }.also { pets.add(it); box.addView(it, FrameLayout.LayoutParams(-1, -1)) }
         act.setContentView(box)
         box.measure(View.MeasureSpec.makeMeasureSpec(1600, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(720, View.MeasureSpec.EXACTLY))
         box.layout(0, 0, 1600, 720)
