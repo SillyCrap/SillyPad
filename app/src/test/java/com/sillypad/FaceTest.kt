@@ -69,4 +69,23 @@ class FaceTest {
         pet.chargeForTest(); run(0.5f)
         assertTrue("charging: cross brows (${pet.browTilt})", pet.browTilt > 0.5f)
     }
+
+    @Test fun theyLookAtTheBallAndYourFingerAndBlinkWhenSomethingNewCatchesTheirEye() {
+        setUp(); run(2f)
+        val act = pet.context as android.app.Activity
+        val toys = PetToysView(act, pet.worldForTest)
+        (pet.parent as FrameLayout).addView(toys, FrameLayout.LayoutParams(-1, -1))
+        toys.measure(View.MeasureSpec.makeMeasureSpec(1600, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(720, View.MeasureSpec.EXACTLY))
+        toys.layout(0, 0, 1600, 720)
+        toys.throwBall()
+        var sawBall = false; var blinked = false
+        run(1f) { toys.draw(canvas); if (pet.lookingAt == "ball") sawBall = true; if (pet.blinking) blinked = true }
+        assertTrue("a thrown ball catches their eye", sawBall)
+        assertTrue("with a blink", blinked)
+        assertTrue("and they look toward it (${pet.lookWeight})", pet.lookWeight > 0.5f)
+        pet.finger(android.view.MotionEvent.ACTION_DOWN, 0, 100f, 100f); pet.finger(android.view.MotionEvent.ACTION_UP, 0, 100f, 100f)
+        run(0.3f) { toys.draw(canvas) }
+        assertTrue("a tap: they look at your finger (${pet.lookingAt})", pet.lookingAt == "finger")
+        assertTrue(kotlin.math.abs(pet.gazeX - 100f) < 1f && kotlin.math.abs(pet.gazeY - 100f) < 1f)
+    }
 }

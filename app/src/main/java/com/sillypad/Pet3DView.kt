@@ -132,6 +132,8 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         var open = 0f                                // how open the mouth is (eased)
         var gloves = IntArray(0); var glovesOn = true
         var face: Face? = null                        // eyelids and brows (models from 2.3.1 on)
+        var eyes = IntArray(0)                        // eye_L, eye_R: eyeballs that turn (Stiffles)
+        val look = floatArrayOf(0f, 0f, 1f); var lookW = 0f     // where they look (view space), eased
         var lastMouth = 0f
         var inScene = false
         var clip = -1; var time = 0f
@@ -235,6 +237,7 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
                 .flatMap { ent -> listOf(ent) + engine.transformManager.getChildren(engine.transformManager.getInstance(ent), null).toList() }
                 .filter { engine.renderableManager.hasComponent(it) }.toIntArray()
             showGloves(m, null)
+            m.eyes = intArrayOf(e("eye_L"), e("eye_R")).filter { it != 0 }.toIntArray()
             val faceParts = intArrayOf(e("lid_L"), e("lid_R"), e("brow_L"), e("brow_R"))
             if (faceParts.any { it != 0 }) {
                 val rest = FloatArray(64)
@@ -341,6 +344,7 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         face(md, pet)
         soften(md, pet, dt)                                         // then the spine and floppy legs: the bell and mug hang from there
         swing(md, pet, dt)
+        aim(md, pet, dt)
         md.animator.updateBoneMatrices()
     }
 
@@ -361,7 +365,8 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         val tm = engine.transformManager
         val o = pet.eyeOpen
         val curtain = pet.who in LID_CURTAIN
-        val lid = if (o <= 1f) (LID_CLOSED[pet.who] ?: 140f) * (1f - o) else -50f * (o - 1f)   // past 1: wider than rest
+        val gazeDown = -md.look[1] * md.lookW                                                   // lids follow the eyes up and down
+        val lid = (if (o <= 1f) (LID_CLOSED[pet.who] ?: 140f) * (1f - o) else -50f * (o - 1f)) + 22f * gazeDown
         val drawn = ((0.4f - o) / 0.3f).coerceIn(0.001f, 1f)                                  // a curtain: shut or not
         for (k in 0 until 4) {
             val e = f.entities[k]; if (e == 0) continue
@@ -376,6 +381,52 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
             }
             tm.setTransform(inst, tmp)
         }
+    }
+
+    /** Looking at things: the head turns part of the way toward what caught the pet's eye, then the eyeballs (where
+     *  they can turn: Stiffles') the rest. Directions in view space: x right, y up, z out of the screen at you. */
+    private fun aim(md: Model, pet: BuddyView, dt: Float) {
+        var dx: Float; var dy: Float; var dz: Float
+        if (pet.lookAtYou) { dx = 0f; dy = 0.1f; dz = 1f }
+        else {
+            val ahead = if (pet.turnDeg < 90f) 1f else -1f
+            val hx = pet.px + ahead * pet.heightPx * 0.35f; val hy = pet.py - pet.heightPx * 0.55f
+            dx = pet.gazeX - hx; dy = -(pet.gazeY - hy)
+            val l = kotlin.math.hypot(dx, dy).coerceAtLeast(1f)
+            dx /= l; dy /= l; dz = 0.45f                                      // a little toward you, so the face shows
+        }
+        val n = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz)
+        val k = min(1f, 6f * dt)
+        md.look[0] += (dx / n - md.look[0]) * k; md.look[1] += (dy / n - md.look[1]) * k; md.look[2] += (dz / n - md.look[2]) * k
+        md.lookW += (pet.lookWeight - md.lookW) * min(1f, 5f * dt)
+        if (md.lookW < 0.01f) return
+        turnToward(md.soft.head, md.look, 30f, 0.55f * md.lookW)
+        for (eye in md.eyes) turnToward(eye, md.look, 20f, md.lookW)
+    }
+
+    /** Turn entity [e] (its forward: local +Y, the way its bone points) toward view-space direction [d], at most
+     *  [maxDeg], by [amount] of the way. */
+    private fun turnToward(e: Int, d: FloatArray, maxDeg: Float, amount: Float) {
+        if (e == 0) return
+        val tm = engine.transformManager
+        val inst = tm.getInstance(e); if (inst == 0) return
+        tm.getWorldTransform(inst, world4)
+        fun len(a: Float, b: Float, c: Float) = kotlin.math.sqrt(a * a + b * b + c * c).coerceAtLeast(1e-6f)
+        val fl = len(world4[4], world4[5], world4[6])
+        val fx = world4[4] / fl; val fy = world4[5] / fl; val fz = world4[6] / fl
+        val ax = fy * d[2] - fz * d[1]; val ay = fz * d[0] - fx * d[2]; val az = fx * d[1] - fy * d[0]
+        val sinA = len(ax, ay, az); if (sinA < 1e-4f) return
+        val angle = kotlin.math.atan2(sinA, fx * d[0] + fy * d[1] + fz * d[2])
+        val deg = Math.toDegrees(min(angle, Math.toRadians(maxDeg.toDouble()).toFloat()).toDouble()).toFloat() * amount
+        if (kotlin.math.abs(deg) < 0.05f) return
+        // the axis in the entity's own frame (its world rotation's transpose; columns normalized: the model is scaled)
+        val c0 = len(world4[0], world4[1], world4[2]); val c2 = len(world4[8], world4[9], world4[10])
+        val lx = (world4[0] * ax + world4[1] * ay + world4[2] * az) / c0
+        val ly = (world4[4] * ax + world4[5] * ay + world4[6] * az) / fl
+        val lz = (world4[8] * ax + world4[9] * ay + world4[10] * az) / c2
+        tm.getTransform(inst, tmp)
+        Matrix.rotateM(tmp, 0, deg, lx, ly, lz)
+        tm.setTransform(inst, tmp)
     }
 
     /** The boxing gloves (in the model, on the front hooves) show only during a boxing match. */

@@ -1537,6 +1537,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         footsteps(dt)
         stepTricks(now, dt)
         stepFace(now, dt)
+        stepLook(now, dt)
 
         prevAir = secondsInAir
         if (onGround) { airSince = 0L; flung = false } else if (airSince == 0L) {
@@ -1883,6 +1884,51 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
     }
     internal val blinking get() = SystemClock.uptimeMillis() - blinkAt < 420
 
+    /** A blink right now (a turn of the head, something new catching their eye: when animals blink). */
+    private fun blinkNow(now: Long) {
+        if (now - blinkAt < 450 || eyeLevel < 0.3f) return                    // (one blink at a time)
+        blinkAt = now; doubleBlink = false
+        nextBlink = now + 2500 + (Math.random() * 3500).toLong()
+    }
+
+    // ---- what catches their eye (3D: the head turns toward it, and Stiffles' eyes)
+
+    /** Where they're looking (this view's pixels) and how much (0: just ahead); [lookAtYou]: out of the screen at you. */
+    var gazeX = 0f; private set
+    var gazeY = 0f; private set
+    var lookWeight = 0f; private set
+    var lookAtYou = false; private set
+    internal var lookingAt = ""; private set
+    private var nextGlance = 0L; private var glanceUntil = 0L
+    private var facingSeen = 1f
+
+    /** Your finger for a moment after a tap, a moving ball, a power-up, the nearest treat, the other pet while they
+     *  play; with nothing going on, now and then a glance out at you. Something new gets a blink, and so does a turn. */
+    private fun stepLook(now: Long, dt: Float) {
+        var what = ""; var tx = 0f; var ty = 0f
+        val ball = world.ball()
+        val f = friend()?.takeIf { it.shown }
+        val treat = world.treats().minByOrNull { hypot(it.x - px, it.y - py) }
+        when {
+            mood == Mood.SLEEP || grabbed || !shown -> {}
+            now - lastTouchAt < 1500 -> { what = "finger"; tx = lastTouchX; ty = lastTouchY }
+            ball != null && (hypot(ball.vx, ball.vy) > dp(80f) || hypot(ball.x - px, ball.y - py) < radius * 5f) -> { what = "ball"; tx = ball.x; ty = ball.y }
+            world.powerUps().isNotEmpty() -> world.powerUps().first().let { what = "power"; tx = it.x; ty = it.y }
+            treat != null && hypot(treat.x - px, treat.y - py) < radius * 8f -> { what = "treat"; tx = treat.x; ty = treat.y }
+            f != null && goalAct in setOf(BuddyAct.PLAY_FRIEND, BuddyAct.PLAY_TAG, BuddyAct.FLEE, BuddyAct.GROOM_FRIEND, BuddyAct.SNIFF_FRIEND) ->
+                { what = "friend"; tx = f.px; ty = f.py - f.radius * 0.5f }
+            now < glanceUntil -> what = "you"
+        }
+        if (what.isEmpty() && mood == Mood.IDLE && now > nextGlance) {
+            nextGlance = now + 6000 + (Math.random() * 8000).toLong(); glanceUntil = now + 1300
+        }
+        if (what != lookingAt) { if (what.isNotEmpty()) blinkNow(now); lookingAt = what }
+        if (shownFacing != facingSeen) { facingSeen = shownFacing; blinkNow(now) }      // turning round
+        lookAtYou = what == "you"
+        if (what.isNotEmpty() && !lookAtYou) { gazeX = tx; gazeY = ty }
+        lookWeight += ((if (what.isEmpty()) 0f else 1f) - lookWeight) * min(1f, 5f * dt)
+    }
+
     /** Dancing: a little music-box tune (once, if they both start dancing together). */
     private fun danceTune() {
         val now = SystemClock.uptimeMillis()
@@ -1905,6 +1951,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
     /** Tests: a little shove sideways (px/s). */
     internal fun nudgeForTest(dvx: Float) { vx += dvx }
     internal fun sleepForTest() = setMood(Mood.SLEEP, Long.MAX_VALUE / 4)
+    internal val worldForTest get() = world
     internal fun chargeForTest() = charge(1f)
     /** Tests: off, the pet does only what it's told (no wandering off in the middle of a measurement). */
     internal var thinking = true

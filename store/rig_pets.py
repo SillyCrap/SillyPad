@@ -235,6 +235,24 @@ def fit_eye(mesh, ctr, r, gaze):
     return tuple(cc), max(rr, far)
 
 
+def island_of(mesh, start):
+    """The vertices connected to [start] (its piece of the mesh, across texture seams too), or None if it's huge."""
+    co = np.array([v.co[:] for v in mesh.data.vertices])
+    _, weld = np.unique(np.round(co, 5), axis=0, return_inverse=True); weld = weld.ravel()
+    e = np.array([ed.vertices[:] for ed in mesh.data.edges])
+    parent = np.arange(weld.max() + 1)
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]; x = parent[x]
+        return x
+    for a, b in weld[e]:
+        ra, rb = find(a), find(b)
+        if ra != rb: parent[ra] = rb
+    root = find(weld[start])
+    members = np.array([i for i in range(len(co)) if find(weld[i]) == root])
+    return members if len(members) < len(co) * 0.3 else None
+
+
 def make_face(arm, who, mesh=None):
     """Upper eyelids and eyebrows, on bones of their own under the head, so the app can blink and emote.
 
@@ -292,7 +310,40 @@ def make_face(arm, who, mesh=None):
             b = eb.new(f"lid_{side}"); b.head = C; b.tail = C - h * 0.05; b.roll = 0; b.parent = eb["head"]
         bc = C + u * (r * c.get("brow_height", 1.3))
         b = eb.new(f"brow_{side}"); b.head = bc; b.tail = bc + g * 0.05; b.roll = 0; b.parent = eb["head"]
+        if side in fitted:                                    # a round eyeball: it can turn in its socket (looking about)
+            b = eb.new(f"eye_{side}"); b.head = C; b.tail = C + g * 0.05; b.roll = 0; b.parent = eb["head"]
     bpy.ops.object.mode_set(mode='OBJECT')
+    # the eyeball's own surface follows its eye bone: points on the fitted sphere, facing out from its centre
+    if mesh is not None and fitted:
+        co = np.array([v.co[:] for v in mesh.data.vertices]); nm = np.array([v.normal[:] for v in mesh.data.vertices])
+        for side, (cc, rr) in fitted.items():
+            gz = np.array(next(e[3] for e in c["eyes"] if e[0] == side)); gz = gz / np.linalg.norm(gz)
+            d = co - np.array(cc); dist = np.linalg.norm(d, axis=1); radial = d / np.maximum(dist, 1e-9)[:, None]
+            ball = (np.abs(dist - rr * 0.97) < rr * 0.14) & ((radial * nm).sum(axis=1) > 0.6) & (radial @ gz > -0.35)
+            # ...and anything eyeball-coloured (white, or the pupil) on and around it
+            cols = vertex_colours(mesh)
+            eyeish = (cols.min(axis=1) > 0.6) | (cols.max(axis=1) < 0.13)
+            band = (np.abs(dist - rr) < rr * 0.35) & (radial @ gz > -0.45)
+            ball |= eyeish & band
+            # close small holes (a stray point left on the head would tear when the eye turns)
+            ed = np.array([e_.vertices[:] for e_ in mesh.data.edges])
+            for grow in (True, True, False, False):
+                nb_sel = np.zeros(len(co)); nb_cnt = np.zeros(len(co))
+                np.add.at(nb_sel, ed[:, 0], ball[ed[:, 1]]); np.add.at(nb_sel, ed[:, 1], ball[ed[:, 0]])
+                np.add.at(nb_cnt, ed[:, 0], 1); np.add.at(nb_cnt, ed[:, 1], 1)
+                frac = nb_sel / np.maximum(nb_cnt, 1)
+                ball = (ball | ((frac > 0.0) & band)) if grow else (ball & (frac > 0.5))
+            # if the eyeball is its own piece of the mesh (as googly eyes usually are), take the whole piece instead
+            front = int(np.argmin(np.linalg.norm(co - (np.array(cc) + gz * rr), axis=1)))
+            piece = island_of(mesh, front)
+            if piece is not None and len(piece) < 4000 and np.max(np.linalg.norm(co[piece] - np.array(cc), axis=1)) < rr * 1.6:
+                ball = np.zeros(len(co), bool); ball[piece] = True
+                print(f"EYEBALL {who} {side}: its own piece of mesh")
+            idx = [int(i) for i in np.nonzero(ball)[0]]
+            for grp in mesh.vertex_groups:
+                grp.remove(idx)
+            mesh.vertex_groups.new(name=f"eye_{side}").add(idx, 1.0, 'REPLACE')
+            print(f"EYEBALL {who} {side} {len(idx)} verts")
 
     out = []
     c = dict(c, eyes=eyes)
