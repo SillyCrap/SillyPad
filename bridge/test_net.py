@@ -411,6 +411,24 @@ def test_changing_the_player_order():
         srv.stop()
 
 
+def test_a_phone_asks_for_a_player_number():
+    srv, *_ = make_server()
+    try:
+        srv.trust.trust("a", "A"); srv.trust.trust("b", "B")
+        a = Phone(srv.port, "a", "Alice"); a.line(); assert bytes([10, 1]) in a.frames(0.5)
+        b = Phone(srv.port, "b", "Bob"); b.line(); assert bytes([10, 2]) in b.frames(0.5)
+        b.send(bytes([14, 0, 1]))                                                   # Bob: "make me player 1"
+        assert bytes([10, 1]) in b.frames(0.8) and bytes([10, 2]) in a.frames(0.8)  # they swap, both are told
+        assert [(p, name) for p, name, _ in srv.players()] == [(1, "Bob"), (2, "Alice")]
+        b.send(bytes([14, 0, 3]))                                                   # a free number: Bob just moves
+        assert bytes([10, 3]) in b.frames(0.8)
+        b.send(bytes([14, 0, 9])); b.send(bytes([14, 7, 1]))                        # nonsense: ignored
+        time.sleep(0.3)
+        assert [(p, name) for p, name, _ in srv.players()] == [(2, "Alice"), (3, "Bob")]
+    finally:
+        srv.stop()
+
+
 def test_laser_pointer_frames_and_hidden_when_the_phone_leaves():
     d = n.InputDecoder()
     assert d.decode(bytes([13, 0xFF, 0x7F, 0x00, 0x00, 1]))[0][0] == "pointer"

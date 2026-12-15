@@ -375,9 +375,19 @@ def install_vigem(log=print):
     return ok
 
 
+last_driver_error = ""
+
+
+def driver_installed_needs_restart():
+    """The bus answered but a pad wouldn't plug in: the driver is there, Windows wants a restart to finish."""
+    e = last_driver_error
+    return bool(e) and "BUS_NOT_FOUND" not in e and "VIGEM_ERROR" in e
+
+
 def driver_works(wait=45.0, log=None):
     """Can the controller driver be reached? Asked in a fresh process (a failed import sticks in this one), and
     again for a while: a just-installed driver takes a few seconds to start."""
+    global last_driver_error
     code = "import vgamepad as v; v.VX360Gamepad()"
     exe = [sys.executable, "--check-driver"] if getattr(sys, "frozen", False) else [sys.executable, "-c", code]
     end = time.time() + wait
@@ -392,6 +402,7 @@ def driver_works(wait=45.0, log=None):
             last = last[0]
         except (OSError, subprocess.SubprocessError) as e:
             last = repr(e)
+        last_driver_error = last
         if time.time() >= end:
             if log:
                 log(f"The controller driver isn't answering yet: {last[:200]}")

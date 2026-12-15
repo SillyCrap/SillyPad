@@ -31,6 +31,8 @@ class EffectsView(ctx: Context, private val scheme: Scheme) : View(ctx) {
 
     /** Rumble/bass glow strength (0.2x – 2x), from the Glow strength slider. */
     var glowStrength = 1f
+    /** The rumble glow's colour (null: the colour scheme's accent). */
+    var glowColor: Int? = null
 
     /** Bubble size multiplier (0.4x – 3x), from the Bubble size slider. */
     var bubbleScale = 1f
@@ -170,7 +172,7 @@ class EffectsView(ctx: Context, private val scheme: Scheme) : View(ctx) {
         shimmerPaint.shader = null
     }
 
-    private fun accentA(a: Float) = (scheme.accent and 0x00FFFFFF) or ((a.coerceIn(0f, 1f) * 255).toInt() shl 24)
+    private fun accentA(a: Float) = ((glowColor ?: scheme.accent) and 0x00FFFFFF) or ((a.coerceIn(0f, 1f) * 255).toInt() shl 24)
     private fun whiteA(a: Float) = 0x00FFFFFF or ((a.coerceIn(0f, 1f) * 255).toInt() shl 24)
 
     private fun drawGlow(c: Canvas, now: Long, dt: Float) {

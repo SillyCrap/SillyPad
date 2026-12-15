@@ -57,6 +57,7 @@ class NetLink(
         const val PORT = 47800
         /** Laser pointer for the bridge to draw: [x lo, x hi, y lo, y hi (0..65535 of the screen), on]. */
         const val ID_POINTER = 13
+        const val ID_WANT_PLAYER = 14                // phone -> bridge: [controller (0 = this phone's own), wanted player]
         private const val DISCOVER = "SILLYPAD_DISCOVER 1"
         private const val IDLE_MS = 10_000L      // matches the bridge; short Wi-Fi hiccups don't disconnect
     }
@@ -313,6 +314,11 @@ class NetLink(
         val xi = (x.coerceIn(0f, 1f) * 65535).toInt(); val yi = (y.coerceIn(0f, 1f) * 65535).toInt()
         val data = byteArrayOf((xi and 0xFF).toByte(), (xi shr 8).toByte(), (yi and 0xFF).toByte(), (yi shr 8).toByte(), if (on) 1 else 0)
         net.post { if (connected) send(ID_POINTER, data) }
+    }
+
+    /** "Make me player [n]": the PC swaps this phone's controller with whoever has that number. Any thread. */
+    fun requestPlayer(n: Int, sub: Int = 0) {
+        net.post { if (connected) send(ID_WANT_PLAYER, byteArrayOf(sub.toByte(), n.toByte())) }
     }
 
     /** Ask the PC to start/stop measuring its bass (bass rumble). Safe to call from any thread. */

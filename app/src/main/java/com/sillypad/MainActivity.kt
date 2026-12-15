@@ -311,6 +311,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             it.emojis = EMOJI_SETS[state.emojiSet.coerceIn(0, EMOJI_SETS.lastIndex)].second
             it.bubbleScale = state.bubbleScale
             it.glowStrength = state.glowStrength
+            it.glowColor = glowColorOf(state.glowHue)
         }
         root.addView(effects, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         root.onFingerDown = { x, y ->
@@ -529,6 +530,8 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         }
         onStatus(lastStatus, lastConnected)
         refreshPadLabel()
+        if (lastConnected && myPlayer > 0 && !bridgeOutdated())
+            row(conn, "Player number", "Swap places with another player", "Player $myPlayer") { closeDrawer { choosePlayer() } }
         if (bridgeOutdated()) row(conn, "Update the PC's Bridge", "It's ${net.bridgeVersion.ifEmpty { "older than 1.6" }}; this app is ${net.appVersion}",
             "Update") { showPcSetup(updating = true) }
         if (appOutdated()) row(conn, "Update SillyPad", "Your PC has a newer version (${net.bridgeVersion})", "Update") { openAppUpdate() }
@@ -601,7 +604,8 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             if (!v) { extras.values.forEach { net.sendExtraPad(it.sub, GamepadState().toReport()) }; extras.clear() }
         }
         toggle(mc, "Rumble glow", "Screen edges glow when the game rumbles", state.rumbleGlow) { v -> state.rumbleGlow = v; save() }
-        row(mc, "Glow strength", "How bright the rumble and bass glow is", "%.1fx".format(state.glowStrength)) { glowStrengthDialog() }
+        row(mc, "Rumble glow", "How bright the rumble and bass glow is, and its colour",
+            "%.1fx · %s".format(state.glowStrength, hueName(state.glowHue))) { glowStrengthDialog() }
         row(mc, "Bass rumble", "Glow (and vibrate) with the bass of what the PC plays",
             listOf("Off", "Glow", "Glow + vibrate")[state.bassMode.coerceIn(0, 2)]) { bassDialog() }
         row(mc, "Test rumble") { testRumble() }
@@ -621,10 +625,6 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             state.petsEverywhere = v; save()
             attachPets(state.profile); effects?.bringToFront()
             pets().forEach { b -> b.post { b.showOff() } }
-        }
-        toggle(pc, "3D pets in Pet World", "Off: the cardboard cut-outs", state.pets3d) { v ->
-            state.pets3d = v; save()
-            if (state.profile.pets) { attachPets(state.profile); effects?.bringToFront() }
         }
         toggle(pc, "Floaty gravity", "They drift and bob about like they're on the moon", state.floatGravity) { v ->
             state.floatGravity = v; save(); world.floaty = v
@@ -852,17 +852,30 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         if (::router.isInitialized) router.sensitivity = state.stickSpeed
     }
 
-    /** Glow strength, previewed live with a test pulse while you drag. */
+    private fun glowColorOf(hue: Float): Int? = if (hue < 0f) null else Color.HSVToColor(floatArrayOf(hue, 0.85f, 1f))
+    private fun hueName(hue: Float) = when {
+        hue < 0f -> "Theme colour"
+        hue < 15f || hue >= 345f -> "Red"; hue < 40f -> "Orange"; hue < 65f -> "Yellow"; hue < 150f -> "Green"
+        hue < 190f -> "Cyan"; hue < 250f -> "Blue"; hue < 290f -> "Purple"; else -> "Pink"
+    }
+
+    /** Glow strength and colour, previewed live with a test pulse while you drag. */
     private fun glowStrengthDialog() {
         var lastPreview = 0L
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), 0, dp(20), 0) }
-        box.addView(Dialogs.slider(this, "Glow strength", 0.2f, 2f, state.glowStrength, { "%.1fx".format(it) }) { v ->
-            state.glowStrength = v; effects?.glowStrength = v
+        fun preview() {
             val now = android.os.SystemClock.uptimeMillis()
             if (now - lastPreview > 500) {                       // a short preview pulse
                 lastPreview = now
                 effects?.rumble(0.8f, 0.8f); root.postDelayed({ effects?.rumble(0f, 0f) }, 350)
             }
+        }
+        box.addView(Dialogs.slider(this, "Glow strength", 0.2f, 2f, state.glowStrength, { "%.1fx".format(it) }) { v ->
+            state.glowStrength = v; effects?.glowStrength = v; preview()
+        })
+        // colour: all the way left is the colour scheme's own; then round the rainbow
+        box.addView(Dialogs.slider(this, "Colour", -1f, 360f, state.glowHue, { hueName(if (it < 0f) -1f else it) }) { v ->
+            state.glowHue = if (v < 0f) -1f else v; effects?.glowColor = glowColorOf(state.glowHue); preview()
         })
         Dialogs.showTryItDialog(this, "Rumble glow", box) { save() }
     }
@@ -1751,6 +1764,17 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
                 state.controllerDescriptor = if (i == 0) "" else pads[i - 1].descriptor
                 save(); applyControllerFilter(); router.releaseAll(); reader.reset(); d.dismiss()
             }.show()
+    }
+
+    /** Pick a player number (1-4): the PC swaps this phone with whoever has it (or it just moves, if free). */
+    private fun choosePlayer() {
+        val names = Array(4) { i -> "Player ${i + 1}" + if (i + 1 == myPlayer) "  (you)" else "" }
+        AlertDialog.Builder(this).setTitle("Be player…")
+            .setSingleChoiceItems(names, (myPlayer - 1).coerceIn(-1, 3)) { d, which ->
+                d.dismiss()
+                if (which + 1 != myPlayer) { net.requestPlayer(which + 1); android.widget.Toast.makeText(this, "Asking the PC to make you player ${which + 1}…", android.widget.Toast.LENGTH_SHORT).show() }
+            }
+            .setNegativeButton("Cancel", null).show()
     }
 
     private fun refreshPadLabel() {

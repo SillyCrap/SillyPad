@@ -285,6 +285,7 @@ class AppState(
     var petsOnPads: Boolean = false,         // the pets on the on-screen gamepad layouts too (cardboard pets, mash-chaos)
     var idDevice: String = "",
     var basePresenter: Boolean = false,      // the Keyboard & Mouse layout's presenter bar (that layout itself isn't saved)               // the device [phoneId] was made on (copied to another phone: make a new one)
+    var glowHue: Float = -1f,                // rumble glow colour: -1 the colour scheme's, else a hue 0..360 (set after the rest)
 ) {
     fun buddyLove(who: Int) = if (who == BUDDY_LARRY) loveLarry else loveStiffles
     fun setBuddyLove(who: Int, v: Float) { if (who == BUDDY_LARRY) loveLarry = v else if (who == BUDDY_STIFFLES) loveStiffles = v }
@@ -358,6 +359,7 @@ class AppState(
                         st.petsOnPads = o.optBoolean("petsOnPads", st.petsEverywhere)
                         st.idDevice = o.optString("idDevice", "")
                         st.basePresenter = o.optBoolean("basePresenter", false)     // before 2.2 one switch did both
+                        st.glowHue = o.optDouble("glowHue", -1.0).toFloat().coerceIn(-1f, 360f)
                         // 2.3.1 replaced the presenter bar with a Presentation layout: whoever used the bar gets the
                         // layout, once (the old switches are cleared, so deleting the layout later is respected)
                         if ((st.basePresenter || st.profiles.any { it.presenter }) && st.profiles.none { it.slides })
@@ -397,7 +399,7 @@ class AppState(
             .put("accel", accel).put("scrollSpeed", scrollSpeed.toDouble()).put("naturalScroll", naturalScroll)
             .put("stickSpeed", stickSpeed.toDouble()).put("bubbleScale", bubbleScale.toDouble())
             .put("setupOffered", setupOffered).put("menuDiscovered", menuDiscovered)
-            .put("bassMode", bassMode).put("bassSensitivity", bassSensitivity.toDouble()).put("animations", animations).put("glowStrength", glowStrength.toDouble()).put("splitScreen", splitScreen)
+            .put("bassMode", bassMode).put("bassSensitivity", bassSensitivity.toDouble()).put("animations", animations).put("glowStrength", glowStrength.toDouble()).put("glowHue", glowHue.toDouble()).put("splitScreen", splitScreen)
             .put("petsEverywhere", petsEverywhere).put("petsOnPads", petsOnPads).put("idDevice", idDevice).put("basePresenter", basePresenter).put("playPets", playPets).put("floatGravity", floatGravity).put("pets3d", pets3d).put("buddySounds", buddySounds).put("buddySize", buddySize.toDouble()).put("buddyVolume", buddyVolume.toDouble())
             .put("loveStiffles", loveStiffles.toDouble()).put("loveLarry", loveLarry.toDouble()).put("screenQuality", screenQuality).put("screenSmooth", screenSmooth)
             .put("profiles", JSONArray().apply { profiles.forEach { put(it.toJson()) } })

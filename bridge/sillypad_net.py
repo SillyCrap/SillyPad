@@ -45,6 +45,7 @@ ID_SWITCH_LAYOUT, ID_LAYOUT_NAME, ID_LAYOUTS_CLEAR = 5, 6, 7
 ID_BASS, ID_BASS_WANTED = 8, 9
 ID_PLAYER, ID_EXTRA_PAD, ID_EXTRA_RUMBLE = 10, 11, 12
 ID_POINTER = 13                 # phone -> bridge: laser pointer [x lo, x hi, y lo, y hi (0-65535 of the screen), on]
+ID_WANT_PLAYER = 14             # phone -> bridge: [which of its controllers (0 its own), the player number it wants]
 MAX_PLAYERS = 4                 # Windows' Xbox (XInput) controllers: 4 players
 
 # The bridge's version. Must match the app's versionName (a CI test checks this).
@@ -130,6 +131,10 @@ class InputDecoder:
         if rid == ID_EXTRA_PAD:
             if len(body) == 14 and 1 <= body[0] <= 3:
                 return [("pad_extra", body[0], bytes(body[1:]))]
+            return []
+        if rid == ID_WANT_PLAYER:
+            if len(body) == 2 and body[0] <= 3 and 1 <= body[1] <= MAX_PLAYERS:
+                return [("want_player", body[0], body[1])]
             return []
         if rid == ID_BASS_WANTED:
             return [("bass_wanted", bool(body[:1] == b"\x01"))]
@@ -725,6 +730,11 @@ class NetServer:
                 p = self._assign(client, ev[1])
                 if p:
                     self._deliver([("pad", ev[2])], p)
+            elif ev[0] == "want_player":            # "make me player N": swap with whoever is (or take it if free)
+                current = client.subs.get(ev[1])
+                if current and current != ev[2]:
+                    self.log(f"\"{client.name}\" asked to be player {ev[2]} (was {current})")
+                    self.swap_players(current, ev[2])
             elif ev[0] == "bass_wanted":
                 client.wants_bass = ev[1]
                 with self.lock:

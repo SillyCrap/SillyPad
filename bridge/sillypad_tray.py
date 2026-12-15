@@ -259,7 +259,7 @@ class TrayApp:
         self.welcome = welcome
         self.panel = None                  # sillypad_panel.Panel once running
         self.pending = None                # name of a phone waiting for an answer in the panel
-        self.driver_state = "missing" if getattr(bridge, "driver_missing", False) else "ok"   # ok / missing / installing / failed
+        self.driver_state = "missing" if getattr(bridge, "driver_missing", False) else "ok"   # ok / missing / installing / restart / failed
         bridge.on_no_driver = self.driver_needed
         self._answer = None
         self._answered = threading.Event()
@@ -393,7 +393,11 @@ class TrayApp:
             self.driver_state = "installing"
             ok = inst.install_vigem(log=self.h["log"]) and inst.driver_works(log=self.h["log"])
             if not ok:
-                self.driver_state = "failed"
+                if inst.driver_installed_needs_restart():
+                    self.driver_state = "restart"
+                    self.notify("Controller driver installed. Restart the PC to finish.")
+                else:
+                    self.driver_state = "failed"
                 return
             self.driver_state = "ok"
             self.h["log"]("Controller driver installed: restarting the bridge so controllers work.")
@@ -649,7 +653,7 @@ class PanelModel:
         return self.app.pending
 
     def driver(self):
-        """The controller driver: "ok", "missing", "installing" or "failed"."""
+        """The controller driver: "ok", "missing", "installing", "restart" or "failed"."""
         return self.app.driver_state
 
     def install_driver(self):

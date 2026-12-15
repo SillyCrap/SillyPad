@@ -410,12 +410,15 @@ class Panel:
                 "missing": ("Controllers need a driver", "Keyboard and mouse work now. One click installs the free "
                             "ViGEmBus driver (Windows asks first)."),
                 "installing": ("Installing the controller driver\u2026", "Say yes when Windows asks. The bridge restarts when it's done."),
+                "restart": ("Restart the PC to finish", "The controller driver is installed. Windows needs a restart "
+                            "before controllers show up; keyboard and mouse work now."),
                 "failed": ("The driver didn't install", "Windows may have said no. Try again, or restart the PC and try again."),
             }.get(drv, ("", ""))
-            room = WIDTH - 2 * pad - 28 - (100 if drv != "installing" else 0)
+            busy = drv in ("installing", "restart")
+            room = WIDTH - 2 * pad - 28 - (0 if busy else 100)
             self._text(pad + 14, y + 10, self._fit(title, self.f_title, room), self.f_title, AMBER)
             self._text(pad + 14, y + 30, body, self.f_small, TEXT, width=room)
-            if drv != "installing":
+            if not busy:
                 self._button(WIDTH - pad - 98, y + 20, WIDTH - pad - 12, y + 50, "Install" if drv == "missing" else "Try again",
                              m.install_driver, fill=ACCENT, fg="#0B1020", hover_key="driver")
             y += 82
