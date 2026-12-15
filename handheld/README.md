@@ -23,16 +23,26 @@ at all, pick that layout (or plain **Gamepad**).
 ## ROG Ally X (Windows)
 Run `SillyPadHandheld.exe`.
 
+## The buttons down the side
+Everything can be done by tapping the big buttons on the right of the screen (no button combos to remember):
+**Connect** / **Stop controlling**, **PC screen**, **Gyro mouse**, **Update** and **Quit**. You can also tap a PC's
+name in the list to connect to it.
+
+## Updating
+Tap **Check for update** (it checks by itself when it starts, too). When there's a newer SillyPad release the
+button turns orange (**Update now!**): tap it and it downloads the new version, swaps it in and restarts.
+No Desktop Mode needed. (This arrives with 2.4.1: from 2.4.0 install 2.4.1 the usual way once.)
+
 ## Using it
 - **It never controls the PC on its own.** It opens to a menu of the PCs it found; pick one with the d-pad
   and press **A** to start controlling. Until then nothing is sent, so playing a game on the Deck itself is safe.
 - While controlling, the Deck's sticks, buttons, triggers and d-pad are that player's Xbox controller on the
   PC; rumble comes back. The right trackpad is the PC's mouse (see the layout tip above). Leaving the app (Steam button, overlay, another game) lets go of everything.
-- **Hold View + Menu** (1.5 s) to stop controlling and go back to the menu. Hold them again in the menu to quit.
+- Tap **Stop controlling** on the right (or hold View + Menu for 1.5 s) to go back to the menu. **Quit** closes it.
 - **Player order**: on the PC, the SillyPad Bridge tray menu → *Player order* → *Make player N*.
 
 ## Second screen
-While controlling, tap **PC screen** on the touchscreen, choose **Whole window / Top half / Bottom half**
+While controlling, tap **PC screen** on the right, choose **Whole window / Top half / Bottom half**
 (the bottom half is a DS emulator's touch screen) and tap a window: it fills the handheld's display, and
 touching it clicks and drags there on the PC. The controls keep working as the controller meanwhile.
 Tap **X** to close it.

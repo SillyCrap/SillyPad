@@ -1,5 +1,6 @@
 """SillyPad Handheld against the real bridge server: run with  python3 handheld/test_handheld.py"""
 import os
+os.environ.setdefault("SILLYPAD_NO_UPDATE_CHECK", "1")
 import sys
 import tempfile
 import threading
@@ -241,6 +242,63 @@ def test_l3_r3_turns_on_the_gyro_mouse_and_tilting_moves_the_pcs_pointer():
         app.link.stop()
     finally:
         app.link = None
+        pygame.quit()
+        srv.stop()
+
+
+def test_update_finds_a_newer_release_and_swaps_the_program():
+    import io, json, tarfile, tempfile
+    import handheld_update as u
+    assert u.is_newer("v2.4.1", "2.4.0") and u.is_newer("2.5", "2.4.9") and not u.is_newer("v2.4.0", "2.4.0")
+    release = {"tag_name": "v9.9.9", "assets": [{"name": "SillyPadHandheld-SteamDeck.tar.gz", "browser_download_url": "deck"},
+                                                {"name": "SillyPadHandheld.exe", "browser_download_url": "win"}]}
+    tag, url = u.latest(lambda url_, timeout: json.dumps(release).encode())
+    assert tag == "v9.9.9" and url in ("deck", "win")
+    buf = io.BytesIO()                                        # a pretend Deck download
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        for name, data in (("SillyPadHandheld-SteamDeck/SillyPadHandheld", b"NEW PROGRAM"),
+                           ("SillyPadHandheld-SteamDeck/install_steamdeck.sh", b"#!/bin/bash")):
+            ti = tarfile.TarInfo(name); ti.size = len(data); tf.addfile(ti, io.BytesIO(data))
+    d = tempfile.mkdtemp()
+    prog = os.path.join(d, "SillyPadHandheld.bin")
+    open(prog, "wb").write(b"OLD")
+    u.swap_in_deck(buf.getvalue(), prog)
+    assert open(prog, "rb").read() == b"NEW PROGRAM" and os.access(prog, os.X_OK)
+    assert open(os.path.join(d, "install_steamdeck.sh"), "rb").read() == b"#!/bin/bash"
+    up = u.Updater(fetch=lambda url_, timeout: json.dumps(release).encode() if "api" in url_ else b"")
+    up._check()
+    assert up.state == "available" and "9.9.9" in up.note
+
+
+def test_side_panel_taps_connect_stop_and_quit_and_never_reach_the_pc():
+    os.environ["SDL_VIDEODRIVER"] = "dummy"
+    import pygame
+    import sillypad_handheld as app_mod
+    srv, routed, trust = server()
+    app = app_mod.App(fullscreen=False)
+    try:
+        app.find_pad = lambda: None
+        app.search = lambda: None
+        app.bridges = [("127.0.0.1", srv.port, "pc1", "Living room PC")]
+        app.draw()
+        assert "connect" in app.panel_hit and "quit" in app.panel_hit and "update" in app.panel_hit
+        assert "pc:0" in app.buttons_hit                       # the PC itself is tappable too
+        assert app.click_ui(app.panel_hit["connect"].center)
+        assert app.controlling
+        app.draw()
+        assert "stop" in app.panel_hit and "screen" in app.panel_hit and "gyro" in app.panel_hit
+        assert app.click_ui(app.panel_hit["gyro"].center) and app.gyro_on
+        assert not any(e[0] == "button" for e, _ in routed)    # (taps are for us, not clicks on the PC)
+        assert app.click_ui(app.panel_hit["stop"].center)
+        assert not app.controlling
+        app.draw()
+        assert app.click_ui(app.buttons_hit["pc:0"].center) and app.controlling   # tap the PC's name: connect
+        app.stop_controlling(); app.draw()
+        app.click_ui(app.panel_hit["quit"].center)
+        assert app.step() is False
+    finally:
+        if app.link:
+            app.link.stop()
         pygame.quit()
         srv.stop()
 

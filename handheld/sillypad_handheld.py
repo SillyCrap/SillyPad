@@ -19,6 +19,9 @@ import time
 os.environ.setdefault("SDL_JOYSTICK_HIDAPI_STEAMDECK", "0")
 os.environ.setdefault("SDL_JOYSTICK_HIDAPI_STEAM", "0")
 os.environ.setdefault("SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS", "0")      # stay up when Steam's overlay opens
+# In Game Mode the window often isn't told it has focus at first, and SDL ignores controllers without focus by
+# default: the buttons did nothing until something (a tap, the Steam button) gave it focus. Listen regardless.
+os.environ.setdefault("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1")
 
 import pygame
 from pygame._sdl2 import controller as sdlc
@@ -27,6 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import handheld_core as core  # noqa: E402
 import handheld_gyro as hgyro  # noqa: E402
 import handheld_screen as hscreen  # noqa: E402
+import handheld_update as hupdate  # noqa: E402
 import io  # noqa: E402
 
 PLAYER_COLORS = {1: (76, 175, 80), 2: (33, 150, 243), 3: (244, 67, 54), 4: (255, 193, 7)}
@@ -98,6 +102,14 @@ class App:
         self.jpeg = None; self.frame = None; self.scr_status = ""
         self.buttons_hit = {}                     # touch buttons drawn this frame: name -> Rect
         self.finger_down = False
+        self.panel_hit = {}
+        self.ui_click_held = False
+        self.want_quit = False                       # the side panel's buttons this frame (taps never reach the PC)
+        self.no_pad_since = time.time()
+        self.tried_raw = False                    # fell back to reading the Deck's own controls
+        self.updater = hupdate.Updater()
+        if not os.environ.get("SILLYPAD_NO_UPDATE_CHECK"):
+            self.updater.check()                  # quietly, in the background
 
     # --- the PC ---
     # Nothing is controlled until the user picks a PC and presses A: jumping on the Deck to play a game in
@@ -148,6 +160,15 @@ class App:
 
     # --- the handheld's own controls ---
     def find_pad(self):
+        if self.pad is None and not self.tried_raw and time.time() - self.no_pad_since > 2.5:
+            # Nothing from Steam (started outside Steam, or Steam Input off for it): read the Deck's own controls
+            self.tried_raw = True
+            os.environ["SDL_JOYSTICK_HIDAPI_STEAMDECK"] = "1"
+            os.environ["SDL_JOYSTICK_HIDAPI_STEAM"] = "1"
+            try:
+                sdlc.quit(); pygame.joystick.quit(); pygame.joystick.init(); sdlc.init()
+            except Exception:  # noqa: BLE001
+                pass
         if self.pad is None and sdlc.get_count() > 0:
             for i in range(sdlc.get_count()):
                 if sdlc.is_controller(i):
@@ -169,7 +190,7 @@ class App:
             if e.type == pygame.QUIT:
                 return False
             if e.type in (pygame.CONTROLLERDEVICEADDED, pygame.CONTROLLERDEVICEREMOVED):
-                self.pad = None; self.prev_buttons = None; self.drop_gyro()
+                self.pad = None; self.prev_buttons = None; self.drop_gyro(); self.no_pad_since = time.time()
             if e.type == pygame.KEYDOWN and e.key == pygame.K_ESCAPE:
                 return False
             # The Deck's right trackpad (Steam's "Gamepad with Mouse Trackpad" layout) moves a mouse here:
@@ -178,6 +199,10 @@ class App:
                 self.on_finger(e); continue
             if getattr(e, "touch", False):
                 continue                                                     # the touchscreen's pretend mouse: not the trackpad
+            if e.type == pygame.MOUSEBUTTONDOWN and e.button == 1 and self.click_ui(e.pos):
+                continue                                                     # a tap on our buttons (Steam sends touches as clicks)
+            if e.type == pygame.MOUSEBUTTONUP and e.button == 1 and self.ui_click_held:
+                self.ui_click_held = False; continue
             if e.type == pygame.MOUSEMOTION:
                 self.mdx += e.rel[0]; self.mdy += e.rel[1]
             elif e.type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP) and e.button in MOUSE_BITS:
@@ -231,8 +256,23 @@ class App:
                     if "up" in dpad_pressed: self.which = (self.which - 1) % len(self.bridges)
                     if "a" in pressed and self.focused: self.start_controlling()
                 if "y" in pressed: self.search()
+        if self.updater.state == "ready":
+            self.updater.restart()
+        if self.want_quit:
+            return False
         self.draw()
         return True
+
+    def click_ui(self, pos):
+        """A click (or a touch Steam turned into one) on a button: do it, and keep it from the PC."""
+        for name, r in list(self.panel_hit.items()) + list(self.buttons_hit.items()):
+            if r.collidepoint(pos):
+                self.ui_click_held = True
+                self.tap(name)
+                return True
+        if not self.controlling:                       # in the menu nothing goes to the PC anyway
+            return True
+        return False
 
     def toggle_gyro(self):
         self.gyro_on = not self.gyro_on
@@ -277,7 +317,7 @@ class App:
         w, h = self.screen.get_size()
         x, y = e.x * w, e.y * h
         if e.type == pygame.FINGERDOWN:
-            for name, r in self.buttons_hit.items():
+            for name, r in list(self.panel_hit.items()) + list(self.buttons_hit.items()):
                 if r.collidepoint(x, y):
                     self.tap(name); return
         if self.scr_mode == "view" and self.scr:
@@ -291,7 +331,25 @@ class App:
                 self.finger_down = False; self.scr.touch(hscreen.TOUCH_UP, nx, ny)
 
     def tap(self, name):
-        if name == "screen":
+        if name == "stop":
+            self.stop_controlling()
+        elif name == "connect":
+            self.start_controlling()
+        elif name == "search":
+            self.search()
+        elif name == "gyro":
+            self.toggle_gyro()
+        elif name == "update":
+            if self.updater.state == "available":
+                self.updater.update()
+            elif self.updater.state not in ("checking", "downloading"):
+                self.updater.check()
+        elif name == "quit":
+            self.want_quit = True
+        elif name.startswith("pc:"):
+            self.which = int(name[3:])
+            self.start_controlling()
+        elif name == "screen":
             self.open_screen()
         elif name == "close":
             self.close_screen()
@@ -340,15 +398,52 @@ class App:
 
     def text(self, font, t, y, col=FG):
         img = font.render(t, True, col)
-        self.screen.blit(img, (self.screen.get_width() // 2 - img.get_width() // 2, y))
+        cw = getattr(self, "content_w", 0) or self.screen.get_width()
+        self.screen.blit(img, (cw // 2 - img.get_width() // 2, y))
+
+    PANEL_W = 230
+
+    def panel(self):
+        """The side menu: big buttons to tap, always there (except over a PC window, which has its own X)."""
+        sc = self.screen; w, h = sc.get_size()
+        self.panel_hit = {}
+        x = w - self.PANEL_W
+        pygame.draw.rect(sc, (34, 29, 56), (x, 0, self.PANEL_W, h))
+        items = []
+        if self.controlling:
+            items += [("stop", "Stop controlling", (190, 70, 70)), ("screen", "PC screen", None),
+                      ("gyro", "Gyro mouse: " + ("ON" if self.gyro_on else "off"), (60, 140, 80) if self.gyro_on else None)]
+        else:
+            if self.bridges:
+                items.append(("connect", "Connect", (60, 140, 80)))
+            items.append(("search", "Search again", None))
+        up = self.updater.state
+        items.append(("update", {"available": "Update now!", "downloading": "Updating…", "checking": "Checking…",
+                                  "ready": "Restarting…"}.get(up, "Check for update"),
+                      (200, 140, 30) if up == "available" else None))
+        items.append(("quit", "Quit", None))
+        bh = min(96, (h - 40) // max(1, len(items)) - 14)
+        for i, (name, label, col) in enumerate(items):
+            r = pygame.Rect(x + 14, 20 + i * (bh + 14), self.PANEL_W - 28, bh)
+            pygame.draw.rect(sc, col or (70, 60, 120), r, border_radius=18)
+            img = self.small.render(label, True, FG)
+            sc.blit(img, (r.centerx - img.get_width() // 2, r.centery - img.get_height() // 2))
+            self.panel_hit[name] = r
+        if self.updater.note and up in ("available", "failed", "source", "current", "downloading", "ready"):
+            note = self.small.render(self.updater.note[:60], True, (230, 190, 90) if up != "current" else DIM)
+            sc.blit(note, (max(10, x - note.get_width() - 16), h - 34))
 
     def draw(self):
         sc = self.screen
         self.buttons_hit = {}
         if self.scr_mode is not None:
+            self.panel_hit = {}
+            self.content_w = 0
             self.draw_screen(); pygame.display.flip(); return
         sc.fill(BG)
         w, h = sc.get_size()
+        w -= self.PANEL_W                                                  # (the right-hand side is the panel)
+        self.content_w = w
         self.text(self.mid, "SillyPad Handheld", 40)
         if self.controlling:
             if self.connected and self.player > 0:
@@ -367,9 +462,9 @@ class App:
                     note = "Gyro mouse ON: tilt to move the PC's pointer" if self.gyro_on else "Gyro mouse off"
                 self.text(self.small, note, 100, (120, 220, 140) if self.gyro_on else DIM)
             self.text(self.small, self.status, h - 120, DIM)
-            self.text(self.small, "Hold View + Menu to stop controlling · L3 + R3: gyro mouse", h - 70, DIM)
-            if self.connected:
-                self.button("screen", "PC screen", pygame.Rect(w - 230, h - 100, 200, 70))
+            self.text(self.small, "Tap Stop controlling on the right (or hold View + Menu) · L3 + R3: gyro mouse", h - 70, DIM)
+            if not self.connected:
+                self.text(self.small, "Connecting… (if the PC asks, allow the handheld there)", h // 2 + 40, DIM)
         else:
             self.text(self.mid, "Not controlling the PC", 130, DIM)
             if not self.bridges:
@@ -377,14 +472,16 @@ class App:
                 self.text(self.small, "Is SillyPad Bridge running on it, on the same Wi-Fi?", h // 2 + 30, DIM)
             for i, (_h, _p, _b, name) in enumerate(self.bridges[:6]):
                 y = 230 + i * 76
-                if i == self.which:
-                    pygame.draw.rect(sc, (70, 60, 120), (w // 2 - 330, y - 14, 660, 66), border_radius=14)
+                r = pygame.Rect(w // 2 - 330, y - 14, 660, 66)
+                pygame.draw.rect(sc, (70, 60, 120) if i == self.which else (44, 38, 72), r, border_radius=14)
+                self.buttons_hit[f"pc:{i}"] = r                            # tap a PC to connect to it
                 self.text(self.mid, name, y, FG if i == self.which else DIM)
             if self.bridges:
-                self.text(self.mid, "Press A to control this PC", h - 190, (120, 220, 140))
+                self.text(self.mid, "Press A (or tap it) to control this PC", h - 190, (120, 220, 140))
             if not self.pad:
-                self.text(self.small, "No controls found (on the Deck, start this from Steam)", h - 160, DIM)
-            self.text(self.small, "D-pad: choose · Y: search again · Hold View + Menu: quit", h - 70, DIM)
+                self.text(self.small, "No controls found yet (start this from Steam in Game Mode): tap the screen meanwhile", h - 125, DIM)
+            self.text(self.small, "D-pad: choose · Y: search again · or tap the buttons on the right", h - 70, DIM)
+        self.panel()
         pygame.display.flip()
 
     def run(self):
