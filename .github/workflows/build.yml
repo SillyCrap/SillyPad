@@ -130,13 +130,15 @@ jobs:
       - name: Test
         run: |
           python3 bridge/linux/test_bridge_linux.py
+          python3 bridge/linux/test_takeover_linux.py
+          python3 bridge/test_install.py
           python3 bridge/test_net.py
           python3 bridge/test_versions.py
           python3 bridge/test_tray.py
       - name: Package for Steam Deck / Linux
         run: |
           mkdir -p SillyPadBridge-SteamDeck
-          cp bridge/linux/sillypad_bridge_linux.py bridge/sillypad_net.py bridge/linux/install.sh bridge/linux/uninstall.sh SillyPadBridge-SteamDeck/
+          cp bridge/linux/sillypad_bridge_linux.py bridge/sillypad_net.py bridge/sillypad_install.py bridge/linux/install.sh bridge/linux/uninstall.sh SillyPadBridge-SteamDeck/
           tar czf SillyPadBridge-SteamDeck.tar.gz SillyPadBridge-SteamDeck
       - name: SillyPad Handheld for the Steam Deck (as a controller for a PC)
         run: |

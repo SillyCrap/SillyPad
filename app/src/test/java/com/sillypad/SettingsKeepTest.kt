@@ -29,6 +29,17 @@ class SettingsKeepTest {
         assertEquals("the phone keeps its id (so the PC doesn't ask again)", id, st.phoneId)
     }
 
+    @Test fun whoeverUsedThePresenterBarGetsThePresentationLayoutOnce() {
+        AppState.load(ctx).apply { basePresenter = true; save(ctx) }              // 2.3.0: the bar was switched on
+        var st = AppState.load(ctx)
+        assertEquals(1, st.profiles.count { it.slides })
+        st.profiles.removeAll { it.slides }; st.save(ctx)                          // they delete it: it stays deleted
+        st = AppState.load(ctx)
+        assertEquals(0, st.profiles.count { it.slides })
+        AppState.load(ctx).apply { profiles.add(Profile("Mine").also { it.presenter = true }); save(ctx) }
+        assertEquals("one layout, not one per switch", 1, AppState.load(ctx).profiles.count { it.slides })
+    }
+
     @Test fun unreadableSettingsFallBackToTheLastGoodOnesNotDefaults() {
         custom(); AppState.load(ctx)                                              // a good load keeps a copy
         prefs.edit().putString("state", "{ this isn't json").commit()             // something went wrong

@@ -140,6 +140,8 @@ class ControlServer:
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         if sys.platform == "win32":
             s.setsockopt(socket.SOL_SOCKET, getattr(socket, "SO_EXCLUSIVEADDRUSE", -5), 1)
+        else:   # a quick restart (the Deck's service) can take the port straight back; two still can't share it
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         s.bind(("127.0.0.1", self.port))
         s.listen(4)
         self.sock = s
@@ -175,6 +177,10 @@ class ControlServer:
     def stop(self):
         if self.sock:
             try:
+                self.sock.shutdown(socket.SHUT_RDWR)       # wakes the waiting accept(), so the port is really free
+            except OSError:
+                pass
+            try:
                 self.sock.close()
             except OSError:
                 pass
@@ -186,6 +192,56 @@ def _ps(script, timeout=20):
     r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True,
                        text=True, timeout=timeout, creationflags=NO_WINDOW if sys.platform == "win32" else 0)
     return r.stdout
+
+
+def is_linux_bridge(cmdline):
+    """A Linux / Steam Deck bridge, by its command line (the service, or one started by hand)."""
+    c = (cmdline or "").lower()
+    return "sillypad_bridge_linux" in c or "phonepad_bridge_linux" in c
+
+
+def find_bridges_linux(me=None, proc="/proc"):
+    """[(pid, name, path)] of every Linux bridge process but this one (and the shell that started it)."""
+    me = os.getpid() if me is None else me
+    mine = {me, os.getppid()}
+    out = []
+    try:
+        pids = [d for d in os.listdir(proc) if d.isdigit()]
+    except OSError:
+        return out
+    for d in pids:
+        pid = int(d)
+        if pid in mine:
+            continue
+        try:
+            with open(os.path.join(proc, d, "cmdline"), "rb") as f:
+                cmd = f.read().replace(b"\0", b" ").decode(errors="replace").strip()
+        except OSError:
+            continue
+        if is_linux_bridge(cmd):
+            out.append((pid, cmd.split(" ")[0], cmd))
+    return out
+
+
+def stop_linux_bridges(log=print):
+    """Stop every other Linux bridge (asking a 2.3.1+ one to leave first) and wait until they're gone."""
+    import signal
+    ask_running("QUIT", timeout=1.0)
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        found = find_bridges_linux()
+        if not found:
+            return True
+        for pid, _name, cmd in found:
+            log(f"Stopping an older bridge (process {pid}: {cmd[:80]})")
+            try:
+                os.kill(pid, sig)
+            except OSError:
+                pass
+        for _ in range(25):
+            time.sleep(0.2)
+            if not find_bridges_linux():
+                return True
+    return not find_bridges_linux()
 
 
 def find_bridges(me=None):

@@ -1737,6 +1737,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         mood == Mood.HAPPY || mood == Mood.CHEER || mood == Mood.ENJOY -> "happy"
         mood == Mood.SCOOT -> "scoot"
         travel == Travel.SCOOT && onGround && mood == Mood.IDLE -> "scoot"      // scooting over to something
+        travel == Travel.BOUND && onGround && mood == Mood.IDLE -> "crouch"     // between leaps: gathered for the next one
         mood == Mood.ROLL -> "crouch"                                       // legs tucked in as they roll over
         mood == Mood.LICK -> "sniff"                                        // nose down to the glass, tongue out (Pet3DView)
         (mood == Mood.SAD || mood == Mood.SULK) && moodUntil - moodStart >= 1500 && onGround -> "sit"   // a good long pout
@@ -1836,7 +1837,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
     internal val spitFlying get() = globs.size
     /** How many times normal speed the 3D legs must play to keep up with the body (the 3D view plays up to 3x). */
     internal val legRate: Float get() {
-        if (!driving) return 0f                      // a slide (Larry's bum skid) is a slide, not a gait
+        if (!driving || travel == Travel.BOUND) return 0f    // a slide (Larry's bum skid) is a slide; a bound is a leap, not a gait
         val hps = when (anim3d) { "walk" -> walkHps; "sniff" -> walkHps * 0.3f; "run", "headbutt" -> runHps; "scoot" -> scootHps; else -> return 0f }
         return abs(vx) / (hps * heightPx)
     }
@@ -2207,14 +2208,29 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
             canvas.drawCircle(m.x + sin(age * 6f + m.angle) * dp(6f), m.y - age * dp(50f), m.len * (0.6f + age), cloudPaint)
             return
         }
-        if (!m.crack) {                    // a wet smear that dries up
-            slobber.strokeWidth = dp(7f) * sizeScale
-            slobber.color = Color.argb((110 * a).toInt(), 200, 230, 255)
-            val r = Math.toRadians(m.angle.toDouble())
-            val dx = (cos(r) * m.len).toFloat(); val dy = (sin(r) * m.len).toFloat()
-            canvas.drawLine(m.x - dx, m.y - dy, m.x + dx, m.y + dy, slobber)
-            slobber.strokeWidth = dp(2f); slobber.color = Color.argb((160 * a).toInt(), 255, 255, 255)
-            canvas.drawLine(m.x - dx * 0.5f, m.y - dy * 0.5f - dp(1.5f), m.x + dx * 0.3f, m.y + dy * 0.3f - dp(1.5f), slobber)
+        if (!m.crack) {                    // slobber on the glass: a glossy see-through blob, a shine, a drip running down
+            val r = m.len * 0.42f
+            val rr = Math.toRadians(m.angle.toDouble())
+            val ox = (cos(rr) * r * 0.55f).toFloat(); val oy = (sin(rr) * r * 0.35f).toFloat()
+            slobber.style = Paint.Style.FILL
+            slobber.color = Color.argb((70 * a).toInt(), 185, 225, 240)
+            canvas.drawCircle(m.x, m.y, r, slobber)                                    // a lumpy puddle, not a line
+            canvas.drawCircle(m.x + ox, m.y + oy, r * 0.75f, slobber)
+            canvas.drawCircle(m.x - ox * 0.8f, m.y - oy * 0.8f, r * 0.6f, slobber)
+            if (m.len > dp(9f)) {                                                      // the drip, slowly running down
+                val run = r * 2.8f * min(1f, age * 2.2f)
+                slobber.style = Paint.Style.STROKE; slobber.strokeWidth = r * 0.32f
+                canvas.drawLine(m.x + ox * 0.3f, m.y + r * 0.6f, m.x + ox * 0.3f, m.y + r * 0.6f + run, slobber)
+                slobber.style = Paint.Style.FILL
+                canvas.drawCircle(m.x + ox * 0.3f, m.y + r * 0.7f + run, r * 0.3f, slobber)
+            }
+            slobber.style = Paint.Style.STROKE; slobber.strokeWidth = dp(1f)          // the wet edge
+            slobber.color = Color.argb((90 * a).toInt(), 225, 245, 255)
+            canvas.drawCircle(m.x, m.y, r, slobber)
+            slobber.style = Paint.Style.FILL                                           // and the shine
+            slobber.color = Color.argb((200 * a).toInt(), 255, 255, 255)
+            canvas.drawCircle(m.x - r * 0.35f, m.y - r * 0.4f, max(dp(1.2f), r * 0.16f), slobber)
+            slobber.style = Paint.Style.STROKE
         } else {                           // a cracked-glass star
             crackPaint.color = Color.argb((220 * a).toInt(), 255, 255, 255); crackPaint.strokeWidth = dp(1.6f)
             val rnd = java.util.Random(m.born)

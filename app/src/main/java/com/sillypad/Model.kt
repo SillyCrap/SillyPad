@@ -358,6 +358,11 @@ class AppState(
                         st.petsOnPads = o.optBoolean("petsOnPads", st.petsEverywhere)
                         st.idDevice = o.optString("idDevice", "")
                         st.basePresenter = o.optBoolean("basePresenter", false)     // before 2.2 one switch did both
+                        // 2.3.1 replaced the presenter bar with a Presentation layout: whoever used the bar gets the
+                        // layout, once (the old switches are cleared, so deleting the layout later is respected)
+                        if ((st.basePresenter || st.profiles.any { it.presenter }) && st.profiles.none { it.slides })
+                            st.profiles.add(Profile.presentation())
+                        st.basePresenter = false; st.profiles.forEach { it.presenter = false }
                         // 2.0 had one setting, "buddy" (0 none, 1 Stiffles, 2 Larry), shown on every layout: keep that choice.
                         if (!o.has("petsEverywhere") && o.has("buddy")) {
                             val b = o.optInt("buddy", BUDDY_NONE)

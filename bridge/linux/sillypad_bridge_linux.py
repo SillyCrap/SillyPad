@@ -33,6 +33,7 @@ import time
 _here = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [_here, os.path.dirname(_here)]   # installed: same folder; in the repo: bridge/
 import sillypad_net as net  # noqa: E402  (shared Wi-Fi protocol; installed next to this file)
+import sillypad_install as inst  # noqa: E402  (one bridge at a time: the version check and take-over)
 
 # ----------------------------------------------------------------------------- kernel constants
 
@@ -568,7 +569,26 @@ def main():
             for n in phone_gamepad_event_nodes(sysdir):
                 log(f"  phone gamepad input (hidden from games while bridging): {n}")
         return
+    take_over()
+    try:                                             # a later start (or the installer) can find this one
+        inst.ControlServer(net.VERSION, on_show=lambda: None, on_quit=lambda: os._exit(0)).start()
+    except OSError as e:
+        log(f"Control port busy ({e}).")
+    log(f"SillyPad Bridge {net.VERSION} for Linux / Steam Deck.")
     run(rumble_on=not args.no_rumble, wifi=not args.no_wifi)
+
+
+def take_over():
+    """One bridge at a time, the newest: an older one still running (started by hand, or left over from an
+    earlier install) would hold the network port, and the phone would keep finding the old version."""
+    other = inst.running_version()
+    if other is not None and inst.decide(net.VERSION, other) == "show":
+        log(f"SillyPad Bridge {other} is already running; this one ({net.VERSION}) leaves it be.")
+        sys.exit(0)
+    if other is not None or inst.find_bridges_linux():
+        log(f"Replacing an older bridge ({other or 'before 2.3.1'}) with {net.VERSION}")
+        if not inst.stop_linux_bridges(log=log):
+            log("An older bridge won't stop (started by another user?): restart the Deck, or run install.sh again.")
 
 
 if __name__ == "__main__":
