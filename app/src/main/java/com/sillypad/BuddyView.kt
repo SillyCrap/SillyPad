@@ -606,6 +606,21 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
 
     /** Which part of the character is under the screen point: "head", "butt", "body" or null. */
     fun zoneAt(tx: Float, ty: Float): String? {
+        if (render3d) {
+            // The 3D pet is drawn taller than the cardboard one (Pet3DView: 1.15x the height, its middle at 40% up
+            // from the feet), head forward and up: taps go by where it really is on screen, or a tap on its head
+            // would miss.
+            val h3 = heightPx * 1.15f
+            val ahead = if (turnDeg < 90f) 1f else -1f
+            val fx = (tx - px) * ahead; val cy = py - 0.1f * h3
+            val ex = fx / (h3 * 0.62f); val ey = (ty - cy) / (h3 * 0.55f)
+            if (ex * ex + ey * ey > 1f) return null
+            return when {
+                fx > 0.12f * h3 && ty < py + 0.05f * h3 -> "head"
+                fx < -0.22f * h3 -> "butt"
+                else -> "body"
+            }
+        }
         val inv = Matrix(); if (!bodyMatrix().invert(inv)) return null
         val pt = floatArrayOf(tx, ty); inv.mapPoints(pt)
         val lx = pt[0]; val ly = pt[1]

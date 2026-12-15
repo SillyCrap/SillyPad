@@ -48,7 +48,7 @@ ID_POINTER = 13                 # phone -> bridge: laser pointer [x lo, x hi, y 
 MAX_PLAYERS = 4                 # Windows' Xbox (XInput) controllers: 4 players
 
 # The bridge's version. Must match the app's versionName (a CI test checks this).
-VERSION = "2.3.1"
+VERSION = "2.3.2"
 
 
 def version_tuple(v):

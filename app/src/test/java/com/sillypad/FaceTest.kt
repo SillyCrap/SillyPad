@@ -88,4 +88,26 @@ class FaceTest {
         assertTrue("a tap: they look at your finger (${pet.lookingAt})", pet.lookingAt == "finger")
         assertTrue(kotlin.math.abs(pet.gazeX - 100f) < 1f && kotlin.math.abs(pet.gazeY - 100f) < 1f)
     }
+
+    @Test fun tappingThemGetsAReaction() {
+        for (who in listOf(BUDDY_STIFFLES, BUDDY_LARRY)) {
+            setUp(who); run(2.5f)
+            val hits = mutableListOf<String>()
+            // around where the 3D pet is drawn: its middle, its head end, its back end, a bit up
+            val ahead = if (pet.turnDeg < 90f) 1f else -1f
+            val spots = listOf(0f to -0.4f, 0.35f to -0.6f, -0.35f to -0.4f, 0f to -0.8f, 0.2f to -0.2f)
+            for ((ax, ay) in spots) {
+                val x = pet.px + ahead * ax * pet.heightPx; val y = pet.py + ay * pet.heightPx
+                val zone = pet.zoneAt(x, y)
+                pet.finger(android.view.MotionEvent.ACTION_DOWN, 0, x, y); run(0.1f)
+                pet.finger(android.view.MotionEvent.ACTION_UP, 0, x, y)
+                var reacted = false
+                run(0.8f) { if (pet.anim3d != "idle" || pet.mouthOpen > 0f) reacted = true }
+                hits.add("($ax,$ay) zone=$zone reacted=$reacted")
+                run(1.5f)
+            }
+            println("TAPS $who ${pet.px},${pet.py} h=${pet.heightPx} $hits")
+            assertTrue("$who: taps on them get a reaction: $hits", hits.count { it.endsWith("reacted=true") } >= 3)
+        }
+    }
 }
