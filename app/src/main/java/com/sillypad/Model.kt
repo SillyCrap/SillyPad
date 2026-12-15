@@ -109,14 +109,18 @@ data class Profile(
     var presenter: Boolean = false,
     /** The Presentation layout: a clicker for slides, held upright (portrait). */
     var slides: Boolean = false,
+    /** The layout's colour in the menu (ARGB); 0 = not chosen yet (one is given out the first time it's shown). */
+    var color: Int = 0,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("name", name).put("keyboard", keyboard)
         .put("buttons", JSONArray().apply { buttons.forEach { put(it.toJson()) } })
         .put("mapping", JSONArray().apply { mapping.forEach { put(it.toJson()) } })
         .put("leftStick", leftStick.name).put("rightStick", rightStick.name).put("controller", controller).put("screen", screen).put("pets", pets).put("presenter", presenter).put("slides", slides)
+        .put("color", color)
 
-    fun duplicate(newName: String): Profile = fromJson(toJson()).also { it.name = newName }
+    /** A copy gets its own colour (handed out when it's first shown), so two layouts never look alike by accident. */
+    fun duplicate(newName: String): Profile = fromJson(toJson()).also { it.name = newName; it.color = 0 }
 
     companion object {
         fun fromJson(o: JSONObject): Profile {
@@ -130,6 +134,7 @@ data class Profile(
             p.pets = o.optBoolean("pets", false)
             p.presenter = o.optBoolean("presenter", false)
             p.slides = o.optBoolean("slides", false)
+            p.color = o.optInt("color", 0)
             return p
         }
 
@@ -179,6 +184,22 @@ data class Profile(
 // ============================================================================
 //  Color schemes
 // ============================================================================
+
+/** Colour-coding for layouts: each layout has its own colour, and its settings wear it. */
+object LayoutColors {
+    val NAMES = listOf("Green", "Orange", "Pink", "Purple", "Teal", "Yellow", "Red", "Lime", "Sky")
+    val COLORS = intArrayOf(
+        0xFF3DD68C.toInt(), 0xFFFF9A3C.toInt(), 0xFFFF6FAE.toInt(), 0xFFA47CFF.toInt(), 0xFF2CCFCF.toInt(),
+        0xFFFFD23F.toInt(), 0xFFFF5A5A.toInt(), 0xFFB5E61D.toInt(), 0xFF5BC0FF.toInt())
+    /** Keyboard & Mouse, the fixed default, is always this blue. */
+    const val BASE = 0xFF4C8DF6.toInt()
+
+    fun nameOf(c: Int) = if (c == BASE) "Blue" else NAMES.getOrElse(COLORS.indexOf(c)) { "Custom" }
+
+    /** The first colour no other layout uses (cycling if there are more layouts than colours). */
+    fun nextFree(used: Collection<Int>): Int =
+        COLORS.firstOrNull { it !in used } ?: COLORS[used.size % COLORS.size]
+}
 
 data class Scheme(
     val name: String, val bg: Int, val surface: Int, val key: Int, val keyDown: Int,
@@ -295,6 +316,13 @@ class AppState(
     val all: List<Profile> get() = listOf(base.also { it.presenter = basePresenter }) + profiles
     val scheme get() = SCHEMES[schemeIndex.coerceIn(0, SCHEMES.lastIndex)]
     val profile: Profile get() = all[current.coerceIn(0, all.lastIndex)]
+
+    /** The colour of layout [p]: Keyboard & Mouse is blue; others keep the one they were given, or get the next free one. */
+    fun colorOf(p: Profile): Int {
+        if (p.locked) return LayoutColors.BASE
+        if (p.color == 0) p.color = LayoutColors.nextFree(profiles.filter { it !== p && it.color != 0 }.map { it.color })
+        return p.color
+    }
 
     companion object {
         private const val PREFS = "sillypad"; private const val KEY = "state"

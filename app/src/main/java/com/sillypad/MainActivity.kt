@@ -457,12 +457,13 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             c.addView(this, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         /** A tappable row: title, optional explanation, optional value, and a chevron. Closes the menu, then acts. */
-        fun row(c: LinearLayout, title: String, sub: String? = null, value: String? = null, lead: View? = null, action: () -> Unit) {
+        fun row(c: LinearLayout, title: String, sub: String? = null, value: String? = null, lead: View? = null,
+                tint: Int = s.accent, action: () -> Unit): LinearLayout =
             rowBase(c).apply {
                 lead?.let { addView(it, LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(12) }) }
                 addView(texts(title, sub), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
                 if (value != null) addView(TextView(context).apply {
-                    text = value; setTextColor(s.accent); textSize = 13f; setPadding(dp(8), 0, dp(4), 0); maxLines = 1
+                    text = value; setTextColor(tint); textSize = 13f; setPadding(dp(8), 0, dp(4), 0); maxLines = 1
                 })
                 addView(TextView(context).apply { text = "›"; setTextColor(dim); textSize = 20f })
                 isClickable = true
@@ -470,25 +471,18 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
                     android.content.res.ColorStateList.valueOf(faint), null, null)
                 setOnClickListener { closeDrawer { action() } }
             }
-        }
         /** An on/off row with a real switch; toggles in place. */
-        fun toggle(c: LinearLayout, title: String, sub: String?, on: Boolean, change: (Boolean) -> Unit) {
+        fun toggle(c: LinearLayout, title: String, sub: String?, on: Boolean, tint: Int = s.accent, change: (Boolean) -> Unit) {
             rowBase(c).apply {
                 addView(texts(title, sub), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
                 addView(android.widget.Switch(context).apply {
                     isChecked = on
                     val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
-                    thumbTintList = android.content.res.ColorStateList(states, intArrayOf(s.accent, s.key))
+                    thumbTintList = android.content.res.ColorStateList(states, intArrayOf(tint, s.key))
                     trackTintList = android.content.res.ColorStateList(states,
-                        intArrayOf((s.accent and 0x00FFFFFF) or 0x80000000.toInt(), faint))
+                        intArrayOf((tint and 0x00FFFFFF) or 0x80000000.toInt(), faint))
                     setOnCheckedChangeListener { _, v -> change(v) }
                 })
-            }
-        }
-        fun radio(selected: Boolean) = View(this).apply {
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                if (selected) setColor(s.accent) else { setColor(Color.TRANSPARENT); setStroke(dp(2), dim) }
             }
         }
 
@@ -549,7 +543,14 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
                 prof.keyboard -> "Touchpad and keyboard"
                 else -> "Touchpad"
             }
-            row(lays, prof.name, sub, lead = radio(i == state.current)) { switchProfile(i) }
+            val colour = state.colorOf(prof)
+            val on = i == state.current
+            row(lays, prof.name, sub, if (on) "Using" else null, lead = layoutDot(colour, on, dim), tint = colour) { switchProfile(i) }.apply {
+                if (on) background = GradientDrawable().apply {          // the chosen layout glows in its colour
+                    setColor((colour and 0x00FFFFFF) or 0x24000000)
+                    cornerRadius = dp(16).toFloat()
+                }
+            }
         }
         row(lays, "New layout", "Starts as a copy of the current one") { newLayout() }
         row(lays, "Presentation", "A clicker for slides, held upright: Next, Back, a laser pointer and a timer") { openPresentation() }
@@ -558,25 +559,38 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         }
 
         // ---- this layout
-        header("This layout: ${p.name}")
-        val cur = card()
-        toggle(cur, "On-screen controller", "Sticks, D-pad and buttons instead of the touchpad", p.controller) { v ->
+        val lc = state.colorOf(p)
+        col.addView(LinearLayout(this).apply {                       // "This layout" wears the chosen layout's colour
+            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(6), dp(20), 0, dp(8))
+            addView(layoutDot(lc, true, dim), LinearLayout.LayoutParams(dp(10), dp(10)).apply { marginEnd = dp(8) })
+            addView(TextView(context).apply {
+                text = "This layout: ${p.name}".uppercase(); setTextColor(lc); textSize = 11.5f
+                typeface = Typeface.DEFAULT_BOLD; letterSpacing = 0.1f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+        })
+        val cur = card().apply {
+            background = GradientDrawable().apply {
+                setColor(blend(s.surface, lc, 0.10f)); cornerRadius = dp(16).toFloat(); setStroke(dp(2), lc)
+            }
+        }
+        toggle(cur, "On-screen controller", "Sticks, D-pad and buttons instead of the touchpad", p.controller, lc) { v ->
             closeDrawer { requireEditable { state.profile.controller = v; if (v) state.profile.screen = false; save(); rebuild() } }
         }
-        toggle(cur, "Second screen", "Show a PC window here, like a DS emulator's touch screen", p.screen) { v ->
+        toggle(cur, "Second screen", "Show a PC window here, like a DS emulator's touch screen", p.screen, lc) { v ->
             closeDrawer { requireEditable { state.profile.screen = v; if (v) state.profile.controller = false; save(); rebuild() } }
         }
         if (p.screen) {
             row(cur, "Choose what to show", "A window on your PC, or part of it") { pickScreenSource() }
             row(cur, "Picture", "Sharper, or faster on a slow network",
-                state.screenQuality.replaceFirstChar { it.uppercase() }) { screenQualityDialog() }
-            toggle(cur, "Smooth picture", "Off keeps pixel-art games crisp", state.screenSmooth) { v ->
+                state.screenQuality.replaceFirstChar { it.uppercase() }, tint = lc) { screenQualityDialog() }
+            toggle(cur, "Smooth picture", "Off keeps pixel-art games crisp", state.screenSmooth, lc) { v ->
                 state.screenSmooth = v; save(); screenView?.smooth = v
             }
         }
-        toggle(cur, "Keyboard", "Full keyboard along the bottom", p.keyboard) { v ->
+        toggle(cur, "Keyboard", "Full keyboard along the bottom", p.keyboard, lc) { v ->
             closeDrawer { requireEditable { state.profile.keyboard = v; save(); rebuild() } }
         }
+        if (!p.locked) row(cur, "Layout colour", "Its colour in this menu", LayoutColors.nameOf(lc), tint = lc) { layoutColorDialog() }
         row(cur, "On-screen buttons", "Add, move and edit your own buttons") { requireEditable { editing = true; rebuild() } }
         row(cur, "Controller button mapping", "Change what each button and stick does") {
             requireEditable { Dialogs.mapping(this, state.profile) { save(); router.profile = state.profile } }
@@ -725,6 +739,33 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         var n = 2
         while ("$base ($n)" in names) n++
         return "$base ($n)"
+    }
+
+    /** A layout's colour dot in the menu: filled when it's the one in use, a ring otherwise. */
+    private fun layoutDot(colour: Int, filled: Boolean, ring: Int) = View(this).apply {
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            if (filled) { setColor(colour); setStroke(dp(2), (colour and 0x00FFFFFF) or 0x66000000) }
+            else { setColor((colour and 0x00FFFFFF) or 0x33000000); setStroke(dp(2), colour) }
+        }
+    }
+
+    private fun blend(a: Int, b: Int, t: Float): Int {
+        fun ch(sh: Int) = (((a shr sh) and 255) * (1 - t) + ((b shr sh) and 255) * t).toInt().coerceIn(0, 255)
+        return (0xFF shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+    }
+
+    private fun layoutColorDialog() {
+        val p = state.profile
+        val current = LayoutColors.COLORS.indexOf(state.colorOf(p))
+        val items = LayoutColors.NAMES.mapIndexed { i, n ->
+            android.text.SpannableString("●  $n").apply {
+                setSpan(android.text.style.ForegroundColorSpan(LayoutColors.COLORS[i]), 0, 1, 0)
+            }
+        }.toTypedArray<CharSequence>()
+        AlertDialog.Builder(this).setTitle("Colour for ${p.name}")
+            .setSingleChoiceItems(items, current) { d, i -> p.color = LayoutColors.COLORS[i]; save(); d.dismiss() }
+            .show()
     }
 
     private fun newLayout(onCreated: (() -> Unit)? = null) {
