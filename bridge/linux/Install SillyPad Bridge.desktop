@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Install SillyPad Bridge
+Comment=Double-click to install (asks for your password in a terminal window)
+Exec=bash -c 'cd "$(dirname "%k")" && bash ./install.sh; echo; read -p "Press Enter to close this window."'
+Icon=input-gaming
+Terminal=true
+Type=Application

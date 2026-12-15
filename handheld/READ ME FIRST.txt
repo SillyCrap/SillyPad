@@ -1,0 +1,37 @@
+SILLYPAD HANDHELD  -  use your Steam Deck as a CONTROLLER for your PC
+=====================================================================
+
+What this is for
+  Your Steam Deck becomes a game controller for a Windows PC (like a phone running SillyPad).
+  Each Deck is its own player, so the whole family can play the same game on the PC.
+
+  (Want to play games ON the Steam Deck using your phone as the controller instead?
+   That's the other download: SillyPadBridge-SteamDeck.tar.gz.)
+
+Before you start
+  - The PC needs SillyPad Bridge running (SillyPadBridge.exe). Look for its icon by the clock.
+  - The Deck and the PC must be on the same Wi-Fi.
+
+Install (once, about a minute)
+  1. Switch the Deck to Desktop Mode (Steam button > Power > Switch to Desktop).
+  2. You've already extracted this folder. Double-click  "Install SillyPad Handheld".
+     If it asks whether to run it, choose Execute / Continue.
+  3. A window says "SillyPad Handheld is installed". Done.
+  4. Go back to Game Mode (the "Return to Gaming Mode" icon on the desktop).
+
+Play
+  1. In Game Mode, open your Library > Non-Steam > SillyPadHandheld.
+  2. Pick your PC with the d-pad and press A. The PC asks once to allow the Deck: click Allow.
+  3. The Deck shows your player number. Everything you press now goes to the PC.
+  - Hold View + Menu (the two small buttons) for 1.5 s to stop. Hold them again to quit.
+  - Tap "PC screen" on the touchscreen to see a PC window on the Deck (great for DS emulators).
+  - Click both sticks in (L3 + R3) to turn the gyro mouse on or off.
+
+If buttons don't reach the PC
+  Steam button > Controller settings for SillyPadHandheld > choose the layout "Gamepad".
+
+If it won't start
+  The reason is saved in  ~/SillyPadHandheld/handheld.log  (in Desktop Mode a window also says so).
+
+Uninstall
+  Desktop Mode > app menu > Settings > "Uninstall SillyPad Handheld".

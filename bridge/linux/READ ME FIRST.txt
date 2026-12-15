@@ -1,0 +1,25 @@
+SILLYPAD BRIDGE FOR STEAM DECK  -  play games ON your Steam Deck with your PHONE as the controller
+==================================================================================================
+
+What this is for
+  Phones running the SillyPad app become controllers (and touchpad / keyboard) for this Steam Deck.
+  Each phone is its own player. It runs quietly in the background, in Game Mode too.
+
+  (Want the Steam Deck to be a controller for a Windows PC instead?
+   That's the other download: SillyPadHandheld-SteamDeck.tar.gz.)
+
+Install (once, about a minute)
+  1. Switch the Deck to Desktop Mode (Steam button > Power > Switch to Desktop).
+  2. You've already extracted this folder. Double-click  "Install SillyPad Bridge".
+     A terminal window opens and asks for your password (the Deck's sudo password).
+     Never set one?  In that window type  passwd  first, press Enter, and choose one.
+  3. It says when it's done. You can close the window.
+  4. Go back to Game Mode. The bridge starts by itself from now on.
+
+Connect a phone
+  1. Deck and phone on the same Wi-Fi.
+  2. In the SillyPad app, tap the PC / Steam Deck card at the top and pick this Deck.
+  3. The first time, the Deck asks to allow the phone.
+
+Uninstall
+  In Desktop Mode, right-click inside this folder > Open Terminal Here, then type:  bash uninstall.sh

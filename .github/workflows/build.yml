@@ -140,7 +140,9 @@ jobs:
       - name: Package for Steam Deck / Linux
         run: |
           mkdir -p SillyPadBridge-SteamDeck
-          cp bridge/linux/sillypad_bridge_linux.py bridge/sillypad_net.py bridge/sillypad_install.py bridge/linux/install.sh bridge/linux/uninstall.sh SillyPadBridge-SteamDeck/
+          cp bridge/linux/sillypad_bridge_linux.py bridge/sillypad_net.py bridge/sillypad_install.py bridge/linux/install.sh bridge/linux/uninstall.sh \
+             "bridge/linux/READ ME FIRST.txt" "bridge/linux/Install SillyPad Bridge.desktop" SillyPadBridge-SteamDeck/
+          chmod +x "SillyPadBridge-SteamDeck/Install SillyPad Bridge.desktop"
           tar czf SillyPadBridge-SteamDeck.tar.gz SillyPadBridge-SteamDeck
       - uses: actions/upload-artifact@v4
         with:
@@ -167,7 +169,7 @@ jobs:
           cd ..
           mkdir -p SillyPadHandheld-SteamDeck
           cp handheld/dist/SillyPadHandheld handheld/install_steamdeck.sh "handheld/Install SillyPad Handheld.desktop" \
-             handheld/icon.png handheld/README.md SillyPadHandheld-SteamDeck/
+             handheld/icon.png handheld/README.md "handheld/READ ME FIRST.txt" SillyPadHandheld-SteamDeck/
           chmod +x SillyPadHandheld-SteamDeck/SillyPadHandheld "SillyPadHandheld-SteamDeck/Install SillyPad Handheld.desktop"
       - name: It starts (and installs) on a clean Linux
         run: |
@@ -203,14 +205,20 @@ jobs:
           append_body: true        # keep the notes written on GitHub; add the download guide below them
           body: |
 
-            ## Downloads
-            - **SillyPad.apk**: the phone app. Install it on your Android phone (allow "install unknown apps" when asked).
-            - **SillyPadBridge.exe**: for Windows. Open it once: it installs itself, lives in the taskbar and starts with Windows.
-              The controller driver (ViGEmBus) installs from its tray popup in one click if it's missing.
-            - **SillyPadBridge-SteamDeck.tar.gz**: for Steam Deck / Linux. Extract it and run `bash install.sh` in Desktop Mode, once.
-            - **SillyPadHandheld-SteamDeck.tar.gz**: turns a Steam Deck into a controller for your PC (each Deck is its own player).
-              In Desktop Mode, extract it and double-click **Install SillyPad Handheld** (no terminal needed); then start it from Game Mode.
-            - **SillyPadHandheld.exe**: the same for a ROG Ally X or other Windows handheld.
+            ## Which download do I need?
 
+            | I want to... | Download | Put it on |
+            |---|---|---|
+            | Use my **phone** as a controller | **SillyPad.apk** | the phone |
+            | ...for a **Windows PC** | **SillyPadBridge.exe** (open it once; it sits by the clock) | the PC |
+            | ...for a **Steam Deck** (play games on the Deck) | **SillyPadBridge-SteamDeck.tar.gz** | the Deck |
+            | Use my **Steam Deck** as a controller for a Windows PC | **SillyPadHandheld-SteamDeck.tar.gz** (+ SillyPadBridge.exe on the PC) | the Deck |
+            | Use a **ROG Ally / Windows handheld** as a controller for a PC | **SillyPadHandheld.exe** (+ SillyPadBridge.exe on the PC) | the handheld |
+
+            **Steam Deck downloads:** in Desktop Mode, right-click the file > *Extract* > *Extract archive here*,
+            open the folder, and read **READ ME FIRST.txt**. Then double-click the **Install** icon in that folder.
+
+            **Windows PC:** open SillyPadBridge.exe once. It installs itself and starts with Windows. If the controller
+            driver (ViGEmBus) is missing, its tray popup installs it in one click.
 
             Tip: the app can hand the Bridge to your computer directly. In SillyPad, open the menu → **Set up your PC**.
