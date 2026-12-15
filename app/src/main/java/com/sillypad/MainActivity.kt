@@ -1807,11 +1807,11 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             }.show()
     }
 
-    /** Pick a player number (1-4): the PC swaps this phone with whoever has it (or it just moves, if free). */
+    /** Pick a player number (1-5): the PC swaps this phone with whoever has it (or it just moves, if free). */
     private fun choosePlayer() {
-        val names = Array(4) { i -> "Player ${i + 1}" + if (i + 1 == myPlayer) "  (you)" else "" }
+        val names = Array(5) { i -> "Player ${i + 1}" + if (i + 1 == myPlayer) "  (you)" else "" }
         AlertDialog.Builder(this).setTitle("Be player…")
-            .setSingleChoiceItems(names, (myPlayer - 1).coerceIn(-1, 3)) { d, which ->
+            .setSingleChoiceItems(names, (myPlayer - 1).coerceIn(-1, 4)) { d, which ->
                 d.dismiss()
                 if (which + 1 != myPlayer) { net.requestPlayer(which + 1); android.widget.Toast.makeText(this, "Asking the PC to make you player ${which + 1}…", android.widget.Toast.LENGTH_SHORT).show() }
             }
@@ -1829,7 +1829,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             else -> "Controller: ${pads.first().name}" + if (pads.size > 1) " (+${pads.size - 1} more)" else ""
         }
         if (myPlayer > 0 && lastConnected) pv.text = "Player $myPlayer · " + pv.text
-        if (myPlayer == 0 && lastConnected) pv.text = "Keyboard and mouse only (4 players already) · " + pv.text
+        if (myPlayer == 0 && lastConnected) pv.text = "Keyboard and mouse only (5 players already) · " + pv.text
         if (extras.isNotEmpty()) pv.text = pv.text.toString() + " · +${extras.size} more player" + (if (extras.size > 1) "s" else "")
         when {
             lastConnected && bridgeOutdated() -> pv.text = pv.text.toString() + "\nThe PC's Bridge is out of date: tap Change → Set up your PC"

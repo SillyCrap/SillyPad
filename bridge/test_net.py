@@ -456,15 +456,16 @@ def test_extra_controllers_on_one_phone_become_more_players():
         srv.stop()
 
 
-def test_a_fifth_player_gets_no_controller_but_keyboard_and_mouse_still_work():
+def test_five_players_then_a_sixth_gets_no_controller_but_keyboard_and_mouse_still_work():
     srv, events, logs, trust = make_server()
     try:
         phones = []
-        for i in range(5):
+        for i in range(6):
             trust.trust(f"p{i}", f"P{i}")
             ph = Phone(srv.port, f"p{i}"); ph.line(); phones.append(ph)
-        assert bytes([10, 0]) in phones[4].frames(0.6)                      # no slot: player 0
-        phones[4].send(kb(0, 0x05))
+        assert bytes([10, 5]) in phones[4].frames(0.6)                      # the fifth phone: player 5
+        assert bytes([10, 0]) in phones[5].frames(0.6)                      # the sixth: no slot, player 0
+        phones[5].send(kb(0, 0x05))
         assert wait_for(lambda: ("key", 0x05, True) in events)
         assert any("no controller slot left" in l for l in logs)
     finally:

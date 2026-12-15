@@ -1,6 +1,7 @@
 """The presenter's laser pointer: a glowing red dot drawn over everything on the PC's screen, moved by the
 phone's gyro (SillyPad's presenter bar). A borderless, always-on-top, see-through window that clicks go
 straight through. Runs on its own thread; any trouble just means no dot, never a crash."""
+import atexit
 import queue
 import sys
 import threading
@@ -13,6 +14,36 @@ def place(x, y, screen_w, screen_h, size=SIZE):
     """Where the dot's window goes for a laser at (x, y) (0..1 of the screen): its top-left corner."""
     x = min(1.0, max(0.0, x)); y = min(1.0, max(0.0, y))
     return int(round(x * (screen_w - 1))) - size // 2, int(round(y * (screen_h - 1))) - size // 2
+
+
+OCR_IDS = (32512, 32513, 32514, 32515, 32516, 32640, 32641, 32642, 32643, 32644, 32645, 32646, 32648, 32649, 32650, 32651)
+
+
+def hide_pointer():
+    """While the laser's on, the mouse still follows it (so a click lands where the dot is) but the arrow
+    itself is hidden: every system cursor becomes a blank one. restore_pointer() puts them back."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    u = ctypes.windll.user32
+    and_mask = (ctypes.c_ubyte * 128)(*([0xFF] * 128))          # 32x32: all see-through
+    xor_mask = (ctypes.c_ubyte * 128)(*([0x00] * 128))
+    blank = u.CreateCursor(None, 0, 0, 32, 32, and_mask, xor_mask)
+    if not blank:
+        return False
+    for ocr in OCR_IDS:
+        u.SetSystemCursor(u.CopyIcon(blank), ocr)
+    u.DestroyCursor(blank)
+    return True
+
+
+def restore_pointer():
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.user32.SystemParametersInfoW(0x57, 0, None, 0)   # SPI_SETCURSORS: the user's own cursors back
+
+
+atexit.register(restore_pointer)            # never leave the pointer invisible if the bridge closes mid-point
 
 
 class LaserOverlay:
@@ -69,8 +100,13 @@ class LaserOverlay:
                         root.geometry(f"{SIZE}x{SIZE}+{left}+{top}")
                         if not shown[0]:
                             root.deiconify(); root.attributes("-topmost", True); shown[0] = True
+                            try:
+                                hide_pointer()                      # just the dot, not the dot and an arrow
+                            except Exception:  # noqa: BLE001
+                                pass
                     elif shown[0]:
                         root.withdraw(); shown[0] = False
+                        restore_pointer()
                 root.after(8, poll)
 
             poll()

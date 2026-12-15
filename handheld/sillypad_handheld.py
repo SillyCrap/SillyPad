@@ -33,7 +33,7 @@ import handheld_screen as hscreen  # noqa: E402
 import handheld_update as hupdate  # noqa: E402
 import io  # noqa: E402
 
-PLAYER_COLORS = {1: (76, 175, 80), 2: (33, 150, 243), 3: (244, 67, 54), 4: (255, 193, 7)}
+PLAYER_COLORS = {1: (76, 175, 80), 2: (33, 150, 243), 3: (244, 67, 54), 4: (255, 193, 7), 5: (171, 71, 188)}
 BG, FG, DIM = (24, 20, 40), (240, 240, 250), (150, 150, 175)
 
 # SDL's game controller buttons -> SillyPad's button names
@@ -454,7 +454,7 @@ class App:
                 sc.blit(num, (w // 2 - num.get_width() // 2, h // 2 - num.get_height() // 2))
                 self.text(self.mid, f"Player {self.player} · controlling the PC", h // 2 + 190)
             elif self.connected:
-                self.text(self.mid, "4 players already: no controller slot", h // 2)
+                self.text(self.mid, "5 players already: no controller slot", h // 2)
             if time.time() < self.gyro_note_until or self.gyro_on:
                 if self.gyro is None and self.gyro_on:
                     note = "No gyro here: in Steam, set the gyro to \"As Mouse\" instead"

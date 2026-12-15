@@ -241,7 +241,7 @@ def make_icon(color):
 COLORS = {"waiting": (128, 128, 140, 255), "approve": (240, 170, 40, 255), "connected": (60, 190, 100, 255)}
 
 
-def player_order_entries(players, max_players=4):
+def player_order_entries(players, max_players=5):
     """[(player, name, extra controller number)] -> [(label, [(menu text, from, to)])] for the Player order menu."""
     out = []
     for p, name, sub in players:

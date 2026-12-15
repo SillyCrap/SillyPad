@@ -152,6 +152,21 @@ def test_switching_controller_type_replugs_every_player_in_order():
     assert FakePad.plugged[-2:] == [b.pads[1], b.pads[2]]
 
 
+def test_a_fifth_player_gets_a_dualshock_4():
+    b = bridge_with_fakes()
+    b.apply(gp_state(buttons=XB["A"]), player=5)      # players 1-4 Xbox, player 5 a DualShock 4
+    assert sorted(b.pads) == [1, 2, 3, 4, 5]
+    assert [b.kind_for(p) for p in range(1, 6)] == ["x360", "x360", "x360", "x360", "ds4"]
+    assert hasattr(b.pads[5].report, "wButtons") and hasattr(b.pads[5].report, "bThumbLX")   # filled as a DS4 report
+
+
+def test_the_laser_hides_the_pointer_and_gives_it_back():
+    import sillypad_laser as L
+    assert callable(L.hide_pointer) and callable(L.restore_pointer)
+    assert L.hide_pointer() is False or sys.platform == "win32"         # (off Windows: nothing to hide)
+    L.restore_pointer()
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

@@ -453,11 +453,16 @@ class Bridge:
                 + (f"\n\n(details: {detail})" if detail else ""))
         threading.Thread(target=message, args=(text,), kwargs={"error": True}, daemon=True).start()
 
+    def kind_for(self, player):
+        """Players 1-4 get the chosen kind; player 5 is always a DualShock 4 (Windows' Xbox system stops at 4)."""
+        return "ds4" if self.pad_type == "ds4" or player >= 5 else "x360"
+
     def _create_pad(self, player):
-        pad = self.vg.VDS4Gamepad() if self.pad_type == "ds4" else self.vg.VX360Gamepad()
+        kind = self.kind_for(player)
+        pad = self.vg.VDS4Gamepad() if kind == "ds4" else self.vg.VX360Gamepad()
         pad.register_notification(callback_function=self._rumble_for(player))
         self.pads[player] = pad
-        log(f"Player {player}: virtual " + ("DualShock 4" if self.pad_type == "ds4" else "Xbox 360") + " controller created.")
+        log(f"Player {player}: virtual " + ("DualShock 4" if kind == "ds4" else "Xbox 360") + " controller created.")
 
     def ensure_pad(self, player=1):
         """Create that player's virtual controller if needed (call with pad_lock held). Never raises:
@@ -488,7 +493,7 @@ class Bridge:
                 return
             pad = self.pads[player]
             r = pad.report
-            if self.pad_type == "ds4":
+            if self.kind_for(player) == "ds4":
                 from sillypad_tray import xinput_to_ds4
                 d = xinput_to_ds4(s)
                 to_c = lambda v: v - 256 if v > 127 else v     # report fields are signed bytes

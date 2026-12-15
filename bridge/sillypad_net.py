@@ -46,10 +46,10 @@ ID_BASS, ID_BASS_WANTED = 8, 9
 ID_PLAYER, ID_EXTRA_PAD, ID_EXTRA_RUMBLE = 10, 11, 12
 ID_POINTER = 13                 # phone -> bridge: laser pointer [x lo, x hi, y lo, y hi (0-65535 of the screen), on]
 ID_WANT_PLAYER = 14             # phone -> bridge: [which of its controllers (0 its own), the player number it wants]
-MAX_PLAYERS = 4                 # Windows' Xbox (XInput) controllers: 4 players
+MAX_PLAYERS = 5                 # players 1-4 are Xbox (XInput, which stops at 4); player 5 is a DualShock 4
 
 # The bridge's version. Must match the app's versionName (a CI test checks this).
-VERSION = "2.4.1"
+VERSION = "2.4.2"
 
 
 def version_tuple(v):
@@ -669,7 +669,7 @@ class NetServer:
                     pass
             player = self._assign(client, 0)
             self._send(bytes([ID_PLAYER, player]), client)
-            note = f"player {player}" if player else "no controller slot left (4 players already)"
+            note = f"player {player}" if player else "no controller slot left (5 players already)"
             if version and version_tuple(version) < version_tuple(VERSION):
                 note += f", app {version} is older than this bridge ({VERSION})"
             self.log(f"Phone \"{phone_name}\" connected over Wi-Fi ({addr[0]}): {note}.")

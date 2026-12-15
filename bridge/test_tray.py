@@ -83,7 +83,7 @@ def test_update_check_and_outdated_phones():
 def test_player_order_menu():
     e = t.player_order_entries([(1, "Dad's phone", 0), (2, "Kid's Deck", 0), (3, "Dad's phone", 1)])
     assert [label for label, _ in e] == ["Player 1: Dad's phone", "Player 2: Kid's Deck", "Player 3: Dad's phone (controller 2)"]
-    assert e[1][1] == [("Make player 1", 2, 1), ("Make player 3", 2, 3), ("Make player 4", 2, 4)]
+    assert e[1][1] == [("Make player 1", 2, 1), ("Make player 3", 2, 3), ("Make player 4", 2, 4), ("Make player 5", 2, 5)]
     assert t.player_order_entries([]) == []
 
 

@@ -38,7 +38,7 @@ class NetLink(
         fun onNetSwitchLayout(layout: String, program: String) {}
         /** Bass level 0..1 of what the PC is playing (bass rumble). */
         fun onNetBass(level: Float) {}
-        /** Which player this phone is on the PC (1-4; 0 = all controller slots taken). */
+        /** Which player this phone is on the PC (1-5; 0 = all controller slots taken). */
         fun onNetPlayer(player: Int) {}
         /** A game rumbled one of this phone's extra controllers (split-screen). */
         fun onNetExtraRumble(sub: Int, big: Float, small: Float) {}
