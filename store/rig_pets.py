@@ -59,6 +59,13 @@ CHARACTERS = {
         # stretch as the mouth opens instead of tearing into a flap
         jaw_soft=(-0.005, 0.014),
         # Parts that swing on their own in the app (spring physics on these bones), found by texture colour + place.
+        # The eyes (measured on front and side views): centre, radius, which way the pupil looks, and where the
+        # upper lid rests (its edge, degrees above the line of sight). Lids and brows are added on top (make_face).
+        # (the direction is the way the eye faces out of the head, not where its pupil looks: his right eye's
+        # pupil looks off to the side, but its lid still comes down over the front)
+        eyes=[("L", (0.05, -0.70, 0.40), 0.092, (0.15, -1.0, 0.0), 62),
+              ("R", (-0.17, -0.645, 0.375), 0.09, (-0.6, -0.8, 0.0), 62)],
+        lid_colour=(0.42, 0.33, 0.25), brow_colour=(0.16, 0.10, 0.07), brow_height=1.45,
         jiggle=[
             ("bell", "head", bell_and_string, "highest"),        # hangs from its string, tied to the horn
             # (the inside of his upper lip is the same pink: the tongue never reaches above his upper teeth)
@@ -73,6 +80,10 @@ CHARACTERS = {
         extra=None,
         # (his upper buck teeth sit at the very front, past where the lower jaw ends: they stay with the head)
         jaw=((0, -0.58, 0.43), (0, -0.82, 0.36), lambda co: (co[:, 1] < -0.58) & (co[:, 1] > -0.835) & (co[:, 2] < 0.42) & (co[:, 2] > 0.26) & (np.abs(co[:, 0]) < 0.24)),
+        # his own sculpted lids are heavy (half shut, purple): the new ones rest just above them and close the rest
+        eyes=[("L", (0.03, -0.68, 0.585), 0.07, (0.2, -1.0, 0.0), 22),
+              ("R", (-0.175, -0.65, 0.58), 0.066, (-0.45, -0.9, 0.0), 22)],
+        lid_colour=(0.38, 0.31, 0.58), brow_colour=(0.30, 0.22, 0.15), brow_height=1.08,   # under the goggles: on his lids
         jiggle=[
             ("mug", "hips", mug_and_strap, "highest"),           # the Llama Squad mug, hanging by its strap from his side
             ("scarf", "chest", lambda co, c: red(c) & (co[:, 1] < -0.25) & (co[:, 2] < 0.02), "top"),
@@ -186,6 +197,177 @@ def make_gloves(arm, leg_len):
         g.parent = arm; g.parent_type = 'BONE'; g.parent_bone = bone
         g.matrix_world = mw
         out.append(g)
+    bpy.ops.object.select_all(action='DESELECT')
+    return out
+
+
+def make_face(arm, who):
+    """Upper eyelids and eyebrows, on bones of their own under the head, so the app can blink and emote.
+
+    Each lid is a thin shell a little bigger than the eyeball: a cap of a sphere around the eye's centre, with a
+    dark lash line along its edge. Turning its bone (about the bone's own Y: the eye's left-right axis) swings
+    the cap's edge down over the eye. At rest the edge sits [rest] degrees above the line of sight.
+    Each brow is a tapered, arched strip above the eye; its bone points along the gaze, so turning it about its
+    Y tilts the brow in the face's plane, and moving it along its Z raises or lowers it.
+    Prints FACE lines with what the app needs: how far each lid turns to close, and which way."""
+    import mathutils
+    c = CHARACTERS[who]
+    if not c.get("eyes"):
+        return []
+    bpy.ops.object.mode_set(mode='OBJECT')
+    if arm.animation_data:
+        arm.animation_data.action = None
+    for b in arm.pose.bones:                    # build at rest
+        b.rotation_euler = (0, 0, 0); b.location = (0, 0, 0); b.scale = (1, 1, 1)
+    bpy.context.view_layer.update()
+
+    def frame(gaze):
+        g = mathutils.Vector(gaze).normalized()
+        h = g.cross(mathutils.Vector((0, 0, 1))).normalized()        # the eye's left-right axis
+        u = h.cross(g).normalized()                                   # "up", across the eye
+        return g, h, u
+
+    def material(name, rgb, rough=0.6):
+        m = bpy.data.materials.new(name); m.use_nodes = True; m.use_backface_culling = False
+        bs = m.node_tree.nodes["Principled BSDF"]
+        bs.inputs["Base Color"].default_value = (*rgb, 1); bs.inputs["Roughness"].default_value = rough
+        return m
+    lid_mat = material(f"{who}_lid", c["lid_colour"])
+    lash_mat = material(f"{who}_lash", (0.05, 0.035, 0.03), 0.4)
+    brow_mat = material(f"{who}_brow", c["brow_colour"], 0.8)
+
+    # bones
+    bpy.context.view_layer.objects.active = arm
+    bpy.ops.object.mode_set(mode='EDIT')
+    eb = arm.data.edit_bones
+    for side, ctr, r, gaze, rest in c["eyes"]:
+        g, h, u = frame(gaze)
+        C = mathutils.Vector(ctr)
+        b = eb.new(f"lid_{side}"); b.head = C; b.tail = C + h * 0.05; b.roll = 0; b.parent = eb["head"]
+        bc = C + u * (r * c.get("brow_height", 1.3))
+        b = eb.new(f"brow_{side}"); b.head = bc; b.tail = bc + g * 0.05; b.roll = 0; b.parent = eb["head"]
+    bpy.ops.object.mode_set(mode='OBJECT')
+
+    out = []
+    A = math.radians(108)                         # how far round the eyeball a lid reaches from its middle
+    # the head's surface, for putting the brows on the skin (not floating in front of it)
+    deps = bpy.context.evaluated_depsgraph_get()
+
+    def on_skin(p, g):
+        """Where a line from in front of [p], back along the face direction [g], meets the head."""
+        start = p + g * 0.3
+        hit, loc, *_ = bpy.context.scene.ray_cast(deps, start, -g, distance=0.6)
+        return (loc + g * 0.004) if hit else p
+    for side, ctr, r, gaze, rest in c["eyes"]:
+        g, h, u = frame(gaze)
+        C = mathutils.Vector(ctr)
+        R = r * 1.045                              # hugs the eyeball: its back never peeks out past a bulging eye
+        ec = math.radians(rest) + A                # the cap's middle: rest degrees above the gaze, plus its reach
+        cdir = g * math.cos(ec) + u * math.sin(ec)
+        # cap in its own frame: z = its middle, x = the eye's left-right axis
+        zx = h; zz = cdir; zy = zz.cross(zx)
+        rot = mathutils.Matrix((zx, zy, zz)).transposed()
+        verts, faces = [], []
+        rings, seg = 14, 28
+        verts.append(C + rot @ mathutils.Vector((0, 0, R)))
+        for i in range(1, rings + 1):
+            th = A * i / rings
+            for j in range(seg):
+                ph = 2 * math.pi * j / seg
+                verts.append(C + rot @ mathutils.Vector((R * math.sin(th) * math.cos(ph), R * math.sin(th) * math.sin(ph), R * math.cos(th))))
+        for j in range(seg):
+            faces.append((0, 1 + j, 1 + (j + 1) % seg))
+        for i in range(rings - 1):
+            a0, b0 = 1 + i * seg, 1 + (i + 1) * seg
+            for j in range(seg):
+                faces.append((a0 + j, b0 + j, b0 + (j + 1) % seg, a0 + (j + 1) % seg))
+        # the lash line: a little tube along the cap's edge
+        n0 = len(verts); tr = r * 0.075; tube = 6
+        for j in range(seg):
+            ph = 2 * math.pi * j / seg
+            edge = rot @ mathutils.Vector((R * math.sin(A) * math.cos(ph), R * math.sin(A) * math.sin(ph), R * math.cos(A)))
+            radial = edge.normalized(); tang = rot @ mathutils.Vector((-math.sin(ph), math.cos(ph), 0))
+            nrm = tang.cross(radial).normalized()
+            for k in range(tube):
+                a = 2 * math.pi * k / tube
+                verts.append(C + edge + (radial * math.cos(a) + nrm * math.sin(a)) * tr)
+        lash_faces = []
+        # where the lid's edge comes furthest forward over the eye: the lashes are centred there
+        front_ph = max((2 * math.pi * j / seg for j in range(seg)), key=lambda ph: (rot @ mathutils.Vector(
+            (math.sin(A) * math.cos(ph), math.sin(A) * math.sin(ph), math.cos(A)))).dot(g))
+        for j in range(seg):
+            ph = 2 * math.pi * j / seg; ph2 = 2 * math.pi * (j + 1) / seg
+            e1 = rot @ mathutils.Vector((math.sin(A) * math.cos(ph), math.sin(A) * math.sin(ph), math.cos(A)))
+            e2 = rot @ mathutils.Vector((math.sin(A) * math.cos(ph2), math.sin(A) * math.sin(ph2), math.cos(A)))
+            if abs(math.atan2(math.sin(ph - front_ph), math.cos(ph - front_ph))) > math.radians(55) or e1.dot(g) < 0:
+                continue                                           # lashes only along the middle of the lid's front edge
+            for k in range(tube):
+                a = n0 + j * tube + k; b = n0 + j * tube + (k + 1) % tube
+                c2 = n0 + ((j + 1) % seg) * tube + (k + 1) % tube; d = n0 + ((j + 1) % seg) * tube + k
+                lash_faces.append((a, b, c2, d))
+        me = bpy.data.meshes.new(f"lid_{side}")
+        me.from_pydata([tuple(v) for v in verts], [], faces + lash_faces); me.update()
+        me.materials.append(lid_mat); me.materials.append(lash_mat)
+        for pi, poly in enumerate(me.polygons):
+            poly.material_index = 1 if pi >= len(faces) else 0
+            poly.use_smooth = True
+        lid = bpy.data.objects.new(f"lidmesh_{side}", me); bpy.context.scene.collection.objects.link(lid)   # (the app turns its bone, lid_{side})
+        # the brow: an arched, tapered tube above the eye, thicker at the inner end
+        inner = -1.0 if (side == "L") == (h.x > 0) else 1.0          # which end of h is nearer the nose
+        bh = c.get("brow_height", 1.3)
+        mid = on_skin(C + u * (r * bh), g)                           # how far forward the skin is there
+        depth = (mid - C).dot(g)
+        pts, n = [], 14
+        for i in range(n + 1):
+            s_ = -1 + 2 * i / n
+            # a gentle arch across the brow (not hugging the eye), its ends curving back into the face a little
+            thick = r * (0.17 if s_ * inner > 0 else 0.1) * (1 - 0.45 * abs(s_)) + r * 0.035
+            p_ = C + h * (s_ * r * 1.05) + u * (r * bh + r * 0.16 * (1 - s_ * s_)) + g * (depth - r * 0.25 * s_ * s_ + thick * 0.5)
+            pts.append((p_, thick))
+        bc = C + u * (r * bh)
+        bverts, bfaces, ring = [], [], 8
+        for i, (p, thick) in enumerate(pts):
+            t = (pts[min(i + 1, n)][0] - pts[max(i - 1, 0)][0]).normalized()
+            a1 = g.cross(t).normalized(); a2 = t.cross(a1).normalized()
+            for k in range(ring):
+                ang = 2 * math.pi * k / ring
+                bverts.append(p + (a1 * math.cos(ang) * 0.6 + a2 * math.sin(ang)) * thick)
+        for i in range(n):
+            for k in range(ring):
+                a = i * ring + k; b = i * ring + (k + 1) % ring
+                bfaces.append((a, b, b + ring, a + ring))
+        bfaces.append(tuple(range(ring))[::-1]); bfaces.append(tuple(n * ring + k for k in range(ring)))
+        bm = bpy.data.meshes.new(f"brow_{side}")
+        bm.from_pydata([tuple(v) for v in bverts], [], bfaces); bm.update()
+        bm.materials.append(brow_mat)
+        for poly in bm.polygons: poly.use_smooth = True
+        brow = bpy.data.objects.new(f"browmesh_{side}", bm); bpy.context.scene.collection.objects.link(brow)
+        for obj, bone in ((lid, f"lid_{side}"), (brow, f"brow_{side}")):
+            mw = obj.matrix_world.copy()
+            obj.parent = arm; obj.parent_type = 'BONE'; obj.parent_bone = bone
+            obj.matrix_world = mw
+            out.append(obj)
+        # what the app needs: which way the lid bone turns to close, and how far
+        bpy.context.view_layer.update()
+        pb = arm.pose.bones[f"lid_{side}"]
+        pb.rotation_mode = 'XYZ'
+        def front_cover(deg):
+            pb.rotation_euler = (0, math.radians(deg), 0); bpy.context.view_layer.update()
+            w = arm.matrix_world @ pb.matrix @ arm.data.bones[f"lid_{side}"].matrix_local.inverted() @ (C + cdir * R)
+            mid = (w - C).normalized()
+            return math.degrees(math.asin(max(-1.0, min(1.0, mid.dot(u)))))           # how high the cap's middle points
+        up0, up10 = front_cover(0), front_cover(10)
+        sign = 1 if up10 < up0 else -1                         # +sign turns it down (closing)
+        pb.rotation_euler = (0, 0, 0)
+        pbb = arm.pose.bones[f"brow_{side}"]; pbb.rotation_mode = 'XYZ'
+        def inner_z(deg):
+            pbb.rotation_euler = (0, math.radians(deg), 0); bpy.context.view_layer.update()
+            m = arm.matrix_world @ pbb.matrix @ arm.data.bones[f"brow_{side}"].matrix_local.inverted()
+            return (m @ (bc + h * (inner * r * 1.05))).z
+        tilt = 1 if inner_z(10) < inner_z(0) else -1           # +tilt lowers the inner end (cross)
+        pbb.rotation_euler = (0, 0, 0)
+        bpy.context.view_layer.update()
+        print(f"FACE {who} {side} lid_close_sign {sign} closed_deg {rest + 102} brow_cross_sign {tilt} r {r}")
     bpy.ops.object.select_all(action='DESELECT')
     return out
 
@@ -416,7 +598,8 @@ def build(src, out, who):
     bpy.ops.object.select_all(action='DESELECT')
     mesh.select_set(True); arm.select_set(True)
     gloves = make_gloves(arm, leg_len)          # boxing gloves on the front hooves (the app shows them in a fight)
-    for o in [mesh, arm] + gloves:
+    face = make_face(arm, who)                  # eyelids and eyebrows (the app blinks and emotes with them)
+    for o in [mesh, arm] + gloves + face:
         o.select_set(True)
     if TEXTURE:                                 # the full-detail texture from the original model (same UV layout)
         full = bpy.data.images.load(TEXTURE)

@@ -1531,6 +1531,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         squash *= exp(-9f * dt)
         footsteps(dt)
         stepTricks(now, dt)
+        stepFace(now, dt)
 
         prevAir = secondsInAir
         if (onGround) { airSince = 0L; flung = false } else if (airSince == 0L) {
@@ -1826,6 +1827,57 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         }
     }
 
+    // ---- the face (3D): eyelids that blink and brows that emote
+
+    /** How open the eyes are: 0 shut, 1 as they rest, past 1 wide (up to 1.3, startled). Blinks included. */
+    var eyeOpen = 1f; private set
+    /** Brows: [browTilt] +1 cross (inner ends down) .. -1 worried / sad (inner ends up); raise -1 low .. +1 high. */
+    var browTilt = 0f; private set
+    var browRaiseL = 0f; private set
+    var browRaiseR = 0f; private set
+    private var eyeLevel = 1f
+    private var nextBlink = 0L; private var blinkAt = -10_000L; private var doubleBlink = false
+
+    /** What the mood does to the face, eased, with a blink every few seconds (now and then two in a row). */
+    private fun stepFace(now: Long, dt: Float) {
+        val t = (now - moodStart) / 1000f
+        var open = 1f; var tilt = 0f; var rl = 0f; var rr = 0f
+        when (mood) {
+            Mood.SLEEP -> { open = 0f; rl = -0.3f; rr = -0.3f }
+            Mood.YAWN -> { open = 0.2f; rl = 0.3f; rr = 0.3f; tilt = -0.3f }
+            Mood.STARTLED, Mood.FART -> { open = 1.3f; rl = 1f; rr = 1f; tilt = -0.4f }
+            Mood.LAUGH -> { open = 0.3f; rl = 0.6f; rr = 0.6f }
+            Mood.HAPPY, Mood.CHEER, Mood.ENJOY, Mood.DANCE, Mood.FROLIC -> { open = 0.7f; rl = 0.45f; rr = 0.45f }
+            Mood.SULK -> { open = 0.55f; tilt = 1f; rl = -0.5f; rr = -0.5f }
+            Mood.SAD -> { open = 0.6f; tilt = -1f; rl = 0.2f; rr = 0.2f }
+            Mood.DIZZY -> { open = 0.55f + 0.25f * sin(t * 7f); rl = sin(t * 5f); rr = -sin(t * 5f) }
+            Mood.CHARGE, Mood.BOXING, Mood.PUNCH -> { open = 0.8f; tilt = 1f; rl = -0.6f; rr = -0.6f }
+            Mood.LOOK, Mood.SNIFF -> { rl = 0.9f; rr = -0.1f; tilt = -0.2f }               // one brow up: curious
+            Mood.EAT, Mood.PREEN -> { open = 0.55f; rl = 0.25f; rr = 0.25f }
+            Mood.SCRATCH -> { open = 0.35f; rl = 0.4f; rr = 0.4f; tilt = -0.3f }            // aaah, that's the spot
+            Mood.SPIT -> { open = 0.65f; tilt = 0.6f; rl = -0.2f; rr = -0.2f }
+            Mood.SNEEZE -> { open = if (t < 0.5f) 0.4f + 0.6f * t else 0f; rl = 0.5f; rr = 0.5f }
+            Mood.SCOOT -> { open = 0.75f; rl = 0.3f; rr = 0.3f }
+            else -> {}
+        }
+        if (grabbed) { open = 1.2f; tilt = -0.7f; rl = 0.8f; rr = 0.8f }                     // "put me down?"
+        else if (bracing || (flung && !onGround)) { open = 1.3f; tilt = -0.5f; rl = 1f; rr = 1f }   // whoa!
+        // a blink every 2 to 6 seconds (not while the eyes are shut anyway), sometimes a double
+        if (now >= nextBlink) {
+            if (open > 0.25f) { blinkAt = now; doubleBlink = Math.random() < 0.2 }
+            nextBlink = now + 2000 + (Math.random() * 4000).toLong()
+        }
+        fun shut(ms: Long) = when { ms < 0 -> 0f; ms < 70 -> ms / 70f; ms < 170 -> 1f - (ms - 70) / 100f; else -> 0f }
+        val blink = maxOf(shut(now - blinkAt), if (doubleBlink) shut(now - blinkAt - 240) else 0f)
+        val k = min(1f, 10f * dt)
+        eyeLevel += (open - eyeLevel) * k
+        eyeOpen = eyeLevel * (1f - blink)
+        browTilt += (tilt - browTilt) * min(1f, 8f * dt)
+        browRaiseL += (rl - browRaiseL) * min(1f, 8f * dt)
+        browRaiseR += (rr - browRaiseR) * min(1f, 8f * dt)
+    }
+    internal val blinking get() = SystemClock.uptimeMillis() - blinkAt < 420
+
     /** Dancing: a little music-box tune (once, if they both start dancing together). */
     private fun danceTune() {
         val now = SystemClock.uptimeMillis()
@@ -1847,6 +1899,8 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
     internal val punchesTaken get() = hitsTaken
     /** Tests: a little shove sideways (px/s). */
     internal fun nudgeForTest(dvx: Float) { vx += dvx }
+    internal fun sleepForTest() = setMood(Mood.SLEEP, Long.MAX_VALUE / 4)
+    internal fun chargeForTest() = charge(1f)
     /** Tests: off, the pet does only what it's told (no wandering off in the middle of a measurement). */
     internal var thinking = true
     /** Tests: picked up / standing on the floor. */

@@ -61,6 +61,10 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         private val ONCE = setOf("startled", "hop", "sneeze", "spit", "jab", "hook")
         /** How far the jaw swings up from the sculpted (wide open) mouth to close it, per pet (degrees). */
         private val CLOSE = mapOf(BUDDY_STIFFLES to 38f, BUDDY_LARRY to 22f)
+        /** How far each pet's upper lids turn from where they rest to shut (degrees, measured by the rig script). */
+        private val LID_CLOSED = mapOf(BUDDY_STIFFLES to 164f, BUDDY_LARRY to 124f)
+        private const val BROW_TILT = 22f                       // degrees, at browTilt 1
+        private const val BROW_RAISE = 0.035f                   // model units, at raise 1
         /** How open the mouth is in each clip (0 closed .. 1 as sculpted); anything else rests closed. */
         private val OPEN = mapOf(
             "laugh" to 1.2f, "startled" to 1.25f, "yawn" to 1.3f, "sneeze" to 1.15f, "spit" to 1f, "brace" to 1.1f, "held" to 1f,
@@ -115,12 +119,16 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         val legDir = FloatArray(12)
     }
 
+    /** lid_L, lid_R, brow_L, brow_R and their rest transforms (local, 16 floats each). */
+    private class Face(val entities: IntArray, val rest: FloatArray)
+
     private class Model(val asset: FilamentAsset, val animator: Animator, val clips: Map<String, Int>, val jiggles: List<Jiggle>,
                         val jaw: Int, val centre: FloatArray, val half: FloatArray, val soft: Soft) {
         var lastTurn = 0f
         var ax = 0f; var ay = 0f                     // the body's acceleration, smoothed (raw is spiky frame to frame)
         var open = 0f                                // how open the mouth is (eased)
         var gloves = IntArray(0); var glovesOn = true
+        var face: Face? = null                        // eyelids and brows (models from 2.3.1 on)
         var lastMouth = 0f
         var inScene = false
         var clip = -1; var time = 0f
@@ -224,6 +232,18 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
                 .flatMap { ent -> listOf(ent) + engine.transformManager.getChildren(engine.transformManager.getInstance(ent), null).toList() }
                 .filter { engine.renderableManager.hasComponent(it) }.toIntArray()
             showGloves(m, null)
+            val faceParts = intArrayOf(e("lid_L"), e("lid_R"), e("brow_L"), e("brow_R"))
+            if (faceParts.any { it != 0 }) {
+                val rest = FloatArray(64)
+                val tm = engine.transformManager
+                val t = FloatArray(16)
+                for (k in 0 until 4) {
+                    val inst = if (faceParts[k] != 0) tm.getInstance(faceParts[k]) else 0
+                    if (inst != 0) tm.getTransform(inst, t) else Matrix.setIdentityM(t, 0)
+                    System.arraycopy(t, 0, rest, k * 16, 16)                        // where each rests (the app turns from there)
+                }
+                m.face = Face(faceParts, rest)
+            }
             models[who] = m
         }
     }.onFailure { Log.w(TAG, "couldn't load pet $who: $it") }.getOrNull()
@@ -315,6 +335,7 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         }
         showGloves(md, pet)
         talk(md, pet, dt)                                           // the jaw first: the tongue swings from where it ends up
+        face(md, pet)
         soften(md, pet, dt)                                         // then the spine and floppy legs: the bell and mug hang from there
         swing(md, pet, dt)
         md.animator.updateBoneMatrices()
@@ -329,6 +350,26 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         val md = models[pet.who] ?: return 1f
         val pxPerUnit = pet.heightPx * 1.15f / (md.half[1] * 2f)
         return (abs(pet.vxPx) / pxPerUnit / ground).coerceIn(0.4f, 3f)
+    }
+
+    /** The eyelids blink and the brows emote: each turned from its rest pose by what the pet's face wants. */
+    private fun face(md: Model, pet: BuddyView) {
+        val f = md.face ?: return
+        val tm = engine.transformManager
+        val o = pet.eyeOpen
+        val lid = if (o <= 1f) (LID_CLOSED[pet.who] ?: 140f) * (1f - o) else -50f * (o - 1f)   // past 1: wider than rest
+        for (k in 0 until 4) {
+            val e = f.entities[k]; if (e == 0) continue
+            val inst = tm.getInstance(e); if (inst == 0) continue
+            System.arraycopy(f.rest, k * 16, tmp, 0, 16)
+            if (k < 2) Matrix.rotateM(tmp, 0, lid, 0f, 1f, 0f)                         // lid_L, lid_R: about their left-right axis
+            else {                                                                    // brow_L, brow_R: raise along up, tilt in the face
+                val left = k == 2
+                Matrix.translateM(tmp, 0, 0f, 0f, BROW_RAISE * (if (left) pet.browRaiseL else pet.browRaiseR))
+                Matrix.rotateM(tmp, 0, BROW_TILT * pet.browTilt * (if (left) 1f else -1f), 0f, 1f, 0f)
+            }
+            tm.setTransform(inst, tmp)
+        }
     }
 
     /** The boxing gloves (in the model, on the front hooves) show only during a boxing match. */
