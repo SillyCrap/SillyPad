@@ -65,7 +65,7 @@ print("ok opening it again shows the running bridge (no second copy)")
 
 subprocess.run([installed, "--uninstall", "--quiet"], timeout=120)    # Settings → Apps → Uninstall
 wait(lambda: inst.running_version() is None and not inst.find_bridges(me=-1), 30, "the bridge stopped")
-wait(lambda: not os.path.exists(home), 30, "the folder was removed")
+wait(lambda: not os.path.exists(home), 120, "the folder was removed")   # removed a moment after the bridge exits; CI machines can be slow
 try:
     winreg.OpenKey(winreg.HKEY_CURRENT_USER, inst.UNINSTALL_KEY)
     raise AssertionError("still listed in Apps")

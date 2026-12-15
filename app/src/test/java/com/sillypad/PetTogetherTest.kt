@@ -68,6 +68,7 @@ class PetTogetherTest {
 
     @Test fun chasingTheirTailSpinsThemRound() {
         setUp(); run(2f)
+        goat.thinking = false; llama.thinking = false                  // nobody wanders in (or pounces) mid-spin
         var tries = 0
         while (!(goat.standing && goat.anim3d == "idle") && tries++ < 600) run(1f / 60f)   // between hops
         goat.perform(BuddyAct.TAIL_CHASE)
