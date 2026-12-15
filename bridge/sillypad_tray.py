@@ -242,9 +242,14 @@ def player_order_entries(players, max_players=4):
 class TrayApp:
     """The taskbar icon and its menu. `bridge` is a sillypad_bridge.Bridge."""
 
-    def __init__(self, bridge, settings, helpers):
+    def __init__(self, bridge, settings, helpers, welcome=False):
         import pystray
         self.pystray = pystray
+        self.welcome = welcome
+        self.panel = None                  # sillypad_panel.Panel once running
+        self.pending = None                # name of a phone waiting for an answer in the panel
+        self._answer = None
+        self._answered = threading.Event()
         self.bridge, self.settings, self.h = bridge, settings, helpers
         self.rules = RuleEngine(settings)
         self.watcher = ForegroundWatcher(self.on_foreground)
@@ -260,6 +265,7 @@ class TrayApp:
             return P.MenuItem(PAD_TYPES[key], lambda: self.set_default_pad(key),
                               checked=lambda item: self.settings["pad_type"] == key, radio=True)
         return P.Menu(
+            P.MenuItem("Open SillyPad Bridge", lambda: self.panel and self.panel.toggle(), default=True),   # left click
             P.MenuItem(lambda item: self.status_text(), None, enabled=False),
             P.Menu.SEPARATOR,
             P.MenuItem("Player order", P.Menu(lambda: self.player_order_items())),
@@ -274,6 +280,7 @@ class TrayApp:
             P.MenuItem("Start with Windows", self.toggle_startup, checked=lambda item: self.h["startup_entry"]() is not None),
             P.Menu.SEPARATOR,
             P.MenuItem("Open log", lambda: os.startfile(self.h["log_path"]())),
+            P.MenuItem("Uninstall SillyPad Bridge…", self.uninstall),
             P.MenuItem("Quit SillyPad Bridge", self.quit),
         )
 
@@ -328,6 +335,33 @@ class TrayApp:
     def toggle_startup(self):
         self.h["set_startup"](self.h["startup_entry"]() is None)
 
+    def uninstall(self):
+        import ctypes
+        if ctypes.windll.user32.MessageBoxW(None, "Remove SillyPad Bridge from this PC?\n\nIt stops, won't start with Windows any more, "
+                                            "and its folder and Start menu entry are deleted.", "SillyPad Bridge", 0x4 | 0x30 | 0x40000) != 6:
+            return
+        import subprocess
+        subprocess.Popen([sys.executable, "--uninstall"] if getattr(sys, "frozen", False) else [sys.executable, sys.argv[0], "--uninstall"],
+                         close_fds=True, creationflags=0x00000008)
+        self.quit()
+
+    # --- a new phone: asked in the panel (Allow / Not now) ---
+    def ask_approval(self, phone_id, phone_name, timeout=120):
+        """Called from the network thread. Shows the question in the panel and waits for the answer."""
+        if self.panel is None:
+            return self.h["approve_fallback"](phone_id, phone_name)
+        self._answered.clear(); self._answer = False
+        self.pending = phone_name
+        self.notify(f"\"{phone_name}\" wants to connect: click the SillyPad icon to allow it.")
+        self.panel.show()
+        self._answered.wait(timeout)
+        self.pending = None
+        return bool(self._answer)
+
+    def answer(self, ok):
+        self._answer = ok
+        self._answered.set()
+
     def quit(self):
         self.icon.stop()
         os._exit(0)
@@ -376,14 +410,17 @@ class TrayApp:
         except Exception:
             pass
 
-    # --- small windows (tkinter, run on their own thread) ---
+    # --- small windows: on the panel's Tk thread when it's running, else their own ---
     def open_window(self, builder):
-        threading.Thread(target=builder, daemon=True).start()
+        if self.panel is not None and self.panel.root is not None:
+            self.panel.call(builder, self.panel.root)
+        else:
+            threading.Thread(target=builder, daemon=True).start()
 
-    def rules_window(self):
+    def rules_window(self, parent=None):
         import tkinter as tk
         from tkinter import ttk
-        win = tk.Tk()
+        win = tk.Toplevel(parent) if parent is not None else tk.Tk()
         win.title("SillyPad Bridge: game rules")
         win.attributes("-topmost", True)
         tk.Label(win, text="When a program is in front, the controller type and phone layout switch automatically.\n"
@@ -440,12 +477,13 @@ class TrayApp:
         tk.Button(btns, text="Add / update rule", command=add).pack(side="left")
         tk.Button(btns, text="Remove selected", command=remove).pack(side="left", padx=6)
         tk.Button(btns, text="Close", command=win.destroy).pack(side="right")
-        win.mainloop()
+        if parent is None:
+            win.mainloop()
 
-    def phones_window(self):
+    def phones_window(self, parent=None):
         import tkinter as tk
         trust = self.bridge.trust
-        win = tk.Tk()
+        win = tk.Toplevel(parent) if parent is not None else tk.Tk()
         win.title("SillyPad Bridge: approved phones")
         win.attributes("-topmost", True)
         tk.Label(win, text="These phones may control this PC. Remove one to make it ask again.").pack(padx=12, pady=(12, 6))
@@ -471,11 +509,94 @@ class TrayApp:
         btns = tk.Frame(win); btns.pack(padx=12, pady=12, fill="x")
         tk.Button(btns, text="Remove selected", command=forget).pack(side="left")
         tk.Button(btns, text="Close", command=win.destroy).pack(side="right")
-        win.mainloop()
+        if parent is None:
+            win.mainloop()
 
     # --- run ---
+    def start_panel(self):
+        try:
+            import sillypad_panel
+            self.panel = sillypad_panel.Panel(PanelModel(self)).start()
+            if self.panel.root is None:
+                self.panel = None
+        except Exception as e:  # noqa: BLE001 - the menu still works without it
+            self.h["log"](f"Panel unavailable ({e!r}); the right-click menu still works.")
+            self.panel = None
+
     def run(self):
+        import sillypad_install as inst
+        import sillypad_net as net
+        self.start_panel()
+        try:
+            inst.ControlServer(net.VERSION, on_show=lambda: self.panel and self.panel.show(), on_quit=self.quit).start()
+        except OSError as e:
+            self.h["log"](f"Control port busy ({e}); a second launch can't find this bridge.")
+        if self.welcome and self.panel:
+            self.panel.show()
+            self.notify("SillyPad Bridge is installed. It starts with Windows; click its icon any time.")
         self.watcher.start()
         threading.Thread(target=self.refresh_loop, daemon=True).start()
         threading.Thread(target=self.update_loop, daemon=True).start()
         self.icon.run()
+
+
+class PanelModel:
+    """What the panel shows and changes, from the tray app (see sillypad_panel.Panel)."""
+
+    def __init__(self, app):
+        import sillypad_net as net
+        self.app = app
+        self.version = net.VERSION
+
+    def status(self):
+        return self.app.bridge.status()
+
+    def players(self):
+        server = self.app.bridge.server
+        return server.players() if server is not None else []
+
+    def swap(self, a, b):
+        server = self.app.bridge.server
+        if server is not None:
+            server.swap_players(a, b)
+
+    def approving(self):
+        return self.app.pending
+
+    def answer(self, ok):
+        self.app.answer(ok)
+
+    def update(self):
+        return self.app.update
+
+    def get(self, key):
+        if key == "startup":
+            return self.app.h["startup_entry"]() is not None
+        return self.app.settings[key]
+
+    def set(self, key, value):
+        a = self.app
+        if key == "pad_type":
+            a.set_default_pad(value)
+        elif key == "rumble":
+            if bool(value) != bool(a.settings["rumble"]):
+                a.toggle_rumble()
+        elif key == "update_check":
+            a.settings.set("update_check", bool(value))
+        elif key == "startup":
+            a.h["set_startup"](bool(value))
+
+    def open_rules(self, root):
+        self.app.rules_window(root)
+
+    def open_phones(self, root):
+        self.app.phones_window(root)
+
+    def open_log(self):
+        os.startfile(self.app.h["log_path"]())
+
+    def open_update(self):
+        self.app.open_update()
+
+    def quit(self):
+        self.app.quit()

@@ -42,6 +42,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sillypad_net as net  # noqa: E402  (shared Wi-Fi protocol)
+import sillypad_install as inst  # noqa: E402  (install, update, one copy at a time, uninstall)
 import sillypad_screen as screen  # noqa: E402  (second screen)
 
 VENDOR_PAGE, VENDOR_USAGE = 0xFF00, 0x0001     # SillyPad's rumble collection
@@ -184,16 +185,53 @@ def remove_legacy_bridge():
 
 
 def install_self():
-    """Copy this exe into the app folder and register it to start with Windows."""
+    """Put this exe in the app folder (replacing any older one, even a running one), start it with Windows,
+    give it a Start menu entry and an Uninstall in Settings → Apps. Returns the installed path, or None
+    when the old file couldn't be replaced (then the user is told, rather than left with the old one)."""
     remove_legacy_bridge()
     src, dst = exe_path(), installed_path()
-    if os.path.normcase(os.path.abspath(src)) != os.path.normcase(os.path.abspath(dst)):
-        try:
-            shutil.copy2(src, dst)
-        except PermissionError:
-            pass   # the installed copy is running right now; it's already there
+    if not inst.replace_file(src, dst, log=log):
+        return None
     set_startup(True)
+    register_extras(dst)
     return dst
+
+
+def register_extras(exe):
+    """Start menu entry + Settings → Apps entry, kept up to date with the running version."""
+    if sys.platform != "win32" or not getattr(sys, "frozen", False):
+        return
+    try:
+        inst.register_uninstall(exe, net.VERSION, app_dir())
+    except OSError as e:
+        log(f"Couldn't add the Apps list entry: {e}")
+    try:
+        if not os.path.exists(inst.start_menu_shortcut()):
+            inst.make_shortcut(exe)
+    except Exception as e:  # noqa: BLE001
+        log(f"Couldn't add the Start menu entry: {e}")
+
+
+def uninstall(quiet=False):
+    """Everything goes: the running bridge, startup, the Start menu entry, the Apps entry, the folder."""
+    if sys.platform == "win32":
+        inst.stop_bridges(log=log)
+        for name in (APP_NAME, LEGACY_NAME):
+            try:
+                set_startup(False, run_name=name)
+            except OSError:
+                pass
+        inst.unregister_uninstall()
+        try:
+            os.remove(inst.start_menu_shortcut())
+        except OSError:
+            pass
+    folder = app_dir()
+    if not quiet:
+        message("SillyPad Bridge has been removed from this PC.\n\n"
+                "Your phone keeps the SillyPad app; reinstall the bridge any time from the SillyPad releases page.")
+    if sys.platform == "win32":
+        inst.remove_folder_after_exit(folder)
 
 
 _mutex = None
@@ -217,9 +255,10 @@ def already_running(hold=True):
 
 
 def stop_other_copies():
+    """Every other bridge (any name, any version, even a Python one), waited for until it's gone."""
     if sys.platform == "win32":
-        subprocess.run(["taskkill", "/F", "/IM", APP_NAME + ".exe", "/FI", f"PID ne {os.getpid()}"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        return inst.stop_bridges(log=log)
+    return True
 
 
 # ---------------------------------------------------------------------------------- device discovery
@@ -639,7 +678,7 @@ def _keep_running(bridge):
             time.sleep(3)
 
 
-def run_bridge(rumble):
+def run_bridge(rumble, welcome=False):
     try:
         import hid  # pip package "hidapi": Bluetooth mode
     except Exception as e:
@@ -659,15 +698,22 @@ def run_bridge(rumble):
             settings = tray.Settings(os.path.join(app_dir(), "settings.json"))
             b = Bridge(hid, vg, rumble=settings["rumble"] and rumble, inject=inject)
             b.pad_type = settings["pad_type"]
-            b.start_wifi(approve_phone)
+            ask = {"fn": approve_phone}                  # the panel asks once it's up; a pop-up until then
+            b.start_wifi(lambda pid, name: ask["fn"](pid, name))
             threading.Thread(target=_keep_running, args=(b,), daemon=True).start()
             helpers = dict(log=log, log_path=lambda: os.path.join(app_dir(), "bridge.log"),
-                           startup_entry=startup_entry, set_startup=set_startup)
-            tray.TrayApp(b, settings, helpers).run()
+                           startup_entry=startup_entry, set_startup=set_startup, approve_fallback=approve_phone)
+            app = tray.TrayApp(b, settings, helpers, welcome=welcome)
+            ask["fn"] = app.ask_approval
+            app.run()
             return
         except ImportError as e:
             log(f"Taskbar icon unavailable ({e}); running without it.")
 
+    try:                                             # a later launch can still find (and replace) this one
+        inst.ControlServer(net.VERSION, on_show=lambda: None, on_quit=lambda: os._exit(0)).start()
+    except OSError:
+        pass
     while True:   # never give up: any unexpected error just restarts the loop
         try:
             b = Bridge(hid, vg, rumble=rumble, inject=inject)
@@ -689,6 +735,8 @@ def main():
     ap.add_argument("--console", action="store_true", help="show live output in a console window")
     ap.add_argument("--uninstall", action="store_true", help="remove from Windows startup and stop it")
     ap.add_argument("--background", action="store_true", help=argparse.SUPPRESS)   # used by the startup entry
+    ap.add_argument("--welcome", action="store_true", help=argparse.SUPPRESS)      # just installed: open the panel
+    ap.add_argument("--quiet", action="store_true", help=argparse.SUPPRESS)        # uninstall without a message
     args = ap.parse_args()
     _console = args.console
     if args.console and sys.platform == "win32" and getattr(sys, "frozen", False):
@@ -704,37 +752,46 @@ def main():
         return
 
     if args.uninstall:
-        if sys.platform == "win32":
-            set_startup(False)
-        stop_other_copies()
-        message("SillyPad Bridge was removed from startup and stopped.\n"
-                f"You can delete the folder {app_dir()} if you like.")
+        uninstall(quiet=args.quiet)
         return
 
     if sys.platform == "win32" and not args.console:
-        first_run = startup_entry() is None
         running_installed = os.path.normcase(exe_path()) == os.path.normcase(installed_path())
-        if first_run or not running_installed:
-            # Double-clicked a downloaded copy: install (or update) it, start the installed copy, leave.
-            stop_other_copies()                 # an older running copy would lock the file
-            time.sleep(0.5)
+        if not running_installed:
+            # A downloaded copy: install (or update) it over whatever is there, start the installed copy, leave.
+            if not stop_other_copies():
+                message("An older SillyPad Bridge is still running and won't stop.\n\n"
+                        "Restart your PC, then run this SillyPadBridge.exe again.", error=True)
+                return
             dst = install_self()
-            subprocess.Popen(startup_command(dst), shell=False, close_fds=True,
+            if dst is None:
+                message("SillyPad Bridge couldn't replace the old copy in\n" + app_dir() + "\n\n"
+                        "Restart your PC, then run this SillyPadBridge.exe again.", error=True)
+                return
+            subprocess.Popen(startup_command(dst) + " --welcome", shell=False, close_fds=True,
                              creationflags=0x00000008 | 0x00000200)   # detached, own process group
-            message("SillyPad Bridge is installed and running in the background.\n\n"
-                    "It now starts automatically whenever you sign in to Windows; there's nothing else to do.\n"
-                    "Connect SillyPad to this PC and games will see an Xbox controller.\n\n"
-                    "To remove it later: run SillyPadBridge.exe --uninstall")
             return
 
+    # The installed copy. Is a bridge running already? Same version: show its panel. Older: take over.
+    other = inst.running_version()
+    if other is not None or already_running(hold=False):
+        if inst.decide(net.VERSION, other) == "show":
+            if not args.background:
+                inst.ask_running("SHOW")
+            log(f"SillyPad Bridge {other} is already running" + ("" if args.background else ": showing its panel"))
+            return
+        log(f"Replacing a running older bridge ({other or 'before 2.3.1'}) with {net.VERSION}")
+        stop_other_copies()
+        time.sleep(0.5)
     if already_running():
-        if args.background:
-            log("Another SillyPad Bridge is already running; exiting.")
-        else:
-            message("SillyPad Bridge is already running in the background.")
+        log("Another SillyPad Bridge won't stop; exiting.")
+        if not args.background:
+            message("Another SillyPad Bridge is running and won't stop. Restart your PC and try again.", error=True)
         return
-    log("SillyPad Bridge started.")
-    run_bridge(rumble=not args.no_rumble)
+    inst.clean_old_copies(installed_path())
+    register_extras(exe_path())
+    log(f"SillyPad Bridge {net.VERSION} started.")
+    run_bridge(rumble=not args.no_rumble, welcome=args.welcome)
 
 
 if __name__ == "__main__":

@@ -526,7 +526,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         onStatus(lastStatus, lastConnected)
         refreshPadLabel()
         if (bridgeOutdated()) row(conn, "Update the PC's Bridge", "It's ${net.bridgeVersion.ifEmpty { "older than 1.6" }}; this app is ${net.appVersion}",
-            "Update") { showPcSetup() }
+            "Update") { showPcSetup(updating = true) }
         if (appOutdated()) row(conn, "Update SillyPad", "Your PC has a newer version (${net.bridgeVersion})", "Update") { openAppUpdate() }
         row(conn, "Set up your PC or Steam Deck", "Get SillyPad Bridge onto your computer") { showPcSetup() }
 
@@ -964,7 +964,8 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             sv?.status = when {
                 state.connectionMode != MODE_WIFI -> "The second screen works in Wi-Fi mode: menu → Change → Use Wi-Fi instead."
                 !net.connected -> "Connect to your PC to see its screen here."
-                bridgeTooOld -> "Update SillyPad Bridge on your PC to 2.0 for the second screen: menu → Set up your PC."
+                bridgeTooOld -> "Your PC is running an old SillyPad Bridge (" + net.bridgeVersion.ifEmpty { "before 1.6" } +
+                    "), which has no second screen. Update it: menu → Update the PC's Bridge."
                 else -> "Connecting…"
             }
         }
@@ -1336,7 +1337,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
 
     private var shareServer: BridgeShare.Server? = null
 
-    private fun showPcSetup() {
+    private fun showPcSetup(updating: Boolean = false) {
         val pad = dp(20)
         val status = TextView(this).apply { textSize = 13f; setPadding(0, dp(10), 0, 0) }
         val addrs = TextView(this).apply {
@@ -1352,8 +1353,14 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             })
             addView(addrs)
             addView(status)
+            if (updating) addView(TextView(context).apply {
+                text = "Updating: your PC is running an older SillyPad Bridge (" + net.bridgeVersion.ifEmpty { "before 1.6" } +
+                    "). Download the new SillyPadBridge.exe from the address above and run it: it stops the old one and replaces it. " +
+                    "From 2.3.1 on, the bridge's icon by the clock shows its version, and Settings → Apps lists it (with Uninstall)."
+                textSize = 13f; setPadding(0, dp(12), 0, 0); setTextColor(state.scheme.accent)
+            })
         }
-        val dialog = AlertDialog.Builder(this).setTitle("Set up your PC / Steam Deck")
+        val dialog = AlertDialog.Builder(this).setTitle(if (updating) "Update the PC's SillyPad Bridge" else "Set up your PC / Steam Deck")
             .setView(ScrollView(this).apply { addView(box) })
             .setNeutralButton("Send link instead") { _, _ -> shareReleaseLink() }
             .setNegativeButton("Close", null)

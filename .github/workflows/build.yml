@@ -102,10 +102,12 @@ jobs:
           python bridge/test_screen.py
           python bridge/test_screen_windows.py
           python bridge/test_laser_windows.py
+          python bridge/test_install.py
       - name: Build SillyPadBridge.exe
         run: |
           pip install -r bridge/requirements.txt pyinstaller
-          pyinstaller --onefile --noconsole --name SillyPadBridge --icon bridge/sillypad.ico --collect-all vgamepad --hidden-import pystray._win32 --hidden-import pyaudiowpatch --hidden-import mss --paths bridge bridge/sillypad_bridge.py
+          pyinstaller --onefile --noconsole --name SillyPadBridge --icon bridge/sillypad.ico --collect-all vgamepad --hidden-import pystray._win32 --hidden-import pyaudiowpatch --hidden-import mss --hidden-import PIL.ImageTk --add-data "bridge/art;art" --paths bridge bridge/sillypad_bridge.py
+          python bridge/test_windows_exe.py dist/SillyPadBridge.exe
       - name: Test and build SillyPadHandheld.exe (ROG Ally X and other Windows handhelds)
         run: |
           pip install pygame

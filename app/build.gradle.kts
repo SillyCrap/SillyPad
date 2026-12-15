@@ -30,8 +30,8 @@ android {
         applicationId = "io.github.sillycrap.sillypad"
         minSdk = 28          // BluetoothHidDevice requires Android 9+
         targetSdk = 36       // Google Play requires Android 16 (API 36) for new apps and updates
-        versionCode = 13
-        versionName = "2.3.0"
+        versionCode = 14
+        versionName = "2.3.1"
         // Phones are ARM; x86_64 is only for emulators. (Keeps the 3D engine's native code smaller.)
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
