@@ -77,8 +77,11 @@ CHARACTERS = {
             ("mug", "hips", mug_and_strap, "highest"),           # the Llama Squad mug, hanging by its strap from his side
             ("scarf", "chest", lambda co, c: red(c) & (co[:, 1] < -0.25) & (co[:, 2] < 0.02), "top"),
             ("tongue", "jaw", lambda co, c: pink(c) & (co[:, 1] < -0.55) & (co[:, 2] > 0.15) & (co[:, 2] < 0.41), "back"),
-            ("bag_L", "hips", lambda co, c: (co[:, 0] > 0.2) & (co[:, 1] > -0.05) & (co[:, 1] < 0.5) & (co[:, 2] > -0.38) & (co[:, 2] < 0.22) & ~fur(c), "top"),
-            ("bag_R", "hips", lambda co, c: (co[:, 0] < -0.2) & (co[:, 1] > -0.05) & (co[:, 1] < 0.5) & (co[:, 2] > -0.38) & (co[:, 2] < 0.22) & ~fur(c), "top"),
+        ],
+        # Solid with a body bone, never swinging: the saddlebags are strapped down to his hips (swinging, they
+        # tore away from the saddle and straps they're buckled to; skinned like the body, they stretched).
+        solid=[
+            ("hips", lambda co, c: (np.abs(co[:, 0]) > 0.2) & (co[:, 1] > -0.05) & (co[:, 1] < 0.5) & (co[:, 2] > -0.38) & (co[:, 2] < 0.22) & ~fur(c)),
         ],
     ),
 }
@@ -150,8 +153,8 @@ TEXTURE = None
 
 
 def make_gloves(arm, leg_len):
-    """Red boxing gloves with white cuffs, one on each front hoof, riding the lower front leg bones
-    ("glove_L" on FL_lower, "glove_R" on FR_lower). Hidden in the app until a boxing match."""
+    """Red boxing gloves with white cuffs, one on each front hoof, riding the front hoof bones
+    ("glove_L" on FL_hoof, "glove_R" on FR_hoof). Hidden in the app until a boxing match."""
     import mathutils
     red = bpy.data.materials.new("glove_red"); red.use_nodes = True
     bsdf = red.node_tree.nodes["Principled BSDF"]
@@ -165,7 +168,7 @@ def make_gloves(arm, leg_len):
     for b in arm.pose.bones:                    # attach them to the bones at rest, not in the last clip's pose
         b.rotation_euler = (0, 0, 0); b.location = (0, 0, 0); b.scale = (1, 1, 1)
     bpy.context.view_layer.update()
-    for side, bone in (("L", "FL_lower"), ("R", "FR_lower")):
+    for side, bone in (("L", "FL_hoof"), ("R", "FR_hoof")):
         pb = arm.pose.bones[bone]
         tip = arm.matrix_world @ pb.bone.tail_local
         r = 0.23 * leg_len
@@ -226,13 +229,18 @@ def build(src, out, who):
     if c["extra"]:
         name, h, t, parent = c["extra"]
         bone(name, h, t, parent)
-    knee_z = c["floor"] + (c["belly"] - c["floor"]) * 0.45
+    HOOF = 0.13 * (c["belly"] - c["floor"])          # ankle (fetlock) to the sole: the hoof bone
+    ankle_z0 = c["floor"] + 0.02 + HOOF
+    knee_z = ankle_z0 + (c["belly"] + 0.04 - ankle_z0) * 0.45   # thigh and shin about even (both bones can fold right up)
     for leg, foot in feet.items():
         parent = "chest" if leg[0] == "F" else "hips"
         top = (foot[0], foot[1], c["belly"] + 0.04)
         knee = (foot[0], foot[1] - 0.02, knee_z)
+        ankle = (foot[0], foot[1], c["floor"] + 0.02 + HOOF)
         bone(f"{leg}_upper", top, knee, parent)
-        bone(f"{leg}_lower", knee, (foot[0], foot[1], c["floor"] + 0.02), f"{leg}_upper", True)
+        bone(f"{leg}_lower", knee, ankle, f"{leg}_upper", True)
+        # the hoof: its own bone, so the sole can sit flat on the ground whatever angle the leg is at
+        bone(f"{leg}_hoof", ankle, (foot[0], foot[1], c["floor"] + 0.02), f"{leg}_lower", True)
     # jiggle parts: a bone from where the part hangs (its pin) towards its middle
     colours = vertex_colours(mesh)
     jiggle = []
@@ -279,7 +287,7 @@ def build(src, out, who):
 
     body = ["hips", "chest", "neck", "head", "tail"] + ([c["extra"][0]] if c["extra"] else [])
     n = len(verts)
-    names = body + [f"{l}_{p}" for l in feet for p in ("upper", "lower")]
+    names = body + [f"{l}_{p}" for l in feet for p in ("upper", "lower", "hoof")]
     D = np.stack([dist_to(nm, verts) for nm in names], axis=1)
     allowed = np.ones_like(D, dtype=bool)
     # leg vertices: below the belly, near that leg's line; they may only use their own leg (and blend into the body at the top)
@@ -306,6 +314,18 @@ def build(src, out, who):
     keep = np.zeros_like(W, dtype=bool); np.put_along_axis(keep, top, True, axis=1)
     W = np.where(keep, W, 0.0)
     W /= np.maximum(W.sum(axis=1, keepdims=True), 1e-12)
+    # the hoof itself is solid (below the fetlock it follows the hoof bone only), so it never squashes or bends
+    ankle_z = c["floor"] + 0.02 + HOOF
+    for li, l in enumerate(leg_list):
+        solid = (leg_of == li) & (verts[:, 2] < ankle_z - 0.3 * HOOF)
+        W[solid] = 0.0
+        W[solid, names.index(f"{l}_hoof")] = 1.0
+    # strapped-on things: solid with one body bone (their main pieces only, so wool of the same colour stays put)
+    for bone_name, select in c.get("solid", []):
+        sel = main_pieces(mesh, select(verts, vertex_colours(mesh)))
+        W[sel] = 0.0
+        W[sel, names.index(bone_name)] = 1.0
+        print("SOLID", bone_name, int(sel.sum()), "verts")
     if c.get("head_rigid"):
         rigid = c["head_rigid"](verts) & (leg_of < 0)
         W[rigid] = 0.0
@@ -493,7 +513,24 @@ def animate(arm, who, leg_len, floor):
     pb["root"].location.z = 0.05; settle()
     assert (fk_tail("FL_lower") - world_tail("FL_lower")).length < 1e-4, (fk_tail("FL_lower"), world_tail("FL_lower"))
     reset(); settle()
-    rest_foot = {l: world_tail(f"{l}_lower").copy() for l in legs}
+    rest_foot = {l: world_tail(f"{l}_hoof").copy() for l in legs}          # where each sole meets the ground
+    HK = {l: pb[f"{l}_hoof"].bone.length for l in legs}                    # ankle above the sole (hoof upright)
+    from mathutils import Quaternion
+    HOOF_REST = {l: (pb[f"{l}_lower"].bone.matrix_local.inverted() @ pb[f"{l}_hoof"].bone.matrix_local) for l in legs}
+
+    def flatten_hooves():
+        """Soles flat on the ground: a hoof near the floor turns back to how it stands at rest (upright, the
+        whole sole down, never rocked back onto its heel), whatever angle the leg above it is at. Lifted, it
+        hangs from the leg as it is (easing between, so a step peels off the ground and sets back down)."""
+        settle()
+        for l in legs:
+            lo, ho = pb[f"{l}_lower"], pb[f"{l}_hoof"]
+            ankle_z = world_tail(f"{l}_lower").z
+            k = max(0.0, min(1.0, 1.0 - (ankle_z - (floor + 0.02 + HK[l])) / (0.7 * HK[l])))
+            parent = (lo.matrix @ HOOF_REST[l]).to_quaternion()
+            flat = parent.inverted() @ ho.bone.matrix_local.to_quaternion()
+            ho.rotation_euler = Quaternion().slerp(flat, k * k * (3 - 2 * k)).to_euler('XYZ')
+        settle()
     # Knees: front ones fold forward-pointing (the hoof tucks back), hind hocks point backward.
     IK_MISSES = [0]
 
@@ -527,6 +564,7 @@ def animate(arm, who, leg_len, floor):
         """Put the hoof on (y, z): solve exactly in the leg's plane, then nudge the aim by whatever is left over
         (the body's sway tilts the leg's plane a little) until the hoof lands where it should."""
         PLANTED[leg] = (ty, tz)
+        tz += HK[leg]                                        # the leg reaches for the ankle; the hoof stands under it
         aim_y, aim_z = ty, tz
         for _ in range(4):
             plant_once(leg, aim_y, aim_z)
@@ -601,7 +639,7 @@ def animate(arm, who, leg_len, floor):
     R_STRIDE, R_HEIGHT, R_DUTY, R_FRAMES = (1.1 if fast else 1.0) * leg_len, 0.38 * leg_len, 0.38, (16 if fast else 20)
     def crouch_for(stride):
         """How far the body must sink so a leg can reach half a stride forward and back without going straight."""
-        L = leg_len + 0.04
+        L = leg_len + 0.04 - HK["FL"]                # hip to ankle (the hoof stands upright below)
         return L - math.sqrt(max(1e-6, L * L - (stride / 2) ** 2)) + 0.04 * leg_len
     CROUCH = crouch_for(W_STRIDE)
     R_CROUCH = crouch_for(R_STRIDE) + 0.06 * leg_len    # the back flexes in a gallop: a little more room
@@ -628,7 +666,7 @@ def animate(arm, who, leg_len, floor):
                 for l in free:
                     hip = bone_ends(f"{l}_upper")[0]
                     reach = (pb[f"{l}_upper"].bone.length + pb[f"{l}_lower"].bone.length) * 0.97
-                    dy, dz = rest_foot[l].y - hip.y, rest_foot[l].z - hip.z
+                    dy, dz = rest_foot[l].y - hip.y, rest_foot[l].z + HK[l] - hip.z
                     if dy * dy + dz * dz > reach * reach and reach > abs(dy):
                         need = max(need, -dz - math.sqrt(reach * reach - dy * dy))
                 if need > 0:
@@ -636,13 +674,14 @@ def animate(arm, who, leg_len, floor):
                     for l, (py_, pz_) in placed.items(): plant(l, py_, pz_)    # the move's own footing, put back
                 for l in free:
                     plant(l, rest_foot[l].y, rest_foot[l].z)
-                # keep the lowest hoof exactly on the floor: real ground contact
-                settle()
-                lowest = min(world_tail(f"{l}_lower").z for l in legs)
+            flatten_hooves()
+            if ground:
+                # keep the lowest sole exactly on the floor: real ground contact
+                lowest = min(world_tail(f"{l}_hoof").z for l in legs)
                 lift(floor + 0.02 - lowest)
                 settle()
                 for l in legs:
-                    w = world_tail(f"{l}_lower"); feet_z[l].append(w.z); feet_y[l].append(w.y)
+                    w = world_tail(f"{l}_hoof"); feet_z[l].append(w.z); feet_y[l].append(w.y)
             for b in pb:
                 b.keyframe_insert("rotation_euler", frame=f + 1)
                 b.keyframe_insert("location", frame=f + 1)
@@ -788,7 +827,7 @@ def animate(arm, who, leg_len, floor):
         """Sitting up, the chest rides on straight-ish front legs: lower (or raise) the body so they reach the floor."""
         shoulder = mw @ (pose_mat("FL_upper", {}) @ Vector((0, 0, 0)))
         L = pb["FL_upper"].bone.length + pb["FL_lower"].bone.length
-        lift(rest_foot["FL"].z + reach * L - shoulder.z)
+        lift(rest_foot["FL"].z + HK["FL"] + reach * L - shoulder.z)       # the ankle, with the hoof upright below it
         butt = mw @ (pose_mat("tail", {}) @ Vector((0, 0, 0)))
         return butt.z - rest_foot["BL"].z                  # how high the rump sits
 

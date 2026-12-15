@@ -63,8 +63,8 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         private val CLOSE = mapOf(BUDDY_STIFFLES to 38f, BUDDY_LARRY to 22f)
         /** How open the mouth is in each clip (0 closed .. 1 as sculpted); anything else rests closed. */
         private val OPEN = mapOf(
-            "laugh" to 1f, "startled" to 1f, "yawn" to 1f, "sneeze" to 1f, "spit" to 1f, "brace" to 1f, "held" to 0.9f,
-            "run" to 0.8f, "headbutt" to 0.7f, "air" to 0.6f, "leap" to 0.7f, "rear" to 0.7f, "tailchase" to 0.6f,
+            "laugh" to 1.2f, "startled" to 1.25f, "yawn" to 1.3f, "sneeze" to 1.15f, "spit" to 1f, "brace" to 1.1f, "held" to 1f,
+            "run" to 0.9f, "headbutt" to 0.7f, "air" to 0.6f, "leap" to 0.7f, "rear" to 0.7f, "tailchase" to 0.6f,
             "happy" to 0.5f, "dance" to 0.5f, "playbow" to 0.5f, "wave" to 0.4f, "dizzy" to 0.5f, "eat" to 0.35f,
             "scoot" to 0.4f, "crouch" to 0.2f, "shake" to 0.3f, "box" to 0.15f, "jab" to 0.6f, "hook" to 0.6f,
         )
@@ -213,8 +213,6 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
             j("tongue_2", 2.0f, 0.09f, 40f, 1.0f, hang = 0.4f, flutter = 6f, mouth = 10f),
             j("tongue_3", 1.6f, 0.07f, 50f, 1.2f, hang = 0.55f, flutter = 8f, mouth = 8f),
             j("tail", 2.4f, 0.16f, 35f, 0.9f, wag = true),
-            j("bag_L", 4.0f, 0.3f, 9f, 0.35f, bounce = true),
-            j("bag_R", 4.0f, 0.3f, 9f, 0.35f, bounce = true),
         )
         val box = asset.boundingBox
         fun e(n: String) = asset.getFirstEntityByName(n)
@@ -419,10 +417,11 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
     private fun talk(md: Model, pet: BuddyView, dt: Float) {
         if (md.jaw == 0) return
         val want = if (pet.licking) 0.6f else OPEN[pet.anim3d] ?: 0f
-        md.open += (want - md.open) * min(1f, 8f * dt)
+        md.open += (want - md.open) * min(1f, 14f * dt)
         val noise = pet.mouthOpen
-        val open = maxOf(md.open, noise)
-        val deg = -(CLOSE[pet.who] ?: 30f) * (1f - open) + 8f * noise      // + opens (measured by the rig script)
+        val open = maxOf(md.open, noise * 1.1f)
+        // past 1 the jaw drops further than it was sculpted (a big laugh, a yawn); a noise flaps it on top
+        val deg = -(CLOSE[pet.who] ?: 30f) * (1f - open) + 6f * noise      // + opens (measured by the rig script)
         if (kotlin.math.abs(deg) < 0.05f) return
         val tm = engine.transformManager
         val inst = tm.getInstance(md.jaw); if (inst == 0) return

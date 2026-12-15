@@ -37,7 +37,7 @@ class PetTravelTest {
         repeat(150) { frame() }
         val seen = HashMap<String, Int>()
         var scootAnim = false
-        repeat(40) {
+        repeat(90) {                                      // enough trips that chance can't fail it
             pet.perform(BuddyAct.WANDER)
             var style = ""
             repeat(90) { frame(); if (pet.travelling.isNotEmpty()) style = pet.travelling; if (pet.anim3d == "scoot" && style == "SCOOT") scootAnim = true }

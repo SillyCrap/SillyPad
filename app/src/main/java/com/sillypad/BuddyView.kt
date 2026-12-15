@@ -1243,7 +1243,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         return when {
             !far || power != null -> Travel.WALK
             who == BUDDY_LARRY && !hurry && r < 0.35 -> { goalUntil = max(goalUntil, now + 9000); Travel.SCOOT }
-            who != BUDDY_LARRY && goalAct != BuddyAct.PLAY_TAG && goalAct != BuddyAct.FLEE && r < 0.3 -> Travel.BOUND
+            who != BUDDY_LARRY && goalAct != BuddyAct.PLAY_TAG && goalAct != BuddyAct.FLEE && r < 0.33 -> Travel.BOUND
             else -> Travel.WALK
         }
     }
@@ -1311,7 +1311,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         if (now >= talkUntil) return 0f
         val t = (now - talkStart) / 1000f
         val fade = min(1f, (talkUntil - now) / 120f)
-        return (0.45f + 0.55f * abs(sin(t * 18f))) * fade
+        return (0.12f + 0.88f * abs(sin(t * 15f))) * fade                  // snapping open and shut, syllable by syllable
     }
 
     /** Jump away from "down". */
