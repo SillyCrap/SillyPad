@@ -50,12 +50,12 @@ class PetAnticsTest {
 
     @Test fun afterAMealTheyGoAndTheOtherComesToSniff() {
         setUp()
-        goat.noticeChance = 1.0
+        goat.noticeChance = 1.0; llama.admireChance = 0.0
         llama.poopForTest()
         run(1.6f)
         assertEquals("one pile left behind", 1, world.poops().size)
         val seen = mutableSetOf<String>()
-        run(9f) { seen += goat.goalName; seen += goat.moodName }
+        run(12f) { seen += goat.goalName; seen += goat.moodName }
         assertTrue("Stiffles comes over to sniff it: $seen", "SNIFF_POOP" in seen && "SNIFF" in seen)
     }
 

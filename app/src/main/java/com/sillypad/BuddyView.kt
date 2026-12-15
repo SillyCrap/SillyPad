@@ -708,6 +708,8 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
     internal var flyChance = 0.4
     /** How likely they go and sniff what the other one left (tests: 1). */
     internal var noticeChance = 0.75
+    /** How likely they turn round to look at their own (tests: 0). */
+    internal var admireChance = 0.3
     /** 3D: nose up a touch while flying, Superman style (degrees). */
     var flyTilt3d = 0f; private set
 
@@ -1569,7 +1571,7 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
                 ended == Mood.TAILCHASE && Math.random() < 0.45 -> { setMood(Mood.DIZZY, 1300); say(BuddySound.DIZZY) }
                 ended == Mood.POOP -> {                                       // relief; and now and then, a look at the work
                     val mine = world.poops().minByOrNull { hypot(it.x - px, it.y - py) }
-                    if (mine != null && Math.random() < 0.3) { facing = if (mine.x > px) 1f else -1f; goSniff(mine, now) }
+                    if (mine != null && Math.random() < admireChance) { facing = if (mine.x > px) 1f else -1f; goSniff(mine, now) }
                     else {                                                    // and a few steps away from it
                         setMood(Mood.HAPPY, 600); say(BuddySound.HAPPY)
                         postDelayed({ if (mood == Mood.IDLE && goalX.isNaN() && width > 0) {
