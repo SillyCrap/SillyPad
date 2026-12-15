@@ -1248,6 +1248,11 @@ class BuddyView(ctx: Context, val who: Int, private val voice: BuddyVoice?, affe
         }
     }
     internal val travelling get() = travel?.name ?: ""
+    /** Tests: how a trip of [distance] px would go (WALK, SCOOT or BOUND), drawn the way a real trip draws it. */
+    internal fun travelChoiceForTest(distance: Float, hurry: Boolean = false): String {
+        goalAct = if (hurry) BuddyAct.CHASE_BALL else BuddyAct.WANDER
+        return chooseTravel(distance, SystemClock.uptimeMillis()).name
+    }
 
     private fun arrived(now: Long) {
         val what = goalAct

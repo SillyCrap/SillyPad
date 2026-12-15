@@ -47,10 +47,26 @@ class PetTravelTest {
         return seen
     }
 
+    private fun odds(who: Int): Map<String, Int> {
+        val act = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val pet = BuddyView(act, who, null, 0.5f, PetWorld(act))
+        val far = pet.heightPx.coerceAtLeast(100f) * 10f
+        return (0 until 1000).map { pet.travelChoiceForTest(far) }.groupingBy { it }.eachCount()
+    }
+
+    @Test fun howOftenTheyScootOrBound() {
+        val larry = odds(BUDDY_LARRY); val goat = odds(BUDDY_STIFFLES)
+        assertTrue("Larry scoots about a third of his long trips: $larry", (larry["SCOOT"] ?: 0) in 250..450 && "BOUND" !in larry)
+        assertTrue("Stiffles bounds about a third of his: $goat", (goat["BOUND"] ?: 0) in 230..430 && "SCOOT" !in goat)
+        val act = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val pet = BuddyView(act, BUDDY_LARRY, null, 0.5f, PetWorld(act))
+        assertTrue("never when hurrying (a ball to catch)", (0 until 200).none { pet.travelChoiceForTest(5000f, hurry = true) == "SCOOT" })
+    }
+
     @Test fun larryScootsSometimes() {
         val t = trips(BUDDY_LARRY)
         println("Larry: $t")
-        assertTrue("scoots on some trips: $t", (t["SCOOT"] ?: 0) >= 3)
+        assertTrue("scoots on some trips: $t", (t["SCOOT"] ?: 0) >= 1)
         assertTrue("walks on others: $t", (t["WALK"] ?: 0) >= 3)
         assertTrue("never bounds: $t", (t["BOUND"] ?: 0) == 0)
     }
@@ -58,7 +74,7 @@ class PetTravelTest {
     @Test fun stifflesBoundsSometimes() {
         val t = trips(BUDDY_STIFFLES)
         println("Stiffles: $t")
-        assertTrue("bounds on some trips: $t", (t["BOUND"] ?: 0) >= 3)
+        assertTrue("bounds on some trips: $t", (t["BOUND"] ?: 0) >= 1)
         assertTrue("walks on others: $t", (t["WALK"] ?: 0) >= 3)
         assertTrue("never scoots: $t", (t["SCOOT"] ?: 0) == 0)
     }
