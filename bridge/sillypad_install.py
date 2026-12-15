@@ -375,15 +375,28 @@ def install_vigem(log=print):
     return ok
 
 
-def driver_works():
-    """Can the controller driver be reached? (Asked in a fresh process: a failed import sticks in this one.)"""
+def driver_works(wait=45.0, log=None):
+    """Can the controller driver be reached? Asked in a fresh process (a failed import sticks in this one), and
+    again for a while: a just-installed driver takes a few seconds to start."""
     code = "import vgamepad as v; v.VX360Gamepad()"
-    try:
-        exe = [sys.executable, "--check-driver"] if getattr(sys, "frozen", False) else [sys.executable, "-c", code]
-        r = subprocess.run(exe, capture_output=True, timeout=60, creationflags=NO_WINDOW if sys.platform == "win32" else 0)
-        return r.returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        return False
+    exe = [sys.executable, "--check-driver"] if getattr(sys, "frozen", False) else [sys.executable, "-c", code]
+    end = time.time() + wait
+    last = ""
+    while True:
+        try:
+            r = subprocess.run(exe, capture_output=True, text=True, timeout=60,
+                               creationflags=NO_WINDOW if sys.platform == "win32" else 0)
+            if r.returncode == 0:
+                return True
+            last = (r.stderr or r.stdout).strip().splitlines()[-1:] or [""]
+            last = last[0]
+        except (OSError, subprocess.SubprocessError) as e:
+            last = repr(e)
+        if time.time() >= end:
+            if log:
+                log(f"The controller driver isn't answering yet: {last[:200]}")
+            return False
+        time.sleep(3)
 
 
 def relaunch_later(command, seconds=3):

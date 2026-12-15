@@ -391,7 +391,7 @@ class TrayApp:
         def work():
             import sillypad_install as inst
             self.driver_state = "installing"
-            ok = inst.install_vigem(log=self.h["log"]) and inst.driver_works()
+            ok = inst.install_vigem(log=self.h["log"]) and inst.driver_works(log=self.h["log"])
             if not ok:
                 self.driver_state = "failed"
                 return
