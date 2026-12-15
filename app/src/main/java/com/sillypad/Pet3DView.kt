@@ -77,6 +77,9 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         )
         /** Played by where the pet is in its jump (take-off, top, landing), not by the clock. */
         private val BY_JUMP = setOf("air", "leap")
+        /** How long (s) to blend into or out of a clip that's a big change of pose (the rest take 0.22 s). */
+        private val SLOW_BLEND = mapOf("sit" to 0.75f, "sleep" to 0.9f, "playbow" to 0.45f, "scoot" to 0.5f,
+            "groom" to 0.45f, "eat" to 0.4f, "box" to 0.35f, "rear" to 0.4f, "scratch" to 0.4f)
         /** Clips with a way in: played once, then they loop from this far through (rear: up, then paddling). */
         private val HOLD_FROM = mapOf("rear" to 0.5f)
         /** How fast a planted hoof moves back in each gait (model units/s, measured by store/rig_pets.py):
@@ -137,7 +140,8 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         var lastMouth = 0f
         var inScene = false
         var clip = -1; var time = 0f
-        var prevClip = -1; var prevTime = 0f; var fade = 1f
+        var prevClip = -1; var prevTime = 0f; var fade = 1f; var fadeTime = 0.22f
+        var clipName = ""
     }
 
     private val engine = Engine.create()
@@ -316,6 +320,9 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         if (want != md.clip) {
             md.prevClip = md.clip; md.prevTime = md.time
             md.clip = want; md.time = 0f; md.fade = if (md.prevClip < 0) 1f else 0f
+            // big changes of pose (sitting down, lying down, getting back up) blend slowly; quick moves stay snappy
+            md.fadeTime = maxOf(SLOW_BLEND[pet.anim3d] ?: 0.22f, SLOW_BLEND[md.clipName] ?: 0.22f)
+            md.clipName = pet.anim3d
         }
         val dur = md.animator.getAnimationDuration(md.clip).coerceAtLeast(0.01f)
         val once = pet.anim3d in ONCE
@@ -333,11 +340,12 @@ class Pet3DView(ctx: Context, private val world: PetWorld, private val onHealthy
         }
         md.animator.applyAnimation(md.clip, t)
         if (md.fade < 1f && md.prevClip >= 0) {
-            md.fade = min(1f, md.fade + dt / 0.22f)
+            md.fade = min(1f, md.fade + dt / md.fadeTime)
             md.prevTime += dt
             val pd = md.animator.getAnimationDuration(md.prevClip).coerceAtLeast(0.01f)
             md.prevTime %= pd
-            md.animator.applyCrossFade(md.prevClip, md.prevTime, 1f - md.fade)
+            val e = md.fade * md.fade * (3f - 2f * md.fade)                     // eased: settles in, no sudden start or stop
+            md.animator.applyCrossFade(md.prevClip, md.prevTime, 1f - e)
         }
         showGloves(md, pet)
         talk(md, pet, dt)                                           // the jaw first: the tongue swings from where it ends up

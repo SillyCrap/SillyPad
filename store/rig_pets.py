@@ -41,6 +41,16 @@ def mug_and_strap(co, c):
     return core | shiny | brown | letters
 
 
+def drool_on_tongue(co, c):
+    """Stiffles' sculpted drip of drool: pale, hanging below the tip of his tongue. Stuck there, it looked like a
+    tooth on his tongue (drool is the app's job, as it comes and goes)."""
+    tongue = pink(c) & (co[:, 1] < -0.72) & (co[:, 2] < 0.0)
+    if not tongue.any():
+        return np.zeros(len(co), bool)
+    tip = co[tongue][np.argmin(co[tongue][:, 2])]
+    return (c.min(axis=1) > 0.5) & (co[:, 2] < tip[2] + 0.015) & (np.hypot(co[:, 0] - tip[0], co[:, 1] - tip[1]) < 0.05)
+
+
 # Landmarks per character (Blender coordinates after glTF import: Z up, the head towards -Y).
 CHARACTERS = {
     "stiffles": dict(
@@ -52,6 +62,7 @@ CHARACTERS = {
         # Everything above his back (the horns arching over it, the hat, the ears) is solid with the head:
         # otherwise the back half of the horns follows the body and stretches, dragging the bell.
         head_rigid=lambda co: co[:, 2] > 0.32,
+        remove=drool_on_tongue,
         # the lower jaw: hinge at the back of the mouth, which vertices move with it
         # (his big upper front teeth hang down to z 0.03: they stay with the head; the lower jaw is all below 0.01)
         jaw=((0, -0.62, 0.08), (0, -0.88, 0.0), lambda co: (co[:, 1] < -0.6) & (co[:, 2] < 0.014) & (co[:, 2] > -0.4) & (np.abs(co[:, 0]) < 0.24)),
@@ -251,6 +262,44 @@ def island_of(mesh, start):
     root = find(weld[start])
     members = np.array([i for i in range(len(co)) if find(weld[i]) == root])
     return members if len(members) < len(co) * 0.3 else None
+
+
+def rim_texture(me, head, C, R, n_cap):
+    """Skin the lid with the face's own texture: each point of the lid takes the texture of the purple rim skin round
+    the eye in the same direction from its centre (so the lid looks like the rest of him, painted fur and shading,
+    not a flat sheet). Returns the face's material for the lid to use, or None if there's no rim to copy."""
+    co = np.array([v.co[:] for v in head.data.vertices]); cols = vertex_colours(head)
+    hd = head.data
+    uv = np.empty(len(hd.loops) * 2, dtype=np.float32); hd.uv_layers.active.data.foreach_get("uv", uv); uv = uv.reshape(-1, 2)
+    vi = np.empty(len(hd.loops), dtype=np.int64); hd.loops.foreach_get("vertex_index", vi)
+    vuv = np.zeros((len(co), 2)); cnt = np.zeros(len(co))
+    np.add.at(vuv, vi, uv); np.add.at(cnt, vi, 1); vuv /= np.maximum(cnt, 1)[:, None]
+    c3 = np.array(C[:]); d = co - c3; dist = np.linalg.norm(d, axis=1)
+    purple = (cols[:, 2] - cols[:, 1] > 0.04) & (cols[:, 0] - cols[:, 1] > 0.02) & (cols.max(axis=1) < 0.8)
+    rim = purple & (dist > R * 0.9) & (dist < R * 1.7)
+    if rim.sum() < 20:
+        return None
+    rdir = d[rim] / dist[rim][:, None]; ruv = vuv[rim]
+    # one small patch of that skin (just above the eye), spread smoothly over the whole lid: its painted colour and
+    # fur, with no seams (picking texture point by point crossed the texture's islands and drew cracks)
+    # the lightest clearly purple spot on the rim (dark plum or brown fur made the lids look bruised or muddy)
+    rc = cols[rim]
+    clear = (rc[:, 2] - rc[:, 1] > 0.07) & (rc[:, 0] - rc[:, 1] > 0.04)
+    lum = rc @ np.array([0.3, 0.5, 0.2])
+    pool = np.nonzero(clear)[0] if clear.sum() >= 5 else np.arange(len(rc))
+    best = pool[np.argsort(lum[pool])[int(len(pool) * 0.85)]]      # bright, not a highlight
+    centre = ruv[best]
+    print("LID SKIN colour", np.round(rc[best], 2))
+    lv = np.array([v.co[:] for v in me.vertices])[:n_cap] - c3
+    layer = me.uv_layers.new(name="UVMap")
+    for loop in me.loops:
+        k = loop.vertex_index
+        if k < n_cap:
+            x, y, z = lv[k] / max(R, 1e-6)
+            layer.data[loop.index].uv = (float(centre[0] + 0.006 * x), float(centre[1] + 0.006 * (y + z) * 0.7))
+        else:
+            layer.data[loop.index].uv = (float(centre[0]), float(centre[1]))
+    return hd.materials[0]
 
 
 def make_face(arm, who, mesh=None):
@@ -468,7 +517,8 @@ def make_face(arm, who, mesh=None):
                     lash_faces.append((a, b, c2, d))
             me = bpy.data.meshes.new(f"lid_{side}")
             me.from_pydata([tuple(v) for v in verts], [], faces + lash_faces); me.update()
-            me.materials.append(lid_mat); me.materials.append(lash_mat)
+            skin = rim_texture(me, mesh, C, R, n0) if mesh is not None else None
+            me.materials.append(skin or lid_mat); me.materials.append(lash_mat)
             for pi, poly in enumerate(me.polygons):
                 poly.material_index = 1 if pi >= len(faces) else 0
                 poly.use_smooth = True
@@ -544,6 +594,14 @@ def build(src, out, who):
     mesh = [o for o in bpy.context.scene.objects if o.type == 'MESH'][0]
     bpy.context.view_layer.objects.active = mesh
     bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    if c.get("remove"):                                    # bits of the sculpt that don't belong (see each character)
+        import bmesh
+        co0 = np.array([v.co[:] for v in mesh.data.vertices])
+        gone = c["remove"](co0, vertex_colours(mesh))
+        bm = bmesh.new(); bm.from_mesh(mesh.data); bm.verts.ensure_lookup_table()
+        bmesh.ops.delete(bm, geom=[bm.verts[int(i)] for i in np.nonzero(gone)[0]], context='VERTS')
+        bm.to_mesh(mesh.data); bm.free(); mesh.data.update()
+        print("REMOVED", who, int(gone.sum()), "verts")
     verts = np.array([v.co[:] for v in mesh.data.vertices])
     height = verts[:, 2].max() - verts[:, 2].min()
     feet, split = measure_feet(verts, c["floor"], height)
