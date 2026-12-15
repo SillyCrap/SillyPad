@@ -330,8 +330,11 @@ def unregister_uninstall():
 
 
 def remove_folder_after_exit(folder):
-    """The running exe can't delete itself: a hidden cmd waits a moment, then removes the folder."""
-    subprocess.Popen(f'cmd /c ping 127.0.0.1 -n 3 >nul & rmdir /s /q "{folder}"', shell=True,
+    """The running exe can't delete itself: a hidden cmd waits a moment, then removes the folder. It keeps trying
+    for up to ~40 s: something (Windows Defender scanning the .exe, the exe still letting go) can hold a file for a
+    while, and one try then left the folder behind for good."""
+    subprocess.Popen(f'cmd /c ping 127.0.0.1 -n 3 >nul & for /l %i in (1,1,20) do '
+                     f'@(if exist "{folder}" (rmdir /s /q "{folder}" 2>nul & ping 127.0.0.1 -n 3 >nul))', shell=True,
                      creationflags=NO_WINDOW | 0x00000008, close_fds=True)
 
 
