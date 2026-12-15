@@ -213,8 +213,18 @@ def phone_is_outdated(app_version, bridge_version):
 # ----------------------------------------------------------------------------- tray icon
 
 def make_icon(color):
-    """A small gamepad glyph in the given colour (drawn, so no image files are needed)."""
+    """The taskbar icon: SillyPad's own (Stiffles and Larry) with a status dot in the corner. Without the
+    picture (a bare script), a gamepad glyph in the status colour."""
     from PIL import Image, ImageDraw
+    try:
+        import sillypad_panel
+        img = Image.open(sillypad_panel.asset_path("icon.png")).convert("RGBA").resize((64, 64), Image.LANCZOS)
+        d = ImageDraw.Draw(img)
+        d.ellipse((38, 38, 63, 63), fill=(18, 20, 24, 255))                # a ring so the dot reads on any taskbar
+        d.ellipse((42, 42, 59, 59), fill=color)
+        return img
+    except Exception:  # noqa: BLE001
+        pass
     img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     d.rounded_rectangle((4, 18, 60, 50), radius=14, fill=color)
@@ -256,6 +266,8 @@ class TrayApp:
         self.state = None
         self.update = None                 # (tag, url) when a newer bridge is out
         self.told_outdated = set()         # phones already told about an outdated app
+        self.announced = set()             # phones already announced (connected toasts)
+        self.last_toast = 0.0
         self.icon = pystray.Icon("SillyPadBridge", make_icon(COLORS["waiting"]), "SillyPad Bridge", self.menu())
 
     # --- menu ---
@@ -269,15 +281,16 @@ class TrayApp:
             P.MenuItem(lambda item: self.status_text(), None, enabled=False),
             P.Menu.SEPARATOR,
             P.MenuItem("Player order", P.Menu(lambda: self.player_order_items())),
-            P.MenuItem("Controller type (default)", P.Menu(pad_item("x360"), pad_item("ds4"))),
             P.MenuItem("Game rules…", lambda: self.open_window(self.rules_window)),
             P.MenuItem("Approved phones…", lambda: self.open_window(self.phones_window)),
-            P.MenuItem("Rumble to phone", self.toggle_rumble, checked=lambda item: self.settings["rumble"]),
             P.MenuItem(lambda item: f"Get update {self.update[0]}…" if self.update else "Up to date",
                        self.open_update, visible=lambda item: self.update is not None),
-            P.MenuItem("Check for updates daily", self.toggle_update_check,
-                       checked=lambda item: self.settings["update_check"]),
-            P.MenuItem("Start with Windows", self.toggle_startup, checked=lambda item: self.h["startup_entry"]() is not None),
+            P.MenuItem("Settings", P.Menu(                 # (the panel has these too; here for keyboard users)
+                P.MenuItem("Controller type", P.Menu(pad_item("x360"), pad_item("ds4"))),
+                P.MenuItem("Rumble on the phone", self.toggle_rumble, checked=lambda item: self.settings["rumble"]),
+                P.MenuItem("Start with Windows", self.toggle_startup, checked=lambda item: self.h["startup_entry"]() is not None),
+                P.MenuItem("Check for updates", self.toggle_update_check, checked=lambda item: self.settings["update_check"]),
+            )),
             P.Menu.SEPARATOR,
             P.MenuItem("Open log", lambda: os.startfile(self.h["log_path"]())),
             P.MenuItem("Uninstall SillyPad Bridge…", self.uninstall),
@@ -382,7 +395,7 @@ class TrayApp:
         while True:
             st, text = self.bridge.status()
             if st != self.state:
-                if st == "connected" and self.state is not None:
+                if st == "connected" and self.state is not None and self.worth_telling(text):
                     self.notify(text)
                 elif st == "approve":
                     self.notify("A new phone wants to connect: answer the SillyPad Bridge question.")
@@ -391,6 +404,19 @@ class TrayApp:
             self.icon.title = ("SillyPad Bridge: " + text)[:127]
             self.check_phone_versions()
             time.sleep(1)
+
+    def worth_telling(self, text, quiet=30 * 60):
+        """Connected toasts: for a phone seen for the first time, or after a long quiet spell; never for
+        every Wi-Fi blip (a phone dropping and rejoining in a minute is nothing to announce)."""
+        server = self.bridge.server
+        names = {n for n, _p, _v, _x in server.phones()} if server is not None else set()
+        new = names - self.announced
+        self.announced |= names
+        now = time.time()
+        tell = bool(new) or now - self.last_toast > quiet
+        if tell:
+            self.last_toast = now
+        return tell
 
     def check_phone_versions(self):
         """Tell the user (once per phone) when a phone's SillyPad app is older than this bridge."""
@@ -417,10 +443,39 @@ class TrayApp:
         else:
             threading.Thread(target=builder, daemon=True).start()
 
+    @staticmethod
+    def theme(win):
+        """The small windows match the panel: dark, roomy, Segoe UI."""
+        from tkinter import ttk
+        bg, surf, hi, txt, acc = "#121418", "#1E2128", "#2C3039", "#E8EAF0", "#5A9CFF"
+        win.configure(bg=bg, padx=6, pady=6)
+        for opt, val in (("*Background", bg), ("*Foreground", txt), ("*Font", "{Segoe UI} 10"),
+                         ("*Button.Background", hi), ("*Button.activeBackground", "#3A3F4A"), ("*Button.activeForeground", txt),
+                         ("*Button.relief", "flat"), ("*Button.padX", 12), ("*Button.padY", 5), ("*Button.borderWidth", 0),
+                         ("*Entry.Background", surf), ("*Entry.insertBackground", txt), ("*Entry.relief", "flat"),
+                         ("*Listbox.Background", surf), ("*Listbox.selectBackground", acc), ("*Listbox.relief", "flat"),
+                         ("*Listbox.highlightThickness", 0)):
+            win.option_add(opt, val)
+        st = ttk.Style(win)
+        try:
+            st.theme_use("clam")
+        except Exception:  # noqa: BLE001
+            pass
+        st.configure("Treeview", background=surf, fieldbackground=surf, foreground=txt, rowheight=26, borderwidth=0)
+        st.configure("Treeview.Heading", background=hi, foreground=txt, relief="flat")
+        st.map("Treeview", background=[("selected", acc)], foreground=[("selected", "#0B1020")])
+        st.configure("TCombobox", fieldbackground=surf, background=hi, foreground=txt, arrowcolor=txt)
+        st.map("TCombobox", fieldbackground=[("readonly", surf)], foreground=[("readonly", txt)],
+               selectbackground=[("readonly", surf)], selectforeground=[("readonly", txt)])
+        for opt, val in (("*TCombobox*Listbox.background", surf), ("*TCombobox*Listbox.foreground", txt),
+                         ("*TCombobox*Listbox.selectBackground", acc)):
+            win.option_add(opt, val)
+
     def rules_window(self, parent=None):
         import tkinter as tk
         from tkinter import ttk
         win = tk.Toplevel(parent) if parent is not None else tk.Tk()
+        self.theme(win)
         win.title("SillyPad Bridge: game rules")
         win.attributes("-topmost", True)
         tk.Label(win, text="When a program is in front, the controller type and phone layout switch automatically.\n"
@@ -484,6 +539,7 @@ class TrayApp:
         import tkinter as tk
         trust = self.bridge.trust
         win = tk.Toplevel(parent) if parent is not None else tk.Tk()
+        self.theme(win)
         win.title("SillyPad Bridge: approved phones")
         win.attributes("-topmost", True)
         tk.Label(win, text="These phones may control this PC. Remove one to make it ask again.").pack(padx=12, pady=(12, 6))
@@ -562,6 +618,29 @@ class PanelModel:
 
     def approving(self):
         return self.app.pending
+
+    def pc_name(self):
+        server = self.app.bridge.server
+        return server.name if server is not None else ""
+
+    def devices(self):
+        """[(name, version)] of connected phones that aren't a controller (keyboard & mouse only)."""
+        server = self.app.bridge.server
+        return [(n, v) for n, p, v, _x in server.phones() if not p] if server is not None else []
+
+    def sharing(self):
+        """[(phone name, window title)] being shown on a phone right now."""
+        h = self.app.bridge.screens
+        if h is None or not hasattr(h, "active"):
+            return []
+        trust = self.app.bridge.trust
+        names = trust.data.get("phones", {}) if trust is not None else {}
+        return [(names.get(pid, "a phone"), title) for pid, title in h.active()]
+
+    def stop_sharing(self):
+        h = self.app.bridge.screens
+        if h is not None and hasattr(h, "stop_all"):
+            h.stop_all()
 
     def answer(self, ok):
         self.app.answer(ok)

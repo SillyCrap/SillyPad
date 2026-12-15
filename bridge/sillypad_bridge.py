@@ -412,6 +412,7 @@ class Bridge:
         self.pad_type = "x360"        # "x360" or "ds4" (see sillypad_tray.PAD_TYPES)
         self.bt_connected = False
         self.awaiting_approval = None # name of a phone waiting for the user's OK
+        self.screens = None           # the second screen handler (who is watching which window)
         self.phone_layouts = []       # the phone's layout names (Wi-Fi mode), for game rules
         self.laser = None             # the presenter's laser dot (made the first time a phone points)
         self.trust = None
@@ -587,6 +588,7 @@ class Bridge:
         for attempt in (1, 2):
             try:
                 on_screen = screen.screen_handler(screen.WinSource, log=log) if sys.platform == "win32" else None
+                self.screens = on_screen
                 self.server = net.NetServer(name, trust, self.on_net_events, tracked_approve, log=log,
                                             on_screen=on_screen).start()
                 self.bass = net.BassCapture(open_wasapi_loopback,

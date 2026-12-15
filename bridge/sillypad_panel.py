@@ -255,9 +255,8 @@ class Panel:
                 im = im.transpose(Image.FLIP_LEFT_RIGHT)            # Larry faces Stiffles
             base = im.resize((max(1, round(im.width * h / im.height)), h), Image.LANCZOS)
             frames = {"stand": base,
-                      "squash": base.resize((round(base.width * 1.06), round(base.height * 0.9)), Image.LANCZOS),
-                      "stretch": base.resize((round(base.width * 0.95), round(base.height * 1.07)), Image.LANCZOS),
-                      "asleep": base.rotate(-14 if not flip else 14, resample=Image.BICUBIC, expand=True)}
+                      "squash": base.resize((round(base.width * 1.04), round(base.height * 0.94)), Image.LANCZOS),
+                      "stretch": base.resize((round(base.width * 0.95), round(base.height * 1.07)), Image.LANCZOS)}
             self.art[who] = {k: ImageTk.PhotoImage(v) for k, v in frames.items()}
 
     # --- show / hide ---
@@ -357,6 +356,15 @@ class Panel:
             kw["width"] = self.px(width)
         return self.canvas.create_text(self.px(x), self.px(y), **kw)
 
+    def _fit(self, text, font, width_dp):
+        """Shorten [text] with an ellipsis to fit [width_dp] (names and window titles can be long)."""
+        w = self.px(width_dp)
+        if font.measure(text) <= w:
+            return text
+        while text and font.measure(text + "\u2026") > w:
+            text = text[:-1]
+        return text.rstrip() + "\u2026"
+
     def _hit(self, x0, y0, x1, y1, action):
         self.hits.append((self.px(x0), self.px(y0), self.px(x1), self.px(y1), action))
 
@@ -385,7 +393,27 @@ class Panel:
         now = time.time()
         y = self._scene(state, status_text, players, approving, now)
         pad = 16
-        y += 12
+        # the status strip: a coloured dot, what's going on in plain words, and this PC's name (as phones see it)
+        col = {"connected": "#3CBE64", "approve": AMBER}.get(state, "#8A8F9C")
+        c.create_rectangle(0, self.px(y), self.px(WIDTH), self.px(y + 40), fill=SURFACE, outline="")
+        c.create_oval(self.px(pad), self.px(y + 15), self.px(pad + 10), self.px(y + 25), fill=col, outline="")
+        label = {"connected": "Connected", "approve": "A phone is asking to connect"}.get(state, "Waiting for a phone")
+        self._text(pad + 18, y + 20, label, self.f_title, TEXT, anchor="w")
+        pc = getattr(m, "pc_name", lambda: "")()
+        if pc:
+            self._text(WIDTH - pad, y + 20, f"This PC: {pc}", self.f_small, DIM, anchor="e")
+        y += 40 + 12
+        sharing = getattr(m, "sharing", lambda: [])()
+        if sharing:                                             # never share the screen without saying so
+            self._rrect(pad, y, WIDTH - pad, y + 52, 14, "#3A1E22", outline=DANGER, width=self.px(1))
+            c.create_oval(self.px(pad + 14), self.px(y + 21), self.px(pad + 24), self.px(y + 31), fill=DANGER, outline="")
+            who, title = sharing[0]
+            more = f" (+{len(sharing) - 1} more)" if len(sharing) > 1 else ""
+            room = WIDTH - 2 * pad - 32 - 96
+            self._text(pad + 32, y + 9, self._fit(f"Showing a window on {who}" + more, self.f_title, room), self.f_title, "#FFB4B0")
+            self._text(pad + 32, y + 28, self._fit(f"\u201c{title}\u201d", self.f_small, room), self.f_small, TEXT)
+            self._button(WIDTH - pad - 76, y + 12, WIDTH - pad - 12, y + 40, "Stop", m.stop_sharing, fill=DANGER, fg="#FFFFFF")
+            y += 64
         if approving:
             self._rrect(pad, y, WIDTH - pad, y + 96, 14, "#3A2C12", outline=AMBER, width=self.px(1.5))
             self._text(pad + 14, y + 12, "A new phone wants to connect", self.f_title, AMBER)
@@ -407,21 +435,26 @@ class Panel:
         rows = player_rows(players)
         if not rows:
             self._rrect(pad, y, WIDTH - pad, y + 48, 12, SURFACE)
-            self._text(WIDTH / 2, y + 24, "Nobody's playing yet" if state != "connected" else "Keyboard and mouse only, no controller",
-                       self.f_body, DIM, anchor="center")
+            self._text(WIDTH / 2, y + 24, "No controllers yet", self.f_body, DIM, anchor="center")
             y += 58
         for p, name, sub, up, down in rows:
             self._rrect(pad, y, WIDTH - pad, y + 48, 12, SURFACE)
             col = PLAYER_COLORS.get(p, ACCENT)
             c.create_oval(self.px(pad + 10), self.px(y + 8), self.px(pad + 42), self.px(y + 40), fill=col, outline="")
             self._text(pad + 26, y + 24, str(p), self.f_big, "#101010", anchor="center")
-            self._text(pad + 54, y + 7, name[:30], self.f_body, TEXT)
+            self._text(pad + 54, y + 7, self._fit(name, self.f_body, WIDTH - 2 * pad - 54 - 90), self.f_body, TEXT)
             self._text(pad + 54, y + 27, sub, self.f_small, DIM)
             if up:
                 self._button(WIDTH - pad - 76, y + 10, WIDTH - pad - 46, y + 38, "▲", lambda a=p: m.swap(a, a - 1), hover_key=f"up{p}")
             if down:
                 self._button(WIDTH - pad - 40, y + 10, WIDTH - pad - 10, y + 38, "▼", lambda a=p: m.swap(a, a + 1), hover_key=f"dn{p}")
             y += 54
+        for name, ver in getattr(m, "devices", lambda: [])():     # phones here as keyboard & mouse only
+            self._rrect(pad, y, WIDTH - pad, y + 40, 12, SURFACE)
+            c.create_oval(self.px(pad + 14), self.px(y + 14), self.px(pad + 26), self.px(y + 26), outline=DIM, width=self.px(1.5))
+            self._text(pad + 38, y + 20, self._fit(name, self.f_body, WIDTH - 2 * pad - 38 - 150), self.f_body, TEXT, anchor="w")
+            self._text(WIDTH - pad - 12, y + 20, "keyboard & mouse" + (f" \u00b7 {ver}" if ver else ""), self.f_small, DIM, anchor="e")
+            y += 46
         # settings
         y += 6
         self._text(pad, y, "SETTINGS", self.f_small, DIM)
@@ -505,14 +538,14 @@ class Panel:
                 dy = -46 * math.sin(math.pi * u)
                 frame = "squash" if u < 0.12 or u > 0.9 else "stretch"
             elif md == "asleep" and who == "stiffles":
-                frame, dy = "asleep", 6
+                frame, dy = ("squash" if math.sin(t * 1.3) > 0.6 else "stand"), 3      # dozing: slow, deep breaths
             elif md == "excited":
                 if (t * 1.7 + (0.5 if who == "larry" else 0)) % 1.6 < 0.02:
                     self.hop[who] = now
                 dy = -3 * abs(math.sin(t * 6 + (1 if who == "larry" else 0)))
             elif md == "happy":
                 dy = -5 * abs(math.sin(t * 3.2 + (1.4 if who == "larry" else 0)))
-                if random.random() < 0.004:
+                if random.random() < 0.0015:                     # now and then (every ~20 s), not all the time
                     self.hop[who] = now
             else:
                 dy = 1.5 * math.sin(t * 1.4)                    # Larry, keeping watch, breathing
@@ -561,3 +594,5 @@ class Panel:
 
     def _hover(self, e):
         self.hover = next((k for x0, y0, x1, y1, k in reversed(self.hit_keys) if x0 <= e.x <= x1 and y0 <= e.y <= y1), None)
+        over = any(x0 <= e.x <= x1 and y0 <= e.y <= y1 for x0, y0, x1, y1, _a in self.hits)
+        self.canvas.configure(cursor="hand2" if over else "")

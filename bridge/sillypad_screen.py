@@ -429,8 +429,30 @@ def screen_handler(source_factory, log=print):
     memory = {}
     state = {"source": None}
 
+    sessions = set()
+
     def handle(sock, phone_id):
         if state["source"] is None:
             state["source"] = source_factory()
-        ScreenSession(sock, state["source"], phone_id, memory, log).run()
+        s = ScreenSession(sock, state["source"], phone_id, memory, log)
+        sessions.add(s)
+        try:
+            s.run()
+        finally:
+            sessions.discard(s)
+
+    def active():
+        """[(phone id, window title)] being shown on phones right now (for the panel's "sharing" notice)."""
+        return [(s.phone_id, s.sel.title) for s in list(sessions) if s.alive and s.sel is not None]
+
+    def stop_all():
+        """Stop every second screen now (the panel's Stop button). The phone can pick a window again."""
+        for s in list(sessions):
+            s.alive = False
+            try:
+                s.sock.shutdown(2)
+            except OSError:
+                pass
+    handle.active = active
+    handle.stop_all = stop_all
     return handle
