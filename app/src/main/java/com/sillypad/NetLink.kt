@@ -306,6 +306,15 @@ class NetLink(
         net.post { send(11, data) }
     }
 
+    /** The presenter's laser dot (x, y 0..1 of the PC's screen). Any thread: it goes out on the network thread
+     *  (Android forbids network on the main thread; the error used to drop the whole connection). */
+    fun sendPointer(x: Float, y: Float, on: Boolean) {
+        if (!connected) return
+        val xi = (x.coerceIn(0f, 1f) * 65535).toInt(); val yi = (y.coerceIn(0f, 1f) * 65535).toInt()
+        val data = byteArrayOf((xi and 0xFF).toByte(), (xi shr 8).toByte(), (yi and 0xFF).toByte(), (yi shr 8).toByte(), if (on) 1 else 0)
+        net.post { if (connected) send(ID_POINTER, data) }
+    }
+
     /** Ask the PC to start/stop measuring its bass (bass rumble). Safe to call from any thread. */
     fun sendBassWanted(on: Boolean) {
         net.post { if (connected) send(9, byteArrayOf(if (on) 1 else 0)) }

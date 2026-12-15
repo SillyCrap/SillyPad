@@ -80,11 +80,11 @@ class LaserPointer(ctx: Context, private val hid: HidController) : SensorEventLi
                     val dt = ((e.timestamp - lastT) / 1e9f).coerceIn(0f, 0.05f)
                     val ox = aim.x; val oy = aim.y
                     aim.step(e.values, grav, dt)
-                    if (!sendsDot()) {                                          // Bluetooth: move the mouse instead
-                        mx += (aim.x - ox) * 1600f; my += (aim.y - oy) * 900f
-                        val ix = mx.toInt(); val iy = my.toInt()
-                        if (ix != 0 || iy != 0) { hid.mouseMove(ix, iy); mx -= ix; my -= iy }
-                    }
+                    // the PC's mouse pointer follows too (a pointer to see even without the dot; some slide
+                    // shows use it as their own laser); over Bluetooth it's the only pointer there is
+                    mx += (aim.x - ox) * 1600f; my += (aim.y - oy) * 900f
+                    val ix = mx.toInt(); val iy = my.toInt()
+                    if (ix != 0 || iy != 0) { hid.mouseMove(ix, iy); mx -= ix; my -= iy }
                     send(true)
                 }
                 lastT = e.timestamp
@@ -94,16 +94,12 @@ class LaserPointer(ctx: Context, private val hid: HidController) : SensorEventLi
 
     override fun onAccuracyChanged(s: Sensor?, a: Int) {}
 
-    private fun sendsDot() = hid.net?.connected == true
-
     private fun send(on: Boolean) {
         val net = hid.net ?: return
-        if (!net.connected) return
         val now = android.os.SystemClock.uptimeMillis()
         if (on && now - lastSent < 12) return                                  // ~80 updates a second is plenty
         lastSent = now
-        val xi = (aim.x * 65535).toInt(); val yi = (aim.y * 65535).toInt()
-        net.send(NetLink.ID_POINTER, byteArrayOf((xi and 0xFF).toByte(), (xi shr 8).toByte(), (yi and 0xFF).toByte(), (yi shr 8).toByte(), if (on) 1 else 0))
+        net.sendPointer(aim.x, aim.y, on)                                       // (on the network thread)
     }
 }
 
