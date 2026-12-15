@@ -94,13 +94,13 @@ jobs:
         run: |
           python bridge/test_bridge.py
           python bridge/test_net.py
-          python bridge/test_cast.py
       - name: Test install-on-first-run, start-with-Windows and the tray
         run: |
           pip install -r bridge/requirements.txt
           python bridge/test_windows_startup.py
           python bridge/test_tray.py
           python bridge/test_screen.py
+          python bridge/test_cast.py
           python bridge/test_screen_windows.py
           python bridge/test_laser_windows.py
           python bridge/test_install.py
