@@ -87,6 +87,15 @@ def test_player_order_menu():
     assert t.player_order_entries([]) == []
 
 
+
+def test_pet_sounds_are_off_unless_turned_on():
+    import tempfile, os as _os
+    import sillypad_tray as t
+    st = t.Settings(_os.path.join(tempfile.mkdtemp(), "settings.json"))
+    assert st["pet_sounds"] is False
+    for n in ("stiffles_hello", "larry_hello", "stiffles_laugh", "larry_tap"):
+        assert _os.path.exists(_os.path.join(_os.path.dirname(_os.path.abspath(t.__file__)), "art", "sounds", n + ".wav")), n
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

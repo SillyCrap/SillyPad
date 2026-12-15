@@ -25,7 +25,8 @@ PAD_TYPES = {"x360": "Xbox 360 controller (recommended)", "ds4": "DualShock 4 (o
 class Settings:
     """Small JSON settings file next to the bridge's log."""
 
-    DEFAULTS = {"pad_type": "x360", "rumble": True, "rules": {}, "update_check": True}
+    DEFAULTS = {"pad_type": "x360", "rumble": True, "rules": {}, "update_check": True,
+                "pet_sounds": False}       # Stiffles and Larry stay quiet on the PC unless you turn them on
 
     def __init__(self, path):
         self.path = path
@@ -619,6 +620,19 @@ class PanelModel:
     def approving(self):
         return self.app.pending
 
+    def sound(self, who, what):
+        """A pet's voice (their real ones, from the phone app), only when Pet sounds is on. Never blocks."""
+        if not self.app.settings["pet_sounds"] or sys.platform != "win32":
+            return
+        try:
+            import winsound
+            import sillypad_panel
+            path = sillypad_panel.asset_path(os.path.join("sounds", f"{who}_{what}.wav"))
+            if os.path.exists(path):
+                winsound.PlaySound(path, winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+        except Exception:  # noqa: BLE001 - no sound device: stay quiet
+            pass
+
     def pc_name(self):
         server = self.app.bridge.server
         return server.name if server is not None else ""
@@ -660,8 +674,8 @@ class PanelModel:
         elif key == "rumble":
             if bool(value) != bool(a.settings["rumble"]):
                 a.toggle_rumble()
-        elif key == "update_check":
-            a.settings.set("update_check", bool(value))
+        elif key in ("update_check", "pet_sounds"):
+            a.settings.set(key, bool(value))
         elif key == "startup":
             a.h["set_startup"](bool(value))
 

@@ -35,7 +35,7 @@ class Model:
     version = "test"
     def __init__(self):
         self.ap, self.answered, self.stopped, self.sh = "Pixel", [], 0, [("Pixel", "melonDS")]
-        self.vals = {"pad_type": "x360", "rumble": True, "startup": False, "update_check": True}
+        self.vals = {"pad_type": "x360", "rumble": True, "startup": False, "update_check": True, "pet_sounds": False}
     def status(self): return ("approve" if self.ap else "connected"), ""
     def players(self): return [(1, "Pixel", 0)]
     def swap(self, a, b): pass

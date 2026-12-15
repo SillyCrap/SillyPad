@@ -470,7 +470,8 @@ class Panel:
         self._hit(sx0, y + 9, sx0 + 88, y + 37, lambda: m.set("pad_type", "x360"))
         self._hit(sx0 + 90, y + 9, WIDTH - pad - 10, y + 37, lambda: m.set("pad_type", "ds4"))
         y += 52
-        for key, label in (("rumble", "Rumble on the phone"), ("startup", "Start with Windows"), ("update_check", "Check for updates")):
+        for key, label in (("rumble", "Rumble on the phone"), ("pet_sounds", "Pet sounds"), ("startup", "Start with Windows"),
+                           ("update_check", "Check for updates")):
             on = bool(m.get(key))
             self._rrect(pad, y, WIDTH - pad, y + 42, 12, SURFACE)
             self._text(pad + 14, y + 21, label, self.f_body, TEXT, anchor="w")
@@ -529,6 +530,12 @@ class Panel:
         c.create_rectangle(0, p(horizon + 8), p(WIDTH), p(SCENE_H), fill=_hex(_mix(g, (0, 0, 0), 0.25)), outline="")
         # the pets
         md = mood(state, players, approving)
+        if md != getattr(self, "last_mood", md):               # something happened: one of them says so, once
+            if md == "excited":
+                self._say("larry", "hello")
+            elif md == "happy" and getattr(self, "last_mood", None) == "asleep":
+                self._say("stiffles", "happy")
+        self.last_mood = md
         t = now - self.t0
         for who, x in (("stiffles", 92), ("larry", WIDTH - 92)):
             since = now - self.hop[who]
@@ -584,6 +591,12 @@ class Panel:
         now = time.time()
         self.hop[who] = now
         self.quip = (who, random.choice(QUIPS[who]), now + 2.2)
+        self._say(who, random.choice(["tap", "laugh", "hey"]))
+
+    def _say(self, who, what):
+        say = getattr(self.model, "sound", None)          # (off unless Pet sounds is on: see the model)
+        if say is not None:
+            say(who, what)
 
     # --- input ---
     def _click(self, e):
