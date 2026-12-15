@@ -555,6 +555,52 @@ def test_retry_after_a_no_asks_again():
         srv.stop()
 
 
+def test_a_batch_of_input_is_merged_but_nothing_that_matters_is_lost():
+    pad = lambda buttons, lx: bytes([buttons, 0, 0]) + struct.pack("<hhhh", lx, 0, 0, 0) + bytes(2)
+    ev = [("move", 3, 1), ("pad", pad(0, 10)), ("move", 2, -1), ("pad", pad(0, 20)), ("wheel", 1, 0), ("wheel", 1, 0),
+          ("pad", pad(1, 30)), ("pad", pad(0, 40)), ("move", 1, 1), ("button", 0, True), ("move", 5, 5), ("button", 0, False),
+          ("pad_extra", 1, pad(0, 1)), ("pad_extra", 2, pad(0, 2)), ("pad_extra", 1, pad(0, 3)), ("key", 4, True), ("key", 4, False)]
+    out = n.coalesce(ev)
+    assert out[0] == ("move", 6, 1)                                      # moves before the click add up
+    pads = [e[1] for e in out if e[0] == "pad"]
+    assert pads == [pad(0, 20), pad(1, 30), pad(0, 40)]                  # the A tap survives; in-between sticks go
+    assert ("wheel", 2, 0) in out
+    assert out.index(("button", 0, True)) < out.index(("move", 5, 5)) < out.index(("button", 0, False))   # order kept
+    assert [e for e in out if e[0] == "pad_extra"] == [("pad_extra", 1, pad(0, 3)), ("pad_extra", 2, pad(0, 2))]
+    assert out[-2:] == [("key", 4, True), ("key", 4, False)]
+
+
+def test_a_busy_pc_never_falls_behind_two_phones():
+    """Two phones streaming the touchpad and sticks to a PC that's slow to apply input: no backlog builds up."""
+    calls, moved, lock = [], {}, threading.Lock()
+
+    def slow(ev, player=1):                                                # e.g. a busy controller driver
+        time.sleep(0.004)
+        with lock:
+            calls.append(len(ev))
+            for e in ev:
+                if e[0] == "move":
+                    moved[player] = moved.get(player, 0) + e[1]
+    trust = n.TrustStore(os.path.join(tempfile.mkdtemp(), "trust.json"))
+    srv = n.NetServer("TestPC", trust, slow, lambda pid, name: True, log=lambda *_: None, port=0, host="127.0.0.1").start()
+    try:
+        phones = [Phone(srv.port, f"phone{i}") for i in (1, 2)]
+        for p in phones:
+            p.line()
+        pad = bytes(13)
+        for _ in range(250):                                               # ~2.5 s of input at 100 Hz, sent as fast as possible
+            for p in phones:
+                p.send(bytes([n.ID_MOUSE, 0, 2, 0, 0, 0]))
+                p.send(bytes([n.ID_GAMEPAD]) + pad)
+        sent_at = time.time()
+        assert wait_for(lambda: sum(moved.values()) == 2 * 250 * 2, timeout=5), moved
+        caught_up = time.time() - sent_at
+        assert caught_up < 0.6, f"took {caught_up:.2f} s to catch up"
+        assert len(calls) < 400, f"{len(calls)} batches for 1000 reports: not merged"
+    finally:
+        srv.stop()
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

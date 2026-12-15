@@ -178,6 +178,46 @@ class InputDecoder:
 
 # ----------------------------------------------------------------------------- framing
 
+def coalesce(events):
+    """Input that arrived together -> as few actions as possible, with the same result.
+
+    If the PC falls behind (two phones streaming sticks and the touchpad at once), reports pile up in the
+    network buffer and everything lags further and further behind. So each batch is merged before it's applied:
+      - mouse moves add up, and so do scroll steps (a click or a key in between keeps them apart, so
+        "move, then click" stays in that order);
+      - of several controller reports from the same controller, only the newest is kept, unless a button
+        or the d-pad changed in between: a quick tap is never lost, only in-between stick positions are.
+    Everything else is kept, in order."""
+    out = []
+    last_move = last_wheel = None
+    last_pad = {}
+    for ev in events:
+        k = ev[0]
+        if k == "move":
+            if last_move is not None:
+                m = out[last_move]
+                out[last_move] = ("move", m[1] + ev[1], m[2] + ev[2])
+                continue
+            last_move = len(out)
+        elif k == "wheel":
+            if last_wheel is not None:
+                w = out[last_wheel]
+                out[last_wheel] = ("wheel", w[1] + ev[1], w[2] + ev[2])
+                continue
+            last_wheel = len(out)
+        elif k in ("pad", "pad_extra"):
+            key, body = (k,) if k == "pad" else (k, ev[1]), ev[-1]
+            i = last_pad.get(key)
+            if i is not None and out[i][-1][:3] == body[:3]:     # same buttons: only the sticks moved
+                out[i] = ev
+                continue
+            last_pad[key] = len(out)
+        elif k in ("button", "key"):
+            last_move = last_wheel = None                        # keep moves before / after a click apart
+        out.append(ev)
+    return out
+
+
 def frame(payload):
     return bytes([len(payload)]) + bytes(payload)
 
@@ -708,7 +748,7 @@ class NetServer:
                 self._send(bytes([ID_PING]), client)
                 last_ping = now
             try:
-                data = sock.recv(4096)
+                data = sock.recv(65536)                     # everything that's waiting, in one go
             except socket.timeout:
                 if time.monotonic() - last_rx > IDLE_TIMEOUT:
                     client.drop_reason = f"no signal from the phone for {IDLE_TIMEOUT:.0f} s (Wi-Fi dropped, or the app closed)"
@@ -718,10 +758,11 @@ class NetServer:
                 client.drop_reason = "the phone closed the connection"
                 return
             last_rx = client.last_rx = time.monotonic()
+            events = []
             for payload in reader.feed(data):
-                events = client.decoder.decode(payload)
-                if events:
-                    self._route(client, events)
+                events.extend(client.decoder.decode(payload))
+            if events:
+                self._route(client, coalesce(events))       # merged: a backlog can't build up
 
     def _route(self, client, events):
         main = []
@@ -748,10 +789,11 @@ class NetServer:
     def _deliver(self, events, player):
         """Hand input to the bridge. A problem applying it (e.g. the controller driver missing)
         must never cost the connection: log it once and keep going."""
-        try:
-            self.on_events(events, player)
-        except Exception as e:  # noqa: BLE001
-            key = type(e).__name__ + str(e)[:80]
-            if key not in self.reported_errors:
-                self.reported_errors.add(key)
-                self.log(f"Couldn't apply some input ({e!r}); the connection stays up.")
+        for ev in events:                       # one at a time: one that fails can't take the rest with it
+            try:
+                self.on_events([ev], player)
+            except Exception as e:  # noqa: BLE001
+                key = type(e).__name__ + str(e)[:80]
+                if key not in self.reported_errors:
+                    self.reported_errors.add(key)
+                    self.log(f"Couldn't apply some input ({e!r}); the connection stays up.")
