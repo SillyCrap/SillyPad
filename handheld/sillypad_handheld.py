@@ -73,7 +73,10 @@ class App:
         self.screen = pygame.display.set_mode((1280, 800) if not fullscreen else (0, 0), flags)
         pygame.display.set_caption("SillyPad Handheld")
         pygame.mouse.set_visible(False)
-        pygame.event.set_grab(True)                # the trackpad's pointer stays ours: endless relative motion
+        # No pointer grab: grabbing (relative mouse mode) made a tap on the touchscreen click wherever the hidden
+        # pointer was, not where the finger was, so the side buttons never got taps. Instead the pointer is put
+        # back in the middle each frame while controlling, so the trackpad still moves the PC's mouse endlessly.
+        self.warped = None
         self.big = pygame.font.SysFont(None, 260)
         self.mid = pygame.font.SysFont(None, 56)
         self.small = pygame.font.SysFont(None, 34)
@@ -219,10 +222,13 @@ class App:
             if getattr(e, "touch", False):
                 continue                                                     # the touchscreen's pretend mouse: not the trackpad
             if e.type == pygame.MOUSEBUTTONDOWN and e.button == 1 and self.click_ui(e.pos):
+                self.mdx = self.mdy = 0.0                                    # (the pointer's jump to the finger)
                 continue                                                     # a tap on our buttons (Steam sends touches as clicks)
             if e.type == pygame.MOUSEBUTTONUP and e.button == 1 and self.ui_click_held:
                 self.ui_click_held = False; continue
             if e.type == pygame.MOUSEMOTION:
+                if self.warped is not None and tuple(e.pos) == self.warped:
+                    self.warped = None; continue                             # our own move back to the middle
                 self.mdx += e.rel[0]; self.mdy += e.rel[1]
             elif e.type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP) and e.button in MOUSE_BITS:
                 bit = MOUSE_BITS[e.button]
@@ -268,6 +274,7 @@ class App:
                     self.link.send_mouse(self.mbuttons, int(self.mdx * self.mouse_speed) + gx,
                                          int(self.mdy * self.mouse_speed) + gy, self.mwheel)
                 self.mdx = self.mdy = 0.0; self.mwheel = 0
+                self.recentre()
             else:                                                          # the menu: pick a PC, A to start
                 self.mdx = self.mdy = 0.0; self.mwheel = 0; self.mbuttons = 0   # the trackpad does nothing here
                 if self.bridges:
@@ -282,6 +289,19 @@ class App:
             return False
         self.draw()
         return True
+
+    def recentre(self):
+        """While controlling, keep the hidden pointer in the middle so the trackpad never runs into an edge."""
+        if not self.focused or self.scr_mode is not None:
+            return
+        w, h = self.screen.get_size()
+        c = ((w - self.PANEL_W) // 2, h // 2)
+        if pygame.mouse.get_pos() != c:
+            self.warped = c
+            try:
+                pygame.mouse.set_pos(c)
+            except pygame.error:
+                self.warped = None
 
     def click_ui(self, pos):
         """A click (or a touch Steam turned into one) on a button: do it, and keep it from the PC."""

@@ -283,6 +283,11 @@ def test_side_panel_taps_connect_stop_and_quit_and_never_reach_the_pc():
         app.draw()
         assert "connect" in app.panel_hit and "quit" in app.panel_hit and "update" in app.panel_hit
         assert "pc:0" in app.buttons_hit                       # the PC itself is tappable too
+        assert not pygame.event.get_grab()                     # (a grab put taps where the hidden pointer was)
+        # a tap as Steam's Game Mode sends it: a plain left click where the finger is, through the event loop
+        pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=app.panel_hit["connect"].center))
+        assert app.step() and app.controlling
+        app.stop_controlling(); app.draw()
         assert app.click_ui(app.panel_hit["connect"].center)
         assert app.controlling
         app.draw()
