@@ -28,8 +28,8 @@ SOURCES = {
     "handheld-deck": ("SillyCrap/SillyPad", "SillyPadHandheld-SteamDeck.tar.gz"),
     "handheld-win": ("SillyCrap/SillyPad", "SillyPadHandheld.exe"),
     "phone": ("SillyCrap/SillyPad", "SillyPad.apk"),
-    "game-win": ("SillyCrap/SillyCrap-GrandAdventures", "GrandAdventures-Windows.zip"),
-    "game-linux": ("SillyCrap/SillyCrap-GrandAdventures", "GrandAdventures-SteamDeck.tar.gz"),
+    "game-win": ("SillyCrap/SillyCrap-GrandAdventures", "GrandAdventures.exe"),
+    "game-linux": ("SillyCrap/SillyCrap-GrandAdventures", "GrandAdventures.x86_64"),
     "game-android": ("SillyCrap/SillyCrap-GrandAdventures", "GrandAdventures.apk"),
 }
 CHECK_EVERY = 3 * 60 * 60          # seconds between looks at GitHub
