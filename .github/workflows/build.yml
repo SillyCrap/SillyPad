@@ -37,6 +37,7 @@ jobs:
         with:
           name: SillyPad-apk
           path: SillyPad.apk
+          retention-days: 2           # (builds are big: releases keep their own copies)
 
   # Signed app bundle for Google Play. Needs two repository secrets (see store/PUBLISHING.md):
   #   UPLOAD_KEYSTORE_BASE64  the upload key file, base64-encoded
@@ -122,6 +123,7 @@ jobs:
           path: |
             dist/SillyPadBridge.exe
             dist/SillyPadHandheld.exe
+          retention-days: 2           # (builds are big: releases keep their own copies)
 
   bridge-linux:
     runs-on: ubuntu-latest
@@ -149,6 +151,7 @@ jobs:
         with:
           name: SillyPadBridge-SteamDeck
           path: SillyPadBridge-SteamDeck.tar.gz
+          retention-days: 2           # (builds are big: releases keep their own copies)
 
   handheld-linux:
     # SillyPad Handheld for the Steam Deck, as one ready-made program (Python and pygame inside).
@@ -186,6 +189,7 @@ jobs:
         with:
           name: SillyPadHandheld-SteamDeck
           path: SillyPadHandheld-SteamDeck.tar.gz
+          retention-days: 2           # (builds are big: releases keep their own copies)
 
   release:
     if: startsWith(github.ref, 'refs/tags/')
