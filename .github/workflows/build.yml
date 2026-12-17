@@ -1,6 +1,6 @@
 name: Build
 
-# Every push builds the Android APK and the Windows bridge (downloadable from the run's "Artifacts").
+# Every push builds and checks the Android APK, the bridges and the handheld app (nothing is stored).
 # Pushing a tag like v1.0.0 (or just 1.0.0) also publishes them as a GitHub Release.
 on:
   push:
@@ -33,12 +33,14 @@ jobs:
           python3 -m pip install --quiet pillow
           ./gradlew --no-daemon testDebugUnitTest -PbridgeE2E assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk SillyPad.apk
-      - uses: actions/upload-artifact@v4
-        if: startsWith(github.ref, 'refs/tags/')     # (only for a release: plain pushes store nothing)
-        with:
-          name: SillyPad-apk
-          path: SillyPad.apk
-          retention-days: 1               # (just long enough for the release job to pick them up)
+      - name: Attach to the release (straight on, nothing kept in Actions storage)
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes "" 2>/dev/null || true
+          gh release upload "$GITHUB_REF_NAME" SillyPad.apk --clobber -R "$GITHUB_REPOSITORY"
 
   # Signed app bundle for Google Play. Needs two repository secrets (see store/PUBLISHING.md):
   #   UPLOAD_KEYSTORE_BASE64  the upload key file, base64-encoded
@@ -118,14 +120,14 @@ jobs:
           pip install pygame
           python handheld/test_handheld.py
           pyinstaller --onefile --noconsole --name SillyPadHandheld --icon bridge/sillypad.ico --paths handheld handheld/sillypad_handheld.py
-      - uses: actions/upload-artifact@v4
-        if: startsWith(github.ref, 'refs/tags/')     # (only for a release: plain pushes store nothing)
-        with:
-          name: SillyPadBridge-windows
-          path: |
-            dist/SillyPadBridge.exe
-            dist/SillyPadHandheld.exe
-          retention-days: 1               # (just long enough for the release job to pick them up)
+      - name: Attach to the release (straight on, nothing kept in Actions storage)
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes "" 2>/dev/null || true
+          gh release upload "$GITHUB_REF_NAME" dist/SillyPadBridge.exe dist/SillyPadHandheld.exe --clobber -R "$GITHUB_REPOSITORY"
 
   bridge-linux:
     runs-on: ubuntu-latest
@@ -149,12 +151,14 @@ jobs:
              "bridge/linux/READ ME FIRST.txt" "bridge/linux/Install SillyPad Bridge.desktop" SillyPadBridge-SteamDeck/
           chmod +x "SillyPadBridge-SteamDeck/Install SillyPad Bridge.desktop"
           tar czf SillyPadBridge-SteamDeck.tar.gz SillyPadBridge-SteamDeck
-      - uses: actions/upload-artifact@v4
-        if: startsWith(github.ref, 'refs/tags/')     # (only for a release: plain pushes store nothing)
-        with:
-          name: SillyPadBridge-SteamDeck
-          path: SillyPadBridge-SteamDeck.tar.gz
-          retention-days: 1               # (just long enough for the release job to pick them up)
+      - name: Attach to the release (straight on, nothing kept in Actions storage)
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes "" 2>/dev/null || true
+          gh release upload "$GITHUB_REF_NAME" SillyPadBridge-SteamDeck.tar.gz --clobber -R "$GITHUB_REPOSITORY"
 
   handheld-linux:
     # SillyPad Handheld for the Steam Deck, as one ready-made program (Python and pygame inside).
@@ -188,29 +192,22 @@ jobs:
           ! grep -q Traceback "$HOME/SillyPadHandheld/handheld.log" 2>/dev/null
           echo "ok: installed and ran for 8 s without an error"
           tar czf SillyPadHandheld-SteamDeck.tar.gz SillyPadHandheld-SteamDeck
-      - uses: actions/upload-artifact@v4
-        if: startsWith(github.ref, 'refs/tags/')     # (only for a release: plain pushes store nothing)
-        with:
-          name: SillyPadHandheld-SteamDeck
-          path: SillyPadHandheld-SteamDeck.tar.gz
-          retention-days: 1               # (just long enough for the release job to pick them up)
+      - name: Attach to the release (straight on, nothing kept in Actions storage)
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes "" 2>/dev/null || true
+          gh release upload "$GITHUB_REF_NAME" SillyPadHandheld-SteamDeck.tar.gz --clobber -R "$GITHUB_REPOSITORY"
 
   release:
     if: startsWith(github.ref, 'refs/tags/')
     needs: [android, bridge, bridge-linux, handheld-linux]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: softprops/action-gh-release@v2       # (the files are already on it: this adds the download guide)
         with:
-          merge-multiple: true
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            SillyPad.apk
-            SillyPadBridge.exe
-            SillyPadBridge-SteamDeck.tar.gz
-            SillyPadHandheld-SteamDeck.tar.gz
-            SillyPadHandheld.exe
           append_body: true        # keep the notes written on GitHub; add the download guide below them
           body: |
 
