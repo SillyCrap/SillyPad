@@ -598,6 +598,42 @@ class TrayApp:
         btns = tk.Frame(win); btns.pack(padx=12, pady=12, fill="x")
         tk.Button(btns, text="Remove selected", command=forget).pack(side="left")
         tk.Button(btns, text="Close", command=win.destroy).pack(side="right")
+
+        # Updates: the GitHub sign-in this PC uses to fetch new builds for your devices (it stays on this PC)
+        up = tk.LabelFrame(win, text="Updates for your devices", padx=8, pady=6)
+        up.pack(padx=12, pady=(0, 12), fill="x")
+        hub = getattr(self.bridge, "hub", None)
+        tk.Label(up, justify="left", wraplength=420, text=(
+            "Paste a GitHub token (read-only access to your SillyPad and game repos) and this PC will fetch new "
+            "builds and offer them to your phone, handhelds and game over Wi-Fi. It never leaves this PC.")).pack(anchor="w")
+        row = tk.Frame(up); row.pack(fill="x", pady=4)
+        tok = tk.StringVar()
+        tk.Entry(row, textvariable=tok, show="•", width=40).pack(side="left", fill="x", expand=True)
+        status = tk.StringVar()
+
+        def show_status():
+            import sillypad_updates as updates
+            have = ", ".join(f"{a} {v['version']}" for a, v in sorted(hub.have.items())) if hub and hub.have else "nothing yet"
+            signed = "signed in" if updates.find_token(hub.settings_dir if hub else "") else "not signed in"
+            status.set(f"GitHub: {signed}.  On hand: {have}.")
+
+        def save():
+            import threading
+            import sillypad_updates as updates
+            t = tok.get().strip()
+            if not t or hub is None:
+                return
+            updates.save_token(hub.settings_dir, t)
+            tok.set("")
+            status.set("Saved. Checking GitHub now…")
+            threading.Thread(target=lambda: (hub.refresh(), win.after(0, show_status)), daemon=True).start()
+
+        tk.Button(row, text="Save", command=save).pack(side="left", padx=6)
+        tk.Label(up, textvariable=status, fg="gray", wraplength=420, justify="left").pack(anchor="w")
+        if hub is None:
+            status.set("The update hub isn't running (see the log).")
+        else:
+            show_status()
         if parent is None:
             win.mainloop()
 
