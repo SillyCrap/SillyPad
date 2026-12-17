@@ -49,7 +49,7 @@ ID_WANT_PLAYER = 14             # phone -> bridge: [which of its controllers (0 
 MAX_PLAYERS = 5                 # players 1-4 are Xbox (XInput, which stops at 4); player 5 is a DualShock 4
 
 # The bridge's version. Must match the app's versionName (a CI test checks this).
-VERSION = "2.4.4"
+VERSION = "2.4.5"
 
 
 def version_tuple(v):
@@ -442,10 +442,11 @@ class NetServer:
     on_screen(sock, phone_id)   serves a phone's second-screen connection (blocks); None = not offered
     """
 
-    def __init__(self, name, trust, on_events, approve, log=print, port=PORT, host="0.0.0.0", on_screen=None):
+    def __init__(self, name, trust, on_events, approve, log=print, port=PORT, host="0.0.0.0", on_screen=None, hub=None):
         self.name = name.replace("\n", " ").replace("\t", " ")[:40] or "PC"
         self.trust, self.on_events, self.approve, self.log = trust, on_events, approve, log
         self.on_screen = on_screen
+        self.hub = hub                           # the update hub (sillypad_updates.UpdateHub), if updates are on
         self.port, self.host = port, host
         self.clients = {}               # phone id -> _Client
         self.pending = {}               # phone id -> approval in progress: {"done": Event, "ok": bool}
@@ -657,6 +658,11 @@ class NetServer:
             line = self._readline(sock, 10)
             if line.startswith("SCREEN "):
                 self._screen(sock, line)
+                return
+            if line.startswith("UPDATE "):                  # a device of ours asking for a newer build of itself
+                import sillypad_updates as updates
+                updates.serve(sock, line, self.hub, self.trust.trusted,
+                              lambda dev, what: self._ask(dev, what, addr), log=self.log)
                 return
             hello = parse_hello(line)
             if hello is None:

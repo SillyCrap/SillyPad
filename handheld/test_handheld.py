@@ -265,7 +265,7 @@ def test_update_finds_a_newer_release_and_swaps_the_program():
     u.swap_in_deck(buf.getvalue(), prog)
     assert open(prog, "rb").read() == b"NEW PROGRAM" and os.access(prog, os.X_OK)
     assert open(os.path.join(d, "install_steamdeck.sh"), "rb").read() == b"#!/bin/bash"
-    up = u.Updater(fetch=lambda url_, timeout: json.dumps(release).encode() if "api" in url_ else b"")
+    up = u.Updater(fetch=lambda url_, timeout: json.dumps(release).encode() if "api" in url_ else b"", discover=lambda t: [])
     up._check()
     assert up.state == "available" and "9.9.9" in up.note
 
@@ -305,6 +305,37 @@ def test_side_panel_taps_connect_stop_and_quit_and_never_reach_the_pc():
         if app.link:
             app.link.stop()
         pygame.quit()
+        srv.stop()
+
+
+def test_the_bridge_hands_out_updates_only_to_its_own_devices():
+    import hashlib, json, tempfile
+    import sillypad_updates as up
+    import handheld_update as u
+    build = b"NEW HANDHELD BUILD" * 1000
+    app = u.my_app()
+    name = up.SOURCES[app][1]
+    release = {"tag_name": "v9.9.9", "assets": [{"name": name, "url": "https://api/asset/1"}]}
+    fake = lambda url, accept: build if "asset" in url else json.dumps(release).encode()
+    d = tempfile.mkdtemp()
+    hub = up.UpdateHub(os.path.join(d, "cache"), d, log=lambda *a: None, fetch=fake)
+    hub.refresh()
+    assert hub.offer(app, "2.4.4")["version"] == "9.9.9" and hub.offer(app, "9.9.9") is None
+    asked = []
+    trust = n.TrustStore(os.path.join(tempfile.mkdtemp(), "t.json"))
+    srv = n.NetServer("TestPC", trust, lambda ev, player=1: None, lambda pid, nm: asked.append(pid) or False,
+                      log=lambda *a: None, port=0, host="127.0.0.1", hub=hub).start()
+    try:
+        port = srv.port
+        r = u._bridge_ask("127.0.0.1", port, "2.4.4")              # a stranger: the Bridge asks you, you say no
+        assert r is None and asked == [h.device_id()]
+        trust.trust(h.device_id(), "Deck")                          # allowed now
+        found = u.from_bridges("2.4.4", discover=lambda t: [("127.0.0.1", port, "pc", "TestPC")])
+        assert found and found[2] == "9.9.9"
+        ver, size, digest, data = u._bridge_ask("127.0.0.1", port, "2.4.4", get=True)
+        assert data == build and digest == hashlib.sha256(build).hexdigest()
+        assert u._bridge_ask("127.0.0.1", port, "9.9.9") is None    # already up to date
+    finally:
         srv.stop()
 
 

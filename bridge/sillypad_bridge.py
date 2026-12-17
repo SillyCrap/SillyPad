@@ -631,8 +631,14 @@ class Bridge:
                 if self.feed is not None:
                     self.feed.on_cast = self.on_cast
                 self.screens = on_screen
+                try:                                         # the update hub: new builds for our own devices
+                    import sillypad_updates as updates
+                    self.hub = updates.UpdateHub(os.path.join(app_dir(), "updates"), app_dir(), log=log).start()
+                except Exception as e:  # noqa: BLE001
+                    self.hub = None
+                    log(f"Update hub unavailable ({e!r}).")
                 self.server = net.NetServer(name, trust, self.on_net_events, tracked_approve, log=log,
-                                            on_screen=on_screen).start()
+                                            on_screen=on_screen, hub=self.hub).start()
                 self.bass = net.BassCapture(open_wasapi_loopback,
                                             lambda lvl: self.server and self.server.send_bass(lvl), log=log)
                 return

@@ -15,7 +15,7 @@ import threading
 import time
 import uuid
 
-VERSION = "2.4.4"
+VERSION = "2.4.5"
 PORT = 47800
 DISCOVER = b"SILLYPAD_DISCOVER 1"
 ID_PING, ID_MOUSE, ID_GAMEPAD, ID_RUMBLE, ID_PLAYER = 0, 2, 3, 4, 10
