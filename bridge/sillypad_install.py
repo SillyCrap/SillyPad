@@ -16,13 +16,14 @@ old version kept coming back. Now:
 The decisions are plain functions (tested on any OS in test_install.py); the Windows calls are thin.
 """
 import hashlib
+import json
 import os
 import socket
 import subprocess
 import sys
 import time
 
-CONTROL_PORT = 47809             # 127.0.0.1 only: "VERSION", "SHOW", "QUIT"
+CONTROL_PORT = 47809             # 127.0.0.1 only: "VERSION", "SHOW", "QUIT", "PADMAP"
 UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\SillyPadBridge"
 NO_WINDOW = 0x08000000
 
@@ -129,10 +130,11 @@ def running_version():
 
 
 class ControlServer:
-    """Answers VERSION / SHOW / QUIT on 127.0.0.1 so a second launch can find this bridge."""
+    """Answers VERSION / SHOW / QUIT and optionally the read-only PADMAP on loopback."""
 
-    def __init__(self, version, on_show, on_quit, port=CONTROL_PORT):
+    def __init__(self, version, on_show, on_quit, port=CONTROL_PORT, on_padmap=None):
         self.version, self.on_show, self.on_quit, self.port = version, on_show, on_quit, port
+        self.on_padmap = on_padmap
         self.sock = None
 
     def start(self):
@@ -157,9 +159,28 @@ class ControlServer:
                 return
             try:
                 c.settimeout(2)
-                line = c.recv(64).decode(errors="replace").strip().upper()
+                # The request is a short line. TCP may split it across reads.
+                request = bytearray()
+                while len(request) < 64 and b"\n" not in request:
+                    chunk = c.recv(64 - len(request))
+                    if not chunk:
+                        break
+                    request.extend(chunk)
+                    # Older callers may omit the newline on a complete command.
+                    if request.strip().upper() in (b"VERSION", b"SHOW", b"QUIT", b"PADMAP"):
+                        break
+                line = request.decode(errors="replace").strip().upper()
                 if line == "VERSION":
                     c.sendall(f"SillyPadBridge {self.version}\n".encode())
+                elif line == "PADMAP" and self.on_padmap is not None:
+                    # Only controller identity, not phone names/IDs, addresses,
+                    # keystrokes or account details. Errors degrade to unsupported.
+                    try:
+                        result = self.on_padmap()
+                        data = json.dumps(result, separators=(",", ":")).encode("utf-8")
+                        c.sendall(data + b"\n")
+                    except Exception:  # an unavailable driver cannot kill the control server
+                        c.sendall(b"?\n")
                 elif line == "SHOW":
                     c.sendall(b"OK\n"); self.on_show()
                 elif line == "QUIT":
@@ -417,3 +438,4 @@ def relaunch_later(command, seconds=3):
     """Start [command] again a moment after this process has gone (the new bridge needs the old one's port)."""
     subprocess.Popen(f'cmd /c ping 127.0.0.1 -n {seconds + 1} >nul & start "" {command}', shell=True,
                      creationflags=NO_WINDOW | 0x00000008, close_fds=True)
+

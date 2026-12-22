@@ -108,6 +108,7 @@ jobs:
           python bridge/test_screen_windows.py
           python bridge/test_laser_windows.py
           python bridge/test_install.py
+          python bridge/test_padmap.py
           python bridge/test_panel.py
       - name: Build SillyPadBridge.exe
         run: |
@@ -141,6 +142,7 @@ jobs:
           python3 bridge/linux/test_bridge_linux.py
           python3 bridge/linux/test_takeover_linux.py
           python3 bridge/test_install.py
+          python3 bridge/test_padmap.py
           python3 bridge/test_net.py
           python3 bridge/test_versions.py
           python3 bridge/test_tray.py
@@ -228,3 +230,4 @@ jobs:
             driver (ViGEmBus) is missing, its tray popup installs it in one click.
 
             Tip: the app can hand the Bridge to your computer directly. In SillyPad, open the menu → **Set up your PC**.
+

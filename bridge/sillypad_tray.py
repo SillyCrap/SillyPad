@@ -653,7 +653,8 @@ class TrayApp:
         import sillypad_net as net
         self.start_panel()
         try:
-            inst.ControlServer(net.VERSION, on_show=lambda: self.panel and self.panel.show(), on_quit=self.quit).start()
+            inst.ControlServer(net.VERSION, on_show=lambda: self.panel and self.panel.show(),
+                               on_quit=self.quit, on_padmap=self.bridge.padmap).start()
         except OSError as e:
             self.h["log"](f"Control port busy ({e}); a second launch can't find this bridge.")
         if self.welcome and self.panel:
@@ -768,3 +769,4 @@ class PanelModel:
 
     def quit(self):
         self.app.quit()
+

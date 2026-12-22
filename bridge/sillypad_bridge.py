@@ -397,6 +397,32 @@ def open_wasapi_loopback():
     return (lambda: stream.read(frames, exception_on_overflow=False)), rate, channels, close
 
 
+
+# ViGEm's target index is NOT its XInput user index. Only the explicit user
+# index call is suitable for matching Godot Input.get_joy_info().
+VIGEM_ERROR_NONE = 0x20000000
+
+
+def xinput_user_index(pad, query=None):
+    """Actual XInput user index (0..3) for a live VX360Gamepad, or None.
+
+    vgamepad wraps this API but doesn't surface it as a pad method. Its
+    _busp and _devicep are the pointers to the attached ViGEm client/target.
+    An old/missing driver, a detached target or unknown result is unresolved.
+    query is the native function, replaceable by an injected mock in tests.
+    """
+    import ctypes
+    try:
+        if query is None:
+            from vgamepad.win.vigem_client import vigem_target_x360_get_user_index as query
+        index = ctypes.c_ulong(0xFFFFFFFF)
+        status = query(pad._busp, pad._devicep, ctypes.byref(index))
+        if status == VIGEM_ERROR_NONE and 0 <= index.value <= 3:
+            return int(index.value)
+    except Exception:
+        pass
+    return None
+
 class Bridge:
     def __init__(self, hid, vg, rumble=True, inject=None):
         self.hid, self.vg, self.rumble_on = hid, vg, rumble   # hid / vg may be None (missing)
@@ -457,6 +483,39 @@ class Bridge:
     def kind_for(self, player):
         """Players 1-4 get the chosen kind; player 5 is always a DualShock 4 (Windows' Xbox system stops at 4)."""
         return "ds4" if self.pad_type == "ds4" or player >= 5 else "x360"
+
+    def padmap(self, query=None):
+        """Read-only snapshot for games, matching actual Windows XInput IDs.
+
+        A virtual target can stay plugged in after its owner leaves, or be
+        preallocated for a lower slot. The connected flag distinguishes those
+        neutral targets from phones/forwarded pads belonging to live clients.
+        DS4 has no XInput user index and is intentionally absent.
+        """
+        # Take the network snapshot before acquiring pad_lock. On swap/rejoin
+        # the next request will reflect the new owner; do not disclose names.
+        owners = {1} if self.bt_connected else set()
+        server = self.server
+        if server is not None:
+            owners.update(p for p, _name, _sub in server.players())
+        rows = []
+        with self.pad_lock:
+            for slot, pad in sorted(self.pads.items()):
+                if not 1 <= slot <= 4 or self.kind_for(slot) != "x360":
+                    continue
+                index = xinput_user_index(pad, query)
+                if index is not None:
+                    rows.append(dict(slot=slot, kind="x360", xinput_index=index,
+                                     connected=slot in owners))
+        # A buggy or stale native result can duplicate an index. Neither
+        # result is safe to claim, so omit all ambiguous matches.
+        counts = {}
+        for row in rows:
+            ix = row["xinput_index"]
+            counts[ix] = counts.get(ix, 0) + 1
+        rows = [row for row in rows if counts[row["xinput_index"]] == 1]
+        return dict(schema=1, platform="windows", pads=rows)
+
 
     def _create_pad(self, player):
         kind = self.kind_for(player)
@@ -760,20 +819,31 @@ def run_bridge(rumble, welcome=False):
         except ImportError as e:
             log(f"Taskbar icon unavailable ({e}); running without it.")
 
+    # Console mode may restart its Bridge loop. The control callback must
+    # refer to whichever bridge is live, never a stale virtual target.
+    current_bridge = [None]
+    def console_padmap():
+        bridge = current_bridge[0]
+        return bridge.padmap() if bridge is not None else dict(schema=1, platform="windows", pads=[])
     try:                                             # a later launch can still find (and replace) this one
-        inst.ControlServer(net.VERSION, on_show=lambda: None, on_quit=lambda: os._exit(0)).start()
+        inst.ControlServer(net.VERSION, on_show=lambda: None, on_quit=lambda: os._exit(0),
+                           on_padmap=console_padmap if sys.platform == "win32" else None).start()
     except OSError:
         pass
     while True:   # never give up: any unexpected error just restarts the loop
         try:
             b = Bridge(hid, vg, rumble=rumble, inject=inject)
+            current_bridge[0] = b
             b.start_wifi(approve_phone)
             b.run()
         except KeyboardInterrupt:
             return
         except Exception as e:
+            current_bridge[0] = None
             log(f"Unexpected error, restarting in 3 s: {e!r}")
             time.sleep(3)
+        finally:
+            current_bridge[0] = None
 
 
 def main():
@@ -854,3 +924,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
