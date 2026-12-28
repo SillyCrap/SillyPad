@@ -18,7 +18,7 @@ Requires Android 9+ and a phone that supports "Bluetooth HID Device" mode (most 
 ## Connecting: Wi-Fi mode (recommended, works with every phone)
 Many phones, including some OnePlus models, block the Bluetooth keyboard/mouse feature.
 **Wi-Fi mode works on every phone.** SillyPad sends your input to the free **SillyPad Bridge** on the PC or Steam Deck,
-and the Bridge creates the keyboard, mouse and Xbox controller there (with rumble back to the phone).
+and the Bridge creates the keyboard, mouse and virtual controller there (with rumble back to the phone).
 
 Use it anywhere, with no router or internet needed:
 - **Home Wi-Fi:** phone and PC on the same network.
@@ -171,8 +171,15 @@ You also get a small notification when the phone connects.
 
 Right-click it for:
 - **Status:** which phone is connected, over Wi-Fi or Bluetooth, and the controller type.
-- **Controller type:** **Xbox 360** (recommended, the default, best supported by PC games and Steam),
-  or DualShock 4 (only for the rare game that needs PlayStation buttons).
+- **Controller type:** **Auto** (default for new/unset Windows settings) uses Xbox while XInput slots are available.
+  If all four fill, Auto moves one SillyPad virtual controller to PlayStation DualShock 4 to free an Xbox slot,
+  or starts a new phone as PlayStation when no Xbox slot is free.
+  Choose **Xbox 360** manually for XInput-only games, or **PlayStation DualShock 4** manually.
+  Existing saved Xbox/PlayStation preferences are retained; select Auto once if you want mixed play.
+  A migrated phone stays PlayStation for that session; Auto does not keep switching back and forth.
+  A game may need its controller to rejoin after the native device change: release and press A/Cross or Start again.
+  The new controller waits for a fresh phone report rather than replaying an inherited join press. Manual changes only recreate
+  incompatible targets. Xbox mode falls back to PlayStation for new targets when XInput is full.
 - **Game rules…:** "when *game.exe* is in front, switch the phone to my *Racing* layout"
   (optionally also change the controller type). Leaving the game switches everything back.
   The phone's layouts are offered in a list while it's connected over Wi-Fi.
@@ -189,11 +196,11 @@ That's one more reason Wi-Fi mode is the recommended way.
 
 Game rules are Windows-only for now. On the Steam Deck the bridge always presents an Xbox 360 controller.
 
-## SillyPad Bridge (optional, Windows): in-game rumble + Xbox controller
-Games send rumble only to Xbox-style controllers, so the bridge gives them one:
+## SillyPad Bridge (optional, Windows): in-game rumble + virtual controller
+The bridge gives games a virtual controller and forwards supported rumble:
 
 ```
-GameSir ─▶ Phone ─▶ PC: SillyPad gamepad ─▶ SillyPad Bridge ─▶ virtual Xbox 360 controller ─▶ game
+GameSir ─▶ Phone ─▶ PC: SillyPad gamepad ─▶ SillyPad Bridge ─▶ virtual DS4 or Xbox controller ─▶ game
                          ▲                                                           │
                          └──────────── rumble (glow + controller vibration) ─────────┘
 ```
@@ -202,13 +209,13 @@ GameSir ─▶ Phone ─▶ PC: SillyPad gamepad ─▶ SillyPad Bridge ─▶ v
 2. **Double-click SillyPadBridge.exe once.** It installs itself (no admin needed), adds itself to Windows startup, and starts in the background.
    From then on it **starts silently every time you sign in**: no window, nothing to click, and only one copy ever runs.
 3. Connect SillyPad. The bridge finds the phone by itself, and reconnects whenever the phone drops or comes back.
-4. In games, use the **Xbox controller**. Rumble now reaches the phone: the screen edges glow and your GameSir vibrates.
+4. In games, use the virtual controller. Rumble now reaches the phone: the screen edges glow and your GameSir vibrates.
 
 - **Updating:** double-click a newer SillyPadBridge.exe. It replaces the old one and restarts.
 - **Removing:** run `SillyPadBridge.exe --uninstall`.
 - **Log file:** `%LOCALAPPDATA%\SillyPad\bridge.log`. Run `--console` to watch it live.
 
-Bonus: games that only support Xbox (XInput) controllers now work without Steam.
+For games that require Xbox (XInput), manually choose Xbox in the bridge settings.
 
 **Double input?** Some games and Steam see both the phone's own gamepad and the Xbox one.
 To fix that, install [HidHide](https://github.com/nefarius/HidHide/releases), hide the SillyPad gamepad, and allow `SillyPadBridge.exe` in HidHide.
@@ -264,14 +271,16 @@ It also works on any Linux PC: `sudo python3 bridge/linux/sillypad_bridge_linux.
   since 2.4 GHz Wi-Fi shares the radio band. Keep the phone within a few meters of the PC.
 
 ## Split-screen: several players on one PC
-- **Every phone that connects is its own player** (1–4), with its own virtual Xbox controller on the PC.
+- **Every phone that connects is its own player** (1–5), with its own virtual controller on the PC.
   Each phone shows which player it is, and rumble goes to the right player's phone.
 - **Several controllers on one phone** become extra players: the first works as usual (with your layout's mapping),
   each extra one is the next player (Menu → Mouse and controller → Split-screen).
 - Keyboard and mouse input is shared: any phone can type and move the mouse.
 - A phone that drops and reconnects gets its player number back, and its controller stays plugged in meanwhile,
   so games don't lose track of who's who.
-- Windows supports 4 Xbox controllers; a 5th phone still works as keyboard and mouse.
+- Windows XInput exposes at most four Xbox controllers. Auto uses PlayStation virtual controllers when needed, allowing
+  a fifth mixed controller in games that support both types. In Grand Adventures, press A/Cross or Start
+  on each additional controller to claim its seat. Phone slots are distinct from the physical Xbox numbering.
 
 ## Staying up to date
 The app and SillyPad Bridge tell each other their versions when they connect:

@@ -365,6 +365,21 @@ class Panel:
             text = text[:-1]
         return text.rstrip() + "\u2026"
 
+    def _controller_picker(self, model, y, pad):
+        """Three disjoint selectable regions, including Auto."""
+        selected = model.get("pad_type")
+        left, right = WIDTH - pad - 242, WIDTH - pad - 10
+        width = (right - left) / 3
+        self._rrect(left, y + 9, right, y + 37, 14, BG)
+        for i, (kind, label) in enumerate((("auto", "Auto"), ("x360", "Xbox"), ("ds4", "PlayStation"))):
+            x0, x1 = left + i * width, left + (i + 1) * width
+            on = selected == kind
+            if on:
+                self._rrect(x0 + 2, y + 11, x1 - 2, y + 35, 12, ACCENT)
+            self._text((x0 + x1) / 2, y + 23, label, self.f_small, "#0B1020" if on else DIM, anchor="center")
+            self._hit(x0 + 1, y + 9, x1 - 1, y + 37, lambda k=kind: model.set("pad_type", k))
+            self.hit_keys.append((self.px(x0 + 1), self.px(y + 9), self.px(x1 - 1), self.px(y + 37), "pad:" + kind))
+
     def _hit(self, x0, y0, x1, y1, action):
         self.hits.append((self.px(x0), self.px(y0), self.px(x1), self.px(y1), action))
 
@@ -480,14 +495,7 @@ class Panel:
         y += 20
         self._rrect(pad, y, WIDTH - pad, y + 46, 12, SURFACE)
         self._text(pad + 14, y + 23, "Controller", self.f_body, TEXT, anchor="w")
-        xb = m.get("pad_type") != "ds4"
-        sx0 = WIDTH - pad - 190
-        self._rrect(sx0, y + 9, WIDTH - pad - 10, y + 37, 14, BG)
-        self._rrect(sx0 + 2 if xb else sx0 + 90, y + 11, sx0 + 88 if xb else WIDTH - pad - 12, y + 35, 12, ACCENT)
-        self._text(sx0 + 45, y + 23, "Xbox", self.f_small, "#0B1020" if xb else DIM, anchor="center")
-        self._text(sx0 + 135, y + 23, "PlayStation", self.f_small, DIM if xb else "#0B1020", anchor="center")
-        self._hit(sx0, y + 9, sx0 + 88, y + 37, lambda: m.set("pad_type", "x360"))
-        self._hit(sx0 + 90, y + 9, WIDTH - pad - 10, y + 37, lambda: m.set("pad_type", "ds4"))
+        self._controller_picker(m, y, pad)
         y += 52
         for key, label in (("rumble", "Rumble on the phone"), ("pet_sounds", "Pet sounds"), ("startup", "Start with Windows"),
                            ("update_check", "Check for updates")):

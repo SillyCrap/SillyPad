@@ -3,7 +3,7 @@ SillyPad Bridge for Windows: taskbar (tray) icon, settings, and per-game rules.
 
 Tray icon colour:  grey = waiting for the phone, amber = a new phone is waiting for your OK,
                    green = connected.
-Right-click menu:  status, controller type (Xbox 360 / DualShock 4), game rules, approved phones,
+Right-click menu:  status, controller type (Auto / Xbox 360 / DualShock 4), game rules, approved phones,
                    rumble, start with Windows, open log, quit.
 
 Game rules: "when <game.exe> is in front, act as <controller type> and switch the phone to
@@ -17,15 +17,17 @@ import time
 
 # ----------------------------------------------------------------------------- settings
 
-# Xbox 360 is the default and what PC games and Steam support best. DualShock 4 is an opt-in extra
-# for the occasional game that only shows PlayStation buttons (many PC games don't support it natively).
-PAD_TYPES = {"x360": "Xbox 360 controller (recommended)", "ds4": "DualShock 4 (only for games that need PlayStation buttons)"}
+# Auto starts Xbox and moves an owned virtual target to DS4 only if all four
+# XInput slots are occupied, without changing physical controller types.
+PAD_TYPES = {"auto": "Auto (Xbox until slots fill; recommended)",
+             "x360": "Xbox 360 (for XInput-only games)",
+             "ds4": "PlayStation DualShock 4"}
 
 
 class Settings:
     """Small JSON settings file next to the bridge's log."""
 
-    DEFAULTS = {"pad_type": "x360", "rumble": True, "rules": {}, "update_check": True,
+    DEFAULTS = {"pad_type": "auto", "rumble": True, "rules": {}, "update_check": True,
                 "pet_sounds": False}       # Stiffles and Larry stay quiet on the PC unless you turn them on
 
     def __init__(self, path):
@@ -36,9 +38,11 @@ class Settings:
                 data = json.load(f)
         except (OSError, ValueError):
             data = {}
+        if not isinstance(data, dict):
+            data = {}
         self.data = {**self.DEFAULTS, **{k: v for k, v in data.items() if k in self.DEFAULTS}}
-        if self.data["pad_type"] not in PAD_TYPES:
-            self.data["pad_type"] = "x360"
+        if self.data["pad_type"] not in tuple(PAD_TYPES):
+            self.data["pad_type"] = "auto"
         if not isinstance(self.data["rules"], dict):
             self.data["rules"] = {}
 
@@ -289,7 +293,7 @@ class TrayApp:
             P.MenuItem(lambda item: f"Get update {self.update[0]}…" if self.update else "Up to date",
                        self.open_update, visible=lambda item: self.update is not None),
             P.MenuItem("Settings", P.Menu(                 # (the panel has these too; here for keyboard users)
-                P.MenuItem("Controller type", P.Menu(pad_item("x360"), pad_item("ds4"))),
+                P.MenuItem("Controller type", P.Menu(*(pad_item(key) for key in PAD_TYPES))),
                 P.MenuItem("Rumble on the phone", self.toggle_rumble, checked=lambda item: self.settings["rumble"]),
                 P.MenuItem("Start with Windows", self.toggle_startup, checked=lambda item: self.h["startup_entry"]() is not None),
                 P.MenuItem("Check for updates", self.toggle_update_check, checked=lambda item: self.settings["update_check"]),
@@ -316,6 +320,8 @@ class TrayApp:
         return text
 
     def set_default_pad(self, key):
+        if key not in PAD_TYPES:
+            return
         self.settings.set("pad_type", key)
         if self.rules.active_exe is None:
             self.bridge.set_pad_type(key)

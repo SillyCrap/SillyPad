@@ -35,7 +35,7 @@ class Model:
     version = "test"
     def __init__(self):
         self.ap, self.answered, self.stopped, self.sh = "Pixel", [], 0, [("Pixel", "melonDS")]
-        self.vals = {"pad_type": "x360", "rumble": True, "startup": False, "update_check": True, "pet_sounds": False}
+        self.vals = {"pad_type": "auto", "rumble": True, "startup": False, "update_check": True, "pet_sounds": False}
     def status(self): return ("approve" if self.ap else "connected"), ""
     def players(self): return [(1, "Pixel", 0)]
     def swap(self, a, b): pass
@@ -85,6 +85,24 @@ def test_the_real_panel_asks_shows_sharing_and_closes():
     pn.toggle(); time.sleep(0.6)
     assert pn.visible, "the tray click opens it again"
     pn.call(pn.root.destroy)
+
+
+def test_auto_controller_picker_hit_regions_and_choices():
+    class Recorder:
+        f_small=None
+        def __init__(self):self.hits=[];self.hit_keys=[];self.labels=[]
+        def _rrect(self,*args):pass
+        def _text(self,x,y,label,*args,**kwargs):self.labels.append(label)
+        def _hit(self,*args):self.hits.append(args)
+        def px(self,value):return value
+    m=Model();r=Recorder()
+    sp.Panel._controller_picker(r,m,20,16)
+    assert r.labels==["Auto","Xbox","PlayStation"]
+    assert len(r.hits)==3
+    assert r.hits[0][2]<r.hits[1][0] and r.hits[1][2]<r.hits[2][0]
+    for hit,key in zip(r.hits,("auto","x360","ds4")):
+        hit[-1]()
+        assert m.get("pad_type")==key
 
 
 if __name__ == "__main__":

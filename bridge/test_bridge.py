@@ -107,6 +107,7 @@ def bridge_with_fakes():
     import sillypad_bridge as sb
     FakePad.plugged = []
     b = sb.Bridge(None, FakeVG(), rumble=True)
+    b.pad_type = "x360"  # prior explicit Xbox-mode regression
     b.server = FakeServer()
     return b
 

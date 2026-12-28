@@ -16,14 +16,14 @@ def settings():
 
 def test_settings_defaults_persist_and_bad_values():
     s = settings()
-    assert s["pad_type"] == "x360" and s["rumble"] is True and s["rules"] == {}
+    assert s["pad_type"] == "auto" and s["rumble"] is True and s["rules"] == {}
     s.set("pad_type", "ds4"); s.set_rule("EldenRing.exe", "ds4", "Souls")
     s2 = t.Settings(s.path)
     assert s2["pad_type"] == "ds4" and s2["rules"]["eldenring.exe"] == {"pad": "ds4", "layout": "Souls"}
     with open(s.path, "w") as f:
         f.write('{"pad_type": "n64", "rules": [1, 2]}')
     s3 = t.Settings(s.path)
-    assert s3["pad_type"] == "x360" and s3["rules"] == {}
+    assert s3["pad_type"] == "auto" and s3["rules"] == {}
 
 
 def test_rules_switch_in_and_back_out():
@@ -32,11 +32,11 @@ def test_rules_switch_in_and_back_out():
     s.set_rule("eldenring.exe", "ds4", "")            # act as DualShock 4, keep the phone's layout
     r = t.RuleEngine(s)
     assert r.on_foreground("chrome.exe") is None                       # no rule active: nothing happens
-    assert r.on_foreground("Forza.exe") == ("x360", "Racing")          # case-insensitive
+    assert r.on_foreground("Forza.exe") == ("auto", "Racing")          # case-insensitive
     assert r.on_foreground("forza.exe") is None                        # still the same game
     assert r.on_foreground("explorer.exe") is None                     # taskbar/tray click: not "leaving"
     assert r.on_foreground("eldenring.exe") == ("ds4", "")
-    assert r.on_foreground("chrome.exe") == ("x360", "")               # left the game: back to defaults
+    assert r.on_foreground("chrome.exe") == ("auto", "")               # left the game: back to defaults
     assert r.on_foreground("chrome.exe") is None
 
 
@@ -95,6 +95,52 @@ def test_pet_sounds_are_off_unless_turned_on():
     assert st["pet_sounds"] is False
     for n in ("stiffles_hello", "larry_hello", "stiffles_laugh", "larry_tap"):
         assert _os.path.exists(_os.path.join(_os.path.dirname(_os.path.abspath(t.__file__)), "art", "sounds", n + ".wav")), n
+
+def test_auto_persistence_legacy_manual_and_rule_override():
+    import json
+    s=settings()
+    for pref in ("x360","ds4","auto"):
+        with open(s.path,"w") as f:json.dump({"pad_type":pref},f)
+        assert t.Settings(s.path)["pad_type"]==pref
+    for bad in (None, [], {}, "unknown"):
+        with open(s.path,"w") as f:json.dump({"pad_type":bad},f)
+        assert t.Settings(s.path)["pad_type"]=="auto"
+    with open(s.path,"w") as f:json.dump({"rumble":False},f)
+    assert t.Settings(s.path)["pad_type"]=="auto"
+    s=t.Settings(s.path);s.set("pad_type","x360");s.set_rule("grand.exe","auto","Game")
+    r=t.RuleEngine(s)
+    assert r.on_foreground("grand.exe")==("auto","Game")
+    assert r.on_foreground("explorer.exe") is None
+    assert r.on_foreground("other.exe")==("x360","")
+    assert t.Settings(s.path)["rules"]["grand.exe"]["pad"]=="auto"
+
+
+def test_auto_tray_menu_three_radio_choices_and_manual_change():
+    class Item:
+        def __init__(self,label,action,**kw):self.label,self.action,self.kw=label,action,kw
+    class Menu:
+        SEPARATOR=object()
+        def __init__(self,*items):self.items=items
+    class FakePystray:
+        MenuItem=Item
+    FakePystray.Menu=Menu
+    class Bridge:
+        def __init__(self):self.calls=[]
+        def set_pad_type(self,value):self.calls.append(value)
+    app=t.TrayApp.__new__(t.TrayApp)
+    app.pystray,app.settings,app.bridge=FakePystray,settings(),Bridge()
+    app.rules=t.RuleEngine(app.settings)
+    app.h={}
+    menu=app.menu()
+    prefs=next(i for i in menu.items if getattr(i,"label",None)=="Settings").action
+    selector=next(i for i in prefs.items if getattr(i,"label",None)=="Controller type").action
+    assert [i.label for i in selector.items]==list(t.PAD_TYPES.values())
+    assert [i.kw["checked"](i) for i in selector.items]==[True,False,False]
+    for key,item in zip(t.PAD_TYPES,selector.items):
+        item.action()
+        assert app.settings["pad_type"]==key and app.bridge.calls[-1]==key
+    assert t.Settings(app.settings.path)["pad_type"]=="ds4"
+
 
 if __name__ == "__main__":
     for name, fn in list(globals().items()):

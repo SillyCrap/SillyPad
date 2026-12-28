@@ -469,6 +469,12 @@ class Bridge:
         self.inject = inject          # WinInput for Wi-Fi mode keyboard & mouse
         self.server = None            # net.NetServer when Wi-Fi mode is running
         self.pads = {}                # player -> virtual controller (each phone is its own player)
+        self.join_suppress = {}         # held A / Start must be released after replug
+        self.last_pad_states = {}      # most recent raw report; remember inherited join buttons
+        self.auto_sticky = set()       # once migrated, never oscillate in this session
+        self.auto_next_check = 0.
+        self.auto_stop = threading.Event()
+        self.auto_monitor = None
         self.pad_kinds = {}           # actual attached type, not the requested preference
         self.pad_retry_after = {}     # failed slots retry at most once per two seconds
         self.pad_lock = threading.Lock()
@@ -477,7 +483,7 @@ class Bridge:
         self.last_rumble = {}         # player -> last (big, small) sent
         self.warned_no_vigem = False
         self.bass = None              # bass rumble: listens to the PC's audio while the phone wants it
-        self.pad_type = "x360"        # "x360" or "ds4" (see sillypad_tray.PAD_TYPES)
+        self.pad_type = "auto"        # Xbox while capacity is free, sticky DS4 at saturation
         self.bt_connected = False
         self.awaiting_approval = None # name of a phone waiting for the user's OK
         self.screens = None           # the second screen handler (who is watching which window)
@@ -524,7 +530,7 @@ class Bridge:
 
     def kind_for(self, player):
         """Preferred type; P5 cannot use XInput even if lower slots are sparse."""
-        return "ds4" if self.pad_type == "ds4" or player >= 5 else "x360"
+        return "ds4" if self.pad_type == "ds4" or player >= 5 or (self.pad_type == "auto" and player in self.auto_sticky) else "x360"
 
     def actual_kind(self, player):
         return self.pad_kinds.get(player, self.kind_for(player))
@@ -566,6 +572,8 @@ class Bridge:
         pad.register_notification(callback_function=self._rumble_for(player))
         self.pads[player] = pad
         self.pad_kinds[player] = kind
+        if self.pad_type == "auto" and kind == "ds4":
+            self.auto_sticky.add(player)
         log(f"Player {player}: virtual " + ("DualShock 4" if kind == "ds4" else "Xbox 360") + " controller created.")
 
     def ensure_pad(self, player=1):
@@ -608,51 +616,172 @@ class Bridge:
         self.driver_missing = False
         return True
 
+    def _write_pad(self, pad, kind, s):
+        r = pad.report
+        if kind == "ds4":
+            from sillypad_tray import xinput_to_ds4
+            d = xinput_to_ds4(s)
+            to_c = lambda v: v - 256 if v > 127 else v
+            r.wButtons, r.bSpecial = d["buttons"], d["special"]
+            r.bThumbLX, r.bThumbLY, r.bThumbRX, r.bThumbRY = (to_c(d[k]) for k in ("lx", "ly", "rx", "ry"))
+            r.bTriggerL, r.bTriggerR = to_c(d["lt"]), to_c(d["rt"])
+        else:
+            r.wButtons = s["buttons"]
+            r.bLeftTrigger, r.bRightTrigger = s["lt"], s["rt"]
+            r.sThumbLX, r.sThumbLY, r.sThumbRX, r.sThumbRY = s["lx"], s["ly"], s["rx"], s["ry"]
+        pad.update()
+
     def apply(self, s, player=1):
-        if player < 1:
-            return                                 # a phone without a controller slot
-        with self.pad_lock:                        # Bluetooth and several phones may feed the pads
+        if not 1 <= player <= net.MAX_PLAYERS:
+            return
+        with self.pad_lock:
+            self.last_pad_states[player] = dict(s)
             if not self.ensure_pad(player):
                 return
-            pad = self.pads[player]
-            r = pad.report
-            if self.actual_kind(player) == "ds4":
-                from sillypad_tray import xinput_to_ds4
-                d = xinput_to_ds4(s)
-                to_c = lambda v: v - 256 if v > 127 else v     # report fields are signed bytes
-                r.wButtons, r.bSpecial = d["buttons"], d["special"]
-                r.bThumbLX, r.bThumbLY, r.bThumbRX, r.bThumbRY = (to_c(d[k]) for k in ("lx", "ly", "rx", "ry"))
-                r.bTriggerL, r.bTriggerR = to_c(d["lt"]), to_c(d["rt"])
+            # A/Start are join edges in Grand Adventures. Inherited presses
+            # aren't new intent after a native controller identity changes.
+            held = self.join_suppress.get(player, 0) & s["buttons"]
+            if held:
+                self.join_suppress[player] = held
+                s = dict(s, buttons=s["buttons"] & ~held)
             else:
-                r.wButtons = s["buttons"]
-                r.bLeftTrigger, r.bRightTrigger = s["lt"], s["rt"]
-                r.sThumbLX, r.sThumbLY, r.sThumbRX, r.sThumbRY = s["lx"], s["ly"], s["rx"], s["ry"]
-            pad.update()
+                self.join_suppress.pop(player, None)
+            self._write_pad(self.pads[player], self.actual_kind(player), s)
+
+    def maintain_auto(self, now=None):
+        """When real XInput fills, free ONE slot using only our own target.
+
+        Sticky DS4 avoids repeated reconnections when devices come and go.
+        The new target must attach and accept a report before we release the
+        old one; an unsuccessful migration leaves the existing controller intact.
+        """
+        now = time.monotonic() if now is None else now
+        with self.pad_lock:
+            if self.pad_type != "auto" or now < self.auto_next_check:
+                return False
+            self.auto_next_check = now + 1.
+            candidates = [p for p in self.pads if self.actual_kind(p) == "x360"]
+            if not candidates or xinput_slots_full() is not True:
+                return False
+            # Prefer an idle/reserved target and then the highest logical slot.
+            player = max(candidates, key=lambda p: (p not in self.last_pad_states, p))
+            old = self.pads[player]
+            new = None
+            try:
+                new = self.vg.VDS4Gamepad()
+                new.register_notification(callback_function=self._rumble_for(player))
+                neutral = dict(buttons=0,lt=0,rt=0,lx=0,ly=0,rx=0,ry=0)
+                self._write_pad(new, "ds4", neutral)
+                # Verify the replacement while neutral, then neutralize the
+                # old controller. Never emit a live report before old detach.
+                old.reset(); old.update()
+            except Exception as e:
+                if new is not None:
+                    try:
+                        new.reset(); new.update(); new.unregister_notification()
+                    except Exception:
+                        pass
+                del new
+                try:
+                    if player in self.last_pad_states:
+                        self._write_pad(old, "x360", self.last_pad_states[player])
+                except Exception:
+                    pass
+                self.auto_next_check = now + 5.
+                log(f"Auto: couldn't migrate player {player}; retaining Xbox target ({e!r}).")
+                return False
+            # Commit the logical mapping only after preflight succeeded.
+            # Unregister and release the retired native target before any
+            # active report can appear on the new native device.
+            self.pads[player] = new
+            self.pad_kinds[player] = "ds4"
+            self.auto_sticky.add(player)
+            self.last_rumble.pop(player, None)
+            try:
+                old.unregister_notification()
+            except Exception:
+                pass
+            del old
+            # Wait for a fresh phone report. A/Start that were already held
+            # must be released individually before they can form join edges.
+            held = self.last_pad_states.get(player, neutral)["buttons"] & (XB["A"] | XB["START"])
+            if held:
+                self.join_suppress[player] = held
+            else:
+                self.join_suppress.pop(player, None)
+            log(f"Auto: moved player {player} to PlayStation, freeing one Xbox slot.")
+            return True
+
+    def start_auto_monitor(self):
+        if self.auto_monitor is not None and self.auto_monitor.is_alive():
+            return
+        self.auto_stop.clear()
+        def work():
+            while not self.auto_stop.wait(1.):
+                try:
+                    self.maintain_auto()
+                except Exception as e:
+                    log(f"Auto controller monitor: {e!r}")
+        self.auto_monitor = threading.Thread(target=work,daemon=True)
+        self.auto_monitor.start()
 
     def set_pad_type(self, pad_type):
-        """Switch between Xbox 360 and DualShock 4: games see the controllers unplug and the new type plug in."""
-        if pad_type not in ("x360", "ds4") or pad_type == self.pad_type:
+        """Change preference; only recreate a target if its effective kind changes."""
+        if pad_type not in ("auto", "x360", "ds4") or pad_type == self.pad_type:
             return
         with self.pad_lock:
             players = sorted(set(self.pads) | set(self.pad_retry_after))
-            old, self.pads, self.pad_type = self.pads, {}, pad_type
-            self.pad_kinds.clear()
+            self.pad_type = pad_type
+            self.auto_sticky.clear()
+            self.auto_next_check = 0.
             self.pad_retry_after.clear()
             self.warned_no_vigem = False
-            self.last_rumble.clear()
-            while old:
-                _, pad = old.popitem()
+            # Keep existing live identities for slots whose actual target
+            # already matches the new effective preference, including P5.
+            replace = []
+            for player in self.pads:
+                desired = self.kind_for(player)
+                actual = self.actual_kind(player)
+                if desired != actual:
+                    # Explicit Xbox can still be impossible if four XInput
+                    # devices are occupied. Don't unplug a working DS4 in
+                    # order to replace it with another DS4.
+                    if desired == "x360" and xinput_slots_full() is True:
+                        if pad_type == "auto":self.auto_sticky.add(player)
+                        continue
+                    replace.append(player)
+            for player in replace:
+                pad = self.pads.pop(player)
+                self.pad_kinds.pop(player, None)
+                self.last_rumble.pop(player, None)
+                self.join_suppress.pop(player, None)
                 try:
                     pad.reset(); pad.update()
-                    pad.unregister_notification()        # its rumble callback goes with it
+                    pad.unregister_notification()
                 except Exception:
                     pass
-                del pad                                   # release every target before allocating replacements
-            import gc
-            gc.collect()
+                del pad
+            if replace:
+                import gc
+                gc.collect()
             for player in players:
-                self.ensure_pad(player)                   # preserve existing logical connections only
-        log("Controller type: " + ("PlayStation DualShock 4" if pad_type == "ds4" else "Xbox 360"))
+                self.ensure_pad(player)
+        log("Controller preference: " + self.controller_status())
+
+    def controller_status(self):
+        """Report preference and actual native targets, never claim a fallback is Xbox."""
+        kinds = set(self.pad_kinds.copy().values())
+        if self.pad_type == "auto":
+            if kinds == {"ds4"}:return "Auto (PlayStation; protects Xbox slots)"
+            if kinds == {"x360","ds4"}:return "Auto (Xbox + PlayStation)"
+            return "Auto (Xbox while slots available)"
+        if self.pad_type == "ds4":
+            return "PlayStation DualShock 4"
+        if kinds == {"ds4"}:
+            return "Xbox preferred; PlayStation fallback"
+        if kinds == {"ds4", "x360"}:
+            return "Xbox + PlayStation fallback"
+        return "Xbox 360"
 
     def switch_phone_layout(self, layout, program=""):
         if self.server is not None and self.server.connected:
@@ -662,14 +791,14 @@ class Bridge:
         """(state, text) for the tray: state is 'waiting', 'approve' or 'connected'."""
         if self.awaiting_approval:
             return "approve", f"\"{self.awaiting_approval}\" is waiting for your OK"
-        ctl = "DualShock 4" if self.pad_type == "ds4" else "Xbox 360"
+        ctl = self.controller_status()
         if self.server is not None and self.server.connected:
             phones = self.server.phones()
             who = ", ".join(f"{name} (P{p})" if p else f"{name} (keyboard/mouse only)" for name, p, _, _ in phones)
             return "connected", f"Connected: {who} · {ctl}"
         if self.bt_connected:
             return "connected", f"Connected: phone (Bluetooth) · {ctl}"
-        return "waiting", "Waiting for the phone…"
+        return "waiting", f"Waiting for the phone… · {ctl}"
 
     def neutral(self, player=None):
         """Let go of everything on one player's controller (or all). The controller stays plugged in,
@@ -677,8 +806,12 @@ class Bridge:
         with self.pad_lock:
             if player is None:
                 self.pad_retry_after.clear()
+                self.last_pad_states.clear()
+                self.join_suppress.clear()
             else:
                 self.pad_retry_after.pop(player, None)
+                self.last_pad_states.pop(player, None)
+                self.join_suppress.pop(player, None)
             for p, pad in self.pads.items():
                 if player is None or p == player:
                     pad.reset()
@@ -808,9 +941,9 @@ class Bridge:
             with self.lock:
                 self.rumble_dev = rdev
             with self.pad_lock:
-                self.ensure_pad(1)
+                attached = self.ensure_pad(1)
             self.bt_connected = True
-            log("Connected to SillyPad. Games now see an Xbox controller."
+            log("Connected to SillyPad. " + (self.controller_status() if attached else "Virtual controller unavailable.")
                   + ("" if self.rumble_on else " (rumble off)"))
             try:
                 gdev.set_nonblocking(False)
@@ -868,7 +1001,7 @@ def run_bridge(rumble, welcome=False):
     try:
         import vgamepad as vg
     except Exception as e:  # ViGEmBus missing: keyboard & mouse still work over Wi-Fi
-        log(f"ViGEmBus not available ({e}); the Xbox controller is off until it's installed.")
+        log(f"ViGEmBus not available ({e}); virtual controllers are off until it's installed.")
         vg = None
     inject = WinInput() if sys.platform == "win32" else None
 
@@ -886,7 +1019,11 @@ def run_bridge(rumble, welcome=False):
                            startup_entry=startup_entry, set_startup=set_startup, approve_fallback=approve_phone)
             app = tray.TrayApp(b, settings, helpers, welcome=welcome)
             ask["fn"] = app.ask_approval
-            app.run()
+            b.start_auto_monitor()
+            try:
+                app.run()
+            finally:
+                b.auto_stop.set()
             return
         except ImportError as e:
             log(f"Taskbar icon unavailable ({e}); running without it.")
@@ -905,8 +1042,14 @@ def run_bridge(rumble, welcome=False):
     while True:   # never give up: any unexpected error just restarts the loop
         try:
             b = Bridge(hid, vg, rumble=rumble, inject=inject)
+            if sys.platform == "win32":
+                from sillypad_tray import Settings
+                settings = Settings(os.path.join(app_dir(), "settings.json"))
+                b.pad_type = settings["pad_type"]
+                b.rumble_on = settings["rumble"] and rumble
             current_bridge[0] = b
             b.start_wifi(approve_phone)
+            b.start_auto_monitor()
             b.run()
         except KeyboardInterrupt:
             return
@@ -915,6 +1058,7 @@ def run_bridge(rumble, welcome=False):
             log(f"Unexpected error, restarting in 3 s: {e!r}")
             time.sleep(3)
         finally:
+            if "b" in locals():b.auto_stop.set()
             current_bridge[0] = None
 
 
