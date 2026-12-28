@@ -61,3 +61,10 @@ claimed by this endpoint; those continue to use normal game fallback. Linux's
 current uinput gamepads share the same Microsoft name and VID/PID. A future
 verified distinct identity is needed before claiming Linux logical slot
 matching.
+
+
+## Mixed physical Xbox and SillyPad phones
+
+The Windows bridge creates only the actual requested logical virtual pad; it never preallocates inactive lower slots. An Xbox-mode phone can fall back to a real DualShock 4 target when all four Windows XInput slots are occupied or the native attach reports a recognized capacity error. The fifth logical phone slot remains DualShock 4. PADMAP emits only actual XInput targets, never a synthetic XInput identity for a DS4. An unmapped DS4 joins through ordinary gamepad controls. Switching the preferred controller type releases existing targets and resets per-slot retry delays. A broken or absent ViGEm driver still has its normal installation prompt.
+
+For four directly connected Xbox controllers plus one phone, connect the physical Xbox controllers first, then connect the phone; alternatively choose PlayStation/DualShock mode for the phone before connecting the physical pads. Five simultaneous XInput devices are not supported. Software tests exercise real localhost control/network traffic with simulated Windows native capacity and driver errors (63 relevant checks). A physical Windows five-controller retest is still required. Do not claim that five physical XInput controllers can work simultaneously.

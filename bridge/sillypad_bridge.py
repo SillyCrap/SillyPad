@@ -423,12 +423,54 @@ def xinput_user_index(pad, query=None):
         pass
     return None
 
+def xinput_slots_full(query=None):
+    """True only when all four real Windows XInput user slots are occupied.
+
+    None means the API is unavailable or returned an unexpected status. Do
+    not use target serial/order as an identity or probe on other platforms.
+    """
+    import ctypes
+    try:
+        if query is None:
+            if sys.platform != "win32":
+                return None
+            for dll in ("xinput1_4.dll", "xinput9_1_0.dll"):
+                try:
+                    query = ctypes.WinDLL(dll, winmode=0x800).XInputGetState
+                    query.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
+                    query.restype = ctypes.c_uint32
+                    break
+                except (OSError, AttributeError):
+                    continue
+            if query is None:
+                return None
+        # XINPUT_STATE is DWORD packet + XINPUT_GAMEPAD (12 bytes).
+        state = (ctypes.c_uint32 * 4)()
+        statuses = [query(index, ctypes.byref(state)) for index in range(4)]
+        if all(status == 0 for status in statuses):
+            return True
+        if 1167 in statuses:  # ERROR_DEVICE_NOT_CONNECTED
+            return False
+    except Exception:
+        pass
+    return None
+
+
+def xinput_capacity_error(error):
+    # vgamepad raises RuntimeError with the named ViGEm error; never treat
+    # BUS_NOT_FOUND / BUS_VERSION_MISMATCH as XInput exhaustion.
+    return str(error) in ("Error: VIGEM_ERROR_NO_FREE_SLOT",
+                          "Error: VIGEM_ERROR_XUSB_USERINDEX_OUT_OF_RANGE")
+
+
 class Bridge:
     def __init__(self, hid, vg, rumble=True, inject=None):
         self.hid, self.vg, self.rumble_on = hid, vg, rumble   # hid / vg may be None (missing)
         self.inject = inject          # WinInput for Wi-Fi mode keyboard & mouse
         self.server = None            # net.NetServer when Wi-Fi mode is running
         self.pads = {}                # player -> virtual controller (each phone is its own player)
+        self.pad_kinds = {}           # actual attached type, not the requested preference
+        self.pad_retry_after = {}     # failed slots retry at most once per two seconds
         self.pad_lock = threading.Lock()
         self.rumble_dev = None
         self.lock = threading.Lock()
@@ -481,15 +523,17 @@ class Bridge:
         threading.Thread(target=message, args=(text,), kwargs={"error": True}, daemon=True).start()
 
     def kind_for(self, player):
-        """Players 1-4 get the chosen kind; player 5 is always a DualShock 4 (Windows' Xbox system stops at 4)."""
+        """Preferred type; P5 cannot use XInput even if lower slots are sparse."""
         return "ds4" if self.pad_type == "ds4" or player >= 5 else "x360"
+
+    def actual_kind(self, player):
+        return self.pad_kinds.get(player, self.kind_for(player))
 
     def padmap(self, query=None):
         """Read-only snapshot for games, matching actual Windows XInput IDs.
 
-        A virtual target can stay plugged in after its owner leaves, or be
-        preallocated for a lower slot. The connected flag distinguishes those
-        neutral targets from phones/forwarded pads belonging to live clients.
+        A virtual target can stay plugged in after its owner leaves. The connected
+        flag distinguishes neutral targets from phones/forwarded live clients.
         DS4 has no XInput user index and is intentionally absent.
         """
         # Take the network snapshot before acquiring pad_lock. On swap/rejoin
@@ -501,7 +545,7 @@ class Bridge:
         rows = []
         with self.pad_lock:
             for slot, pad in sorted(self.pads.items()):
-                if not 1 <= slot <= 4 or self.kind_for(slot) != "x360":
+                if not 1 <= slot <= 4 or self.actual_kind(slot) != "x360":
                     continue
                 index = xinput_user_index(pad, query)
                 if index is not None:
@@ -517,43 +561,62 @@ class Bridge:
         return dict(schema=1, platform="windows", pads=rows)
 
 
-    def _create_pad(self, player):
-        kind = self.kind_for(player)
+    def _create_pad(self, player, kind):
         pad = self.vg.VDS4Gamepad() if kind == "ds4" else self.vg.VX360Gamepad()
         pad.register_notification(callback_function=self._rumble_for(player))
         self.pads[player] = pad
+        self.pad_kinds[player] = kind
         log(f"Player {player}: virtual " + ("DualShock 4" if kind == "ds4" else "Xbox 360") + " controller created.")
 
     def ensure_pad(self, player=1):
-        """Create that player's virtual controller if needed (call with pad_lock held). Never raises:
-        input keeps flowing even if the controller driver is missing or broken.
-        Lower-numbered players are plugged in first, so Windows numbers the controllers to match."""
+        """Attach only the requested logical slot (with pad_lock held).
+
+        Numeric logical seats are assigned by the network, not by Windows'
+        physical XInput index. Never create phantom P1-P4 targets to reach P5.
+        """
+        if not 1 <= player <= net.MAX_PLAYERS:
+            return False
         if player in self.pads:
             return True
         if self.vg is None:
             self._warn_no_controller()
             return False
-        if self.warned_no_vigem:
-            return False                           # creating one already failed; don't retry per report
-        try:
-            for p in range(1, player + 1):
-                if p not in self.pads:
-                    self._create_pad(p)
-        except Exception as e:  # noqa: BLE001  (e.g. VIGEM_ERROR_BUS_NOT_FOUND)
-            log(f"Couldn't create the virtual controller: {e!r}")
-            self._warn_no_controller(repr(e))
+        now = time.monotonic()
+        if now < self.pad_retry_after.get(player, 0.):
             return False
+        kind = self.kind_for(player)
+        try:
+            if kind == "x360" and xinput_slots_full() is True:
+                log(f"Player {player}: all four XInput slots are occupied; using DualShock 4.")
+                kind = "ds4"
+            try:
+                self._create_pad(player, kind)
+            except Exception as e:
+                if kind != "x360" or not xinput_capacity_error(e):
+                    raise
+                log(f"Player {player}: Xbox slot unavailable; using DualShock 4.")
+                self._create_pad(player, "ds4")
+        except Exception as e:
+            self.pad_retry_after[player] = time.monotonic() + 2.
+            log(f"Couldn't create player {player}'s virtual controller: {e!r}")
+            # Capacity is not a missing driver. Keep the installation prompt
+            # for a genuinely absent/broken bus; don't latch every player off.
+            if not xinput_capacity_error(e):
+                self._warn_no_controller(repr(e))
+            return False
+        self.pad_retry_after.pop(player, None)
+        self.driver_missing = False
         return True
 
     def apply(self, s, player=1):
         if player < 1:
-            return                                 # a phone without a controller slot (5th player)
+            return                                 # a phone without a controller slot
         with self.pad_lock:                        # Bluetooth and several phones may feed the pads
             if not self.ensure_pad(player):
                 return
             pad = self.pads[player]
             r = pad.report
-            if self.kind_for(player) == "ds4":
+            if self.actual_kind(player) == "ds4":
                 from sillypad_tray import xinput_to_ds4
                 d = xinput_to_ds4(s)
                 to_c = lambda v: v - 256 if v > 127 else v     # report fields are signed bytes
@@ -571,19 +634,24 @@ class Bridge:
         if pad_type not in ("x360", "ds4") or pad_type == self.pad_type:
             return
         with self.pad_lock:
-            players = sorted(self.pads)
+            players = sorted(set(self.pads) | set(self.pad_retry_after))
             old, self.pads, self.pad_type = self.pads, {}, pad_type
-            for pad in old.values():
+            self.pad_kinds.clear()
+            self.pad_retry_after.clear()
+            self.warned_no_vigem = False
+            self.last_rumble.clear()
+            while old:
+                _, pad = old.popitem()
                 try:
                     pad.reset(); pad.update()
                     pad.unregister_notification()        # its rumble callback goes with it
                 except Exception:
                     pass
-            del old                                       # vgamepad unplugs a virtual pad when it's freed
+                del pad                                   # release every target before allocating replacements
             import gc
             gc.collect()
-            if players:
-                self.ensure_pad(players[-1])              # plug the new type back in, in player order
+            for player in players:
+                self.ensure_pad(player)                   # preserve existing logical connections only
         log("Controller type: " + ("PlayStation DualShock 4" if pad_type == "ds4" else "Xbox 360"))
 
     def switch_phone_layout(self, layout, program=""):
@@ -607,6 +675,10 @@ class Bridge:
         """Let go of everything on one player's controller (or all). The controller stays plugged in,
         so a game doesn't lose track of the player while their phone reconnects."""
         with self.pad_lock:
+            if player is None:
+                self.pad_retry_after.clear()
+            else:
+                self.pad_retry_after.pop(player, None)
             for p, pad in self.pads.items():
                 if player is None or p == player:
                     pad.reset()
