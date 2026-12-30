@@ -140,6 +140,38 @@ class LayoutMenuTest {
         ctl.pause().stop().destroy()
     }
 
+    @Test fun scrollWheelOnlyExistsWithTheActualTouchpadLayout() {
+        val ctl = start {
+            profiles.add(Profile("Custom pointer", keyboard = false))
+            profiles.add(Profile.presentation())
+        }
+        val act = ctl.get()
+        val st = field<AppState>(act, "state")
+        // This is the same switchProfile entry used by the menu's Use layout action.
+        val select = MainActivity::class.java.getDeclaredMethod("switchProfile", Int::class.javaPrimitiveType!!)
+            .apply { isAccessible = true }
+        val modes = listOf("Keyboard & Mouse" to true, "Gaming" to false, "Browsing" to true,
+            "Second screen" to false, "Steam Deck" to true, "Pet World" to false,
+            "Custom pointer" to true, "Presentation" to false, "Keyboard & Mouse" to true)
+        for ((name, expected) in modes) {
+            val i = st.all.indexOfFirst { it.name == name }
+            assertTrue("known layout $name", i >= 0)
+            select.invoke(act, i)
+            layout(act)
+            val root = field<View>(act, "root")
+            val wheel = field<ScrollWheelView?>(act, "wheel")
+            val actual = views(root).filterIsInstance<ScrollWheelView>()
+            assertEquals("wheel visibility for $name", expected, wheel != null)
+            assertEquals("only attached wheels for $name", if (expected) 1 else 0, actual.size)
+            assertEquals("actual touchpad for $name", expected, field<TouchpadView?>(act, "touchpad") != null)
+            if (expected) assertSame(wheel, actual.single())
+            // The side-strip menu still exists in all landscape modes; presentation has its own.
+            assertEquals("menu strip for $name", if (name == "Presentation") 0 else 1,
+                views(root).filterIsInstance<MenuButton>().size)
+        }
+        ctl.pause().stop().destroy()
+    }
+
     @Test @Config(sdk = [34], qualifiers = "w400dp-h800dp-port-xhdpi")
     fun narrowPortraitKeepsSidePanelBoundedAndScrollable() {
         val ctl = start { profiles.add(Profile.presentation()); current = all.lastIndex }

@@ -205,6 +205,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         val middle = FrameLayout(this)
         controllerView = null
         screenView = null
+        wheel = null // do not update a wheel from the previous layout while rebuilding
         if (p.slides) {
             touchpad = null
             middle.addView(PresenterView(this, router, hid, s) { openDrawer() }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -251,13 +252,14 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             content.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, h).apply { setMargins(dp(4), 0, dp(4), dp(4)) })
         } else null
 
-        // The strip beside the camera cutout (left edge without one): scroll wheel on top, Menu below.
+        // The strip beside the camera cutout: Menu stays at the bottom; scrolling is touchpad-only.
         stripLeft = !(cutout.right > 0 && cutout.left == 0)
         val stripW = maxOf(if (stripLeft) cutout.left else cutout.right, dp(50))
         val strip = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val sw = ScrollWheelView(this, hid, s).also { it.scrollSpeed = state.scrollSpeed }
+        val sw = if (touchpad != null) ScrollWheelView(this, hid, s).also { it.scrollSpeed = state.scrollSpeed } else null
         wheel = sw
-        strip.addView(sw, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        // A plain spacer keeps Menu in the same place when the current layout has no touchpad.
+        strip.addView(sw ?: View(this), LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         menuButton = MenuButton(this, s).also { mb ->
             mb.connected = lastConnected
             mb.hint = !state.menuDiscovered
@@ -272,8 +274,8 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         if (showStrip && stripLeft) mainRow.addView(strip, LinearLayout.LayoutParams(stripW, MATCH_PARENT))
         mainRow.addView(content, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
         if (showStrip && !stripLeft) mainRow.addView(strip, LinearLayout.LayoutParams(stripW, MATCH_PARENT))
-        sw.post { sw.hole = holeIn(sw) }
         root.addView(mainRow, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        sw?.post { if (wheel === sw && sw.isAttachedToWindow) sw.hole = holeIn(sw) }
         attachPets(p)
 
         // Edit mode only: a small floating toolbar (gone again when you tap Done)
