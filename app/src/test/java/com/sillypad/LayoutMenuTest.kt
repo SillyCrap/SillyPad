@@ -3,6 +3,9 @@ package com.sillypad
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Button
+import android.graphics.Color
+import android.graphics.drawable.RippleDrawable
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
@@ -109,7 +112,7 @@ class LayoutMenuTest {
             val root = field<View>(act, "root")
             assertEquals("opening just shows options", 0, field<AppState>(act, "state").current)
             assertSame(root, fly.parent)
-            assertTrue(labels(fly).containsAll(listOf("Gaming", "Use layout", "Keyboard", "Layout colour", "Controller button mapping")))
+            assertTrue(labels(fly).containsAll(listOf("Gaming", "Use this layout", "Keyboard", "Layout colour", "Controller button mapping")))
             assertTrue(fly.left >= root.paddingLeft && fly.right <= root.width - root.paddingRight)
             assertTrue(fly.top >= root.paddingTop && fly.bottom <= root.height - root.paddingBottom)
             if (left) assertTrue("submenu is at the drawer's right", fly.left >= menu.right)
@@ -121,6 +124,36 @@ class LayoutMenuTest {
             assertNull(field<View?>(act, "drawer"))
             ctl.pause().stop().destroy()
         }
+    }
+
+    @Test fun useLayoutIsAnExplicitProminentButtonAndActuallySwitches() {
+        val ctl = start(); val act = ctl.get(); val menu = drawer(act, true)
+        val st = field<AppState>(act, "state")
+        val before = st.profile
+        clickLabel(menu, "Gaming"); layout(act)
+        val fly = field<View>(act, "layoutFlyout")
+        val selected = st.all.first { it.name == "Gaming" }
+        val button = views(fly).filterIsInstance<Button>().single { it.text.toString() == "Use this layout" }
+        val colour = st.colorOf(selected)
+        assertSame("preview must not activate the layout", before, st.profile)
+        assertTrue("actual full-width button touch target", button.isClickable && button.isFocusable &&
+            button.height >= (56 * act.resources.displayMetrics.density).toInt() && button.width > fly.width / 2)
+        assertTrue("pressed-state feedback", button.background is RippleDrawable)
+        assertEquals("contrast against selected layout color",
+            if (Color.luminance(colour) > 0.179f) Color.BLACK else Color.WHITE, button.currentTextColor)
+        assertTrue(button.performClick())
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(700)); layout(act)
+        assertSame("only clicking the button switches", selected, st.profile)
+        assertNull(field<View?>(act, "layoutFlyout"))
+        val activeMenu = drawer(act, true)
+        clickLabel(activeMenu, "Gaming"); layout(act)
+        val active = views(field<View>(act, "layoutFlyout")).filterIsInstance<Button>()
+            .single { it.text.toString() == "Return to layout" }
+        assertTrue(active.performClick())
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(700)); layout(act)
+        assertSame(selected, st.profile)
+        assertNull(field<View?>(act, "layoutFlyout"))
+        ctl.pause().stop().destroy()
     }
 
     @Test fun settingBelongsToSelectedNotPreviouslyActiveLayout() {
@@ -180,7 +213,7 @@ class LayoutMenuTest {
         assertTrue(fly.left >= root.paddingLeft && fly.right <= root.width - root.paddingRight)
         assertTrue(fly.top >= root.paddingTop && fly.bottom <= root.height - root.paddingBottom)
         assertTrue(fly.width > 0 && fly.height > 0)
-        assertTrue(labels(fly).containsAll(listOf("Use layout", "Choose what to show", "Smooth picture", "Controller button mapping")))
+        assertTrue(labels(fly).containsAll(listOf("Use this layout", "Choose what to show", "Smooth picture", "Controller button mapping")))
         ctl.pause().stop().destroy()
     }
 }

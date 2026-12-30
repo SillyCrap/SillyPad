@@ -548,7 +548,31 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
                 setOnClickListener { hideLayoutOptions() }
             })
         })
-        row(if (using) "Return to layout" else "Use layout", if (using) "Currently using this layout" else "Switch to this layout") {}
+        // Selecting a row previews its settings; this real button is the explicit
+        // confirmation, separate from the quieter settings rows underneath.
+        val buttonInk = if (Color.luminance(lc) > 0.179f) Color.BLACK else Color.WHITE
+        col.addView(android.widget.Button(this).apply {
+            text = if (using) "Return to layout" else "Use this layout"
+            setAllCaps(false)
+            setTextColor(buttonInk)
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            minHeight = dp(56)
+            minimumHeight = dp(56)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            // A filled layout-colour surface, with contrast and pressed/focused feedback.
+            backgroundTintList = null
+            background = android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf((buttonInk and 0x00FFFFFF) or 0x33000000),
+                GradientDrawable().apply { setColor(lc); cornerRadius = dp(12).toFloat() },
+                GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = dp(12).toFloat() })
+            elevation = dp(3).toFloat()
+            isFocusable = true
+            setOnClickListener { act {} }
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+            setMargins(dp(2), dp(2), dp(2), dp(12))
+        })
         toggle("On-screen controller", "Sticks, D-pad and buttons instead of the touchpad", p.controller) { v ->
             requireEditable { state.profile.controller = v; if (v) state.profile.screen = false; save(); rebuild() }
         }
