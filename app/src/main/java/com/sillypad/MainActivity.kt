@@ -460,7 +460,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         val colour = state.colorOf(selected)
         val panel = ScrollView(this).apply {
             background = GradientDrawable().apply {
-                setColor(blend(state.scheme.surface, colour, 0.10f))
+                setColor(blend(this@MainActivity.state.scheme.surface, colour, 0.10f))
                 cornerRadius = dp(16).toFloat(); setStroke(dp(2), colour)
             }
             elevation = dp(24).toFloat(); isVerticalScrollBarEnabled = true
