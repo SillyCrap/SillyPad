@@ -87,6 +87,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
     private var waitingLabel: TextView? = null
     private var scrim: View? = null
     private var drawer: View? = null
+    private var layoutFlyout: ScrollView? = null
     private var statusView: TextView? = null   // only exist while the drawer is open
     private var padView: TextView? = null
     private var editing = false
@@ -192,6 +193,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         if (requestedOrientation != wantOrientation) requestedOrientation = wantOrientation
         window.decorView.setBackgroundColor(s.bg)
+        hideLayoutOptions()
         statusView = null; padView = null; drawer = null
 
         root = RootFrame(this).apply { setBackgroundColor(s.bg); setPadding(0, cutout.top, 0, cutout.bottom) }
@@ -203,6 +205,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         val middle = FrameLayout(this)
         controllerView = null
         screenView = null
+        wheel = null // do not update a wheel from the previous layout while rebuilding
         if (p.slides) {
             touchpad = null
             middle.addView(PresenterView(this, router, hid, s) { openDrawer() }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -249,13 +252,14 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             content.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, h).apply { setMargins(dp(4), 0, dp(4), dp(4)) })
         } else null
 
-        // The strip beside the camera cutout (left edge without one): scroll wheel on top, Menu below.
+        // The strip beside the camera cutout: Menu stays at the bottom; scrolling is touchpad-only.
         stripLeft = !(cutout.right > 0 && cutout.left == 0)
         val stripW = maxOf(if (stripLeft) cutout.left else cutout.right, dp(50))
         val strip = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val sw = ScrollWheelView(this, hid, s).also { it.scrollSpeed = state.scrollSpeed }
+        val sw = if (touchpad != null) ScrollWheelView(this, hid, s).also { it.scrollSpeed = state.scrollSpeed } else null
         wheel = sw
-        strip.addView(sw, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        // A plain spacer keeps Menu in the same place when the current layout has no touchpad.
+        strip.addView(sw ?: View(this), LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         menuButton = MenuButton(this, s).also { mb ->
             mb.connected = lastConnected
             mb.hint = !state.menuDiscovered
@@ -270,8 +274,8 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         if (showStrip && stripLeft) mainRow.addView(strip, LinearLayout.LayoutParams(stripW, MATCH_PARENT))
         mainRow.addView(content, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
         if (showStrip && !stripLeft) mainRow.addView(strip, LinearLayout.LayoutParams(stripW, MATCH_PARENT))
-        sw.post { sw.hole = holeIn(sw) }
         root.addView(mainRow, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        sw?.post { if (wheel === sw && sw.isAttachedToWindow) sw.hole = holeIn(sw) }
         attachPets(p)
 
         // Edit mode only: a small floating toolbar (gone again when you tap Done)
@@ -401,6 +405,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         panel.animate().translationX(0f).setDuration(160).start()
         scrim?.apply { alpha = 0f; visibility = View.VISIBLE; animate().alpha(1f).setDuration(160).start() }
         drawer = panel
+        panel.setOnScrollChangeListener { _, _, y, _, oldY -> if (y != oldY) hideLayoutOptions() }
         if (Fx.full) (panel.getChildAt(0) as? ViewGroup)?.let { col ->
             for (i in 0 until col.childCount) col.getChildAt(i).apply {
                 alpha = 0f; translationX = if (left) -dp(24).toFloat() else dp(24).toFloat()
@@ -417,6 +422,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
 
     /** Close the drawer, then (optionally) run [then] once it's gone. */
     private fun closeDrawer(then: (() -> Unit)? = null) {
+        hideLayoutOptions()
         val panel = drawer ?: run { then?.invoke(); return }
         drawer = null; statusView = null; padView = null
         updateBackHandling()
@@ -428,9 +434,148 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
 
     private var connDot: View? = null
 
+    /** Close just the side submenu, leaving the main menu and its scroll position intact. */
+    private fun hideLayoutOptions() {
+        layoutFlyout?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        layoutFlyout = null
+    }
+
+    /** Anchor a selected layout's settings beside the drawer, not below its unrelated settings.
+     * On narrow screens the panel overlaps only as much as needed for readable controls. */
+    private fun showLayoutOptions(index: Int, anchor: View) {
+        val main = drawer ?: return
+        val selected = state.all.getOrNull(index) ?: return
+        hideLayoutOptions()
+        val widthAvailable = root.width - root.paddingLeft - root.paddingRight
+        val heightAvailable = root.height - root.paddingTop - root.paddingBottom
+        if (widthAvailable <= 0 || heightAvailable <= 0 || main.width <= 0) return
+        val mainLeft = main.left - root.paddingLeft
+        val mainRight = main.right - root.paddingLeft
+        val leftDrawer = (mainLeft + mainRight) / 2 <= widthAvailable / 2
+        val gap = dp(4)
+        val sideRoom = if (leftDrawer) widthAvailable - mainRight - gap else mainLeft - gap
+        val w = minOf(widthAvailable, dp(320), maxOf(dp(200), sideRoom))
+        val x = if (leftDrawer) (mainRight + gap).coerceIn(0, widthAvailable - w)
+                else (mainLeft - gap - w).coerceIn(0, widthAvailable - w)
+        val colour = state.colorOf(selected)
+        val panel = ScrollView(this).apply {
+            background = GradientDrawable().apply {
+                setColor(blend(this@MainActivity.state.scheme.surface, colour, 0.10f))
+                cornerRadius = dp(16).toFloat(); setStroke(dp(2), colour)
+            }
+            elevation = dp(24).toFloat(); isVerticalScrollBarEnabled = true
+            isClickable = true
+            addView(layoutOptionsContent(selected))
+        }
+        panel.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(heightAvailable, View.MeasureSpec.AT_MOST))
+        val h = panel.measuredHeight.coerceIn(1, heightAvailable)
+        val loc = IntArray(2); anchor.getLocationInWindow(loc)
+        val rootLoc = IntArray(2); root.getLocationInWindow(rootLoc)
+        val y = (loc[1] - rootLoc[1] - root.paddingTop).coerceIn(0, heightAvailable - h)
+        @Suppress("RtlHardcoded") // Coordinates are physical, based on the actual drawer side.
+        val lp = FrameLayout.LayoutParams(w, h, Gravity.TOP or Gravity.LEFT).apply {
+            leftMargin = x; topMargin = y
+        }
+        root.addView(panel, lp)
+        layoutFlyout = panel
+    }
+
+    private fun layoutOptionsContent(p: Profile): View {
+        val s = state.scheme
+        val lc = state.colorOf(p)
+        val dim = (s.text and 0x00FFFFFF) or 0xA6000000.toInt()
+        val faint = (s.text and 0x00FFFFFF) or 0x1F000000
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(10), dp(10), dp(10))
+        }
+        val using = state.profile === p
+        // Merely opening options never switches layouts. An edit or Use action first makes
+        // the specific selected profile current, preserving the old release/save/rebuild path.
+        fun act(action: () -> Unit) = closeDrawer {
+            val target = state.all.indexOfFirst { it === p }
+            if (target >= 0) {
+                if (target != state.current) switchProfile(target)
+                action()
+            }
+        }
+        fun texts(title: String, sub: String?) = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(context).apply { text = title; setTextColor(s.text); textSize = 14f })
+            if (sub != null) addView(TextView(context).apply {
+                text = sub; setTextColor(dim); textSize = 12f; setPadding(0, dp(2), 0, 0)
+            })
+        }
+        fun rowBase() = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(10), dp(10), dp(8), dp(10)); minimumHeight = dp(48)
+            if (col.childCount > 1) col.addView(View(context).apply { setBackgroundColor(faint) },
+                LinearLayout.LayoutParams(MATCH_PARENT, 1))
+            col.addView(this, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+        fun row(title: String, sub: String? = null, value: String? = null, action: () -> Unit) {
+            rowBase().apply {
+                addView(texts(title, listOfNotNull(sub, value).takeIf { it.isNotEmpty() }?.joinToString(" · ")),
+                    LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                addView(TextView(context).apply { text = "›"; setTextColor(lc); textSize = 20f })
+                foreground = android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(faint), null, null)
+                setOnClickListener { act(action) }
+            }
+        }
+        fun toggle(title: String, sub: String?, on: Boolean, change: (Boolean) -> Unit) {
+            rowBase().apply {
+                addView(texts(title, sub), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                addView(android.widget.Switch(context).apply {
+                    isChecked = on
+                    val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+                    thumbTintList = android.content.res.ColorStateList(states, intArrayOf(lc, s.key))
+                    trackTintList = android.content.res.ColorStateList(states,
+                        intArrayOf((lc and 0x00FFFFFF) or 0x80000000.toInt(), faint))
+                    contentDescription = title
+                    setOnCheckedChangeListener { _, v -> act { change(v) } }
+                })
+            }
+        }
+        col.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(6), dp(4), dp(10))
+            addView(layoutDot(lc, true, dim), LinearLayout.LayoutParams(dp(12), dp(12)).apply { marginEnd = dp(8) })
+            addView(TextView(context).apply {
+                text = p.name; setTextColor(lc); textSize = 15f; typeface = Typeface.DEFAULT_BOLD
+            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(TextView(context).apply {
+                text = "×"; setTextColor(dim); textSize = 24f; contentDescription = "Close layout options"
+                minWidth = dp(40); minimumHeight = dp(40); gravity = Gravity.CENTER
+                setOnClickListener { hideLayoutOptions() }
+            })
+        })
+        row(if (using) "Return to layout" else "Use layout", if (using) "Currently using this layout" else "Switch to this layout") {}
+        toggle("On-screen controller", "Sticks, D-pad and buttons instead of the touchpad", p.controller) { v ->
+            requireEditable { state.profile.controller = v; if (v) state.profile.screen = false; save(); rebuild() }
+        }
+        toggle("Second screen", "Show a PC window here", p.screen) { v ->
+            requireEditable { state.profile.screen = v; if (v) state.profile.controller = false; save(); rebuild() }
+        }
+        if (p.screen) {
+            row("Choose what to show", "A window on your PC, or part of it") { pickScreenSource() }
+            row("Picture", "Sharper, or faster on a slow network",
+                state.screenQuality.replaceFirstChar { it.uppercase() }) { screenQualityDialog() }
+            toggle("Smooth picture", "Off keeps pixel-art games crisp", state.screenSmooth) { v ->
+                state.screenSmooth = v; save(); screenView?.smooth = v
+            }
+        }
+        toggle("Keyboard", "Full keyboard along the bottom", p.keyboard) { v ->
+            requireEditable { state.profile.keyboard = v; save(); rebuild() }
+        }
+        if (!p.locked) row("Layout colour", "Its colour in this menu", LayoutColors.nameOf(lc)) { layoutColorDialog() }
+        row("On-screen buttons", "Add, move and edit your own buttons") { requireEditable { editing = true; rebuild() } }
+        row("Controller button mapping", "Change buttons and sticks") {
+            requireEditable { Dialogs.mapping(this, state.profile) { save(); router.profile = state.profile } }
+        }
+        return col
+    }
+
     private fun drawerContent(): View {
         val s = state.scheme
-        val p = state.profile
         val dim = (s.text and 0x00FFFFFF) or 0xA6000000.toInt()
         val faint = (s.text and 0x00FFFFFF) or 0x1F000000
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(16), dp(16), dp(24)) }
@@ -534,10 +679,22 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         // ---- layouts
         header("Layouts")
         val lays = card()
-        state.all.forEachIndexed { i, prof ->
+        val layouts = state.all
+        // An old starter migration or duplicate shortcut can leave identically named built-ins.
+        // Keep the active one if applicable; do not remove any saved profiles (Manage layouts still lists them).
+        fun canonical(name: String, match: (Profile) -> Boolean): Int {
+            val candidates = layouts.indices.filter { layouts[it].name == name && match(layouts[it]) }
+            return if (state.current in candidates) state.current else candidates.firstOrNull() ?: -1
+        }
+        val petIndex = canonical("Pet World") { it.pets }
+        val presenterIndex = canonical("Presentation") { it.slides }
+        layouts.forEachIndexed { i, prof ->
+            if (prof.pets && prof.name == "Pet World" && i != petIndex) return@forEachIndexed
+            if (prof.slides && prof.name == "Presentation" && i != presenterIndex) return@forEachIndexed
             val sub = when {
                 prof.locked -> "Default: keyboard and touchpad"
                 prof.pets -> "Stiffles and Larry's meadow"
+                prof.slides -> "A clicker for slides, laser pointer and timer"
                 prof.screen -> "A PC window on the phone"
                 prof.controller -> "On-screen controller"
                 prof.keyboard -> "Touchpad and keyboard"
@@ -545,7 +702,8 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             }
             val colour = state.colorOf(prof)
             val on = i == state.current
-            row(lays, prof.name, sub, if (on) "Using" else null, lead = layoutDot(colour, on, dim), tint = colour) { switchProfile(i) }.apply {
+            row(lays, prof.name, sub, if (on) "Using" else null, lead = layoutDot(colour, on, dim), tint = colour) {}.apply {
+                setOnClickListener { showLayoutOptions(i, this) }
                 if (on) background = GradientDrawable().apply {          // the chosen layout glows in its colour
                     setColor((colour and 0x00FFFFFF) or 0x24000000)
                     cornerRadius = dp(16).toFloat()
@@ -553,47 +711,13 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             }
         }
         row(lays, "New layout", "Starts as a copy of the current one") { newLayout() }
-        row(lays, "Presentation", "A clicker for slides, held upright: Next, Back, a laser pointer and a timer") { openPresentation() }
+        // A deleted special layout can be restored here, never by a second shortcut elsewhere.
+        if (layouts.none { it.pets })
+            row(lays, "Pet World", "A grassy meadow with just the pets") { openPlayground() }
+        if (layouts.none { it.slides })
+            row(lays, "Presentation", "A clicker for slides, held upright: Next, Back, a laser pointer and a timer") { openPresentation() }
         row(lays, "Manage layouts", "Rename, duplicate or delete") {
             Dialogs.manageProfiles(this, state) { save(); router.profile = state.profile; rebuild() }
-        }
-
-        // ---- this layout
-        val lc = state.colorOf(p)
-        col.addView(LinearLayout(this).apply {                       // "This layout" wears the chosen layout's colour
-            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(6), dp(20), 0, dp(8))
-            addView(layoutDot(lc, true, dim), LinearLayout.LayoutParams(dp(10), dp(10)).apply { marginEnd = dp(8) })
-            addView(TextView(context).apply {
-                text = "This layout: ${p.name}".uppercase(); setTextColor(lc); textSize = 11.5f
-                typeface = Typeface.DEFAULT_BOLD; letterSpacing = 0.1f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
-            })
-        })
-        val cur = card().apply {
-            background = GradientDrawable().apply {
-                setColor(blend(s.surface, lc, 0.10f)); cornerRadius = dp(16).toFloat(); setStroke(dp(2), lc)
-            }
-        }
-        toggle(cur, "On-screen controller", "Sticks, D-pad and buttons instead of the touchpad", p.controller, lc) { v ->
-            closeDrawer { requireEditable { state.profile.controller = v; if (v) state.profile.screen = false; save(); rebuild() } }
-        }
-        toggle(cur, "Second screen", "Show a PC window here, like a DS emulator's touch screen", p.screen, lc) { v ->
-            closeDrawer { requireEditable { state.profile.screen = v; if (v) state.profile.controller = false; save(); rebuild() } }
-        }
-        if (p.screen) {
-            row(cur, "Choose what to show", "A window on your PC, or part of it") { pickScreenSource() }
-            row(cur, "Picture", "Sharper, or faster on a slow network",
-                state.screenQuality.replaceFirstChar { it.uppercase() }, tint = lc) { screenQualityDialog() }
-            toggle(cur, "Smooth picture", "Off keeps pixel-art games crisp", state.screenSmooth, lc) { v ->
-                state.screenSmooth = v; save(); screenView?.smooth = v
-            }
-        }
-        toggle(cur, "Keyboard", "Full keyboard along the bottom", p.keyboard, lc) { v ->
-            closeDrawer { requireEditable { state.profile.keyboard = v; save(); rebuild() } }
-        }
-        if (!p.locked) row(cur, "Layout colour", "Its colour in this menu", LayoutColors.nameOf(lc), tint = lc) { layoutColorDialog() }
-        row(cur, "On-screen buttons", "Add, move and edit your own buttons") { requireEditable { editing = true; rebuild() } }
-        row(cur, "Controller button mapping", "Change what each button and stick does") {
-            requireEditable { Dialogs.mapping(this, state.profile) { save(); router.profile = state.profile } }
         }
 
         // ---- mouse & controller
@@ -627,7 +751,6 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
         // ---- pets
         header("Pets")
         val pc = card()
-        row(pc, "Pet World", "A grassy meadow with just the pets: pet them, fling them, feed them") { openPlayground() }
         toggle(pc, "Pets on gamepad layouts", "Cardboard chaos on the on-screen controller: mash buttons and see (taps go through them)",
             state.petsOnPads) { v ->
             state.petsOnPads = v; save()
@@ -698,6 +821,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
 
     private fun handleBack(): Boolean {
         when {
+            layoutFlyout != null -> hideLayoutOptions()
             drawer != null -> closeDrawer()
             editing -> { editing = false; rebuild() }
             else -> return false
