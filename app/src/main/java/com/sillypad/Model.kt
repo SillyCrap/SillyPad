@@ -412,7 +412,10 @@ class AppState(
                             st.starters = 3
                         }
                         if (st.starters < 4) { st.profiles.add(Profile.secondScreen()); st.starters = 4 }
-                        if (st.starters < 5) { st.profiles.add(Profile.petPlayground()); st.starters = 5 }
+                        if (st.starters < 5) {
+                            if (st.profiles.none { it.pets }) st.profiles.add(Profile.petPlayground())
+                            st.starters = 5
+                        }
                     }
             }.getOrNull()
         }
