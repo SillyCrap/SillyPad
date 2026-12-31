@@ -203,6 +203,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
 
         // Middle: the touchpad with its click bars, or (Gaming layout) a full on-screen controller.
         val middle = FrameLayout(this)
+        controllerView?.reset() // cancel a primed/held stick on layout rebuild
         controllerView = null
         screenView = null
         wheel = null // do not update a wheel from the previous layout while rebuilding
@@ -230,7 +231,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
             }, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(0, dp(8), dp(8), 0) })
         } else if (p.controller) {
             touchpad = null
-            controllerView = VirtualControllerView(this, router, s)
+            controllerView = VirtualControllerView(this, router, s).also { it.editing = editing }
             middle.addView(controllerView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
         } else {
             val padRow = LinearLayout(this).apply { setPadding(dp(6), dp(6), dp(6), dp(6)) }
@@ -1332,7 +1333,7 @@ class MainActivity : Activity(), HidController.Listener, InputManager.InputDevic
 
     override fun onPause() {
         super.onPause()
-        if (ready) { screenLink?.stop(); world.pause() }      // no streaming, no sensors in the background
+        if (ready) { controllerView?.reset(); screenLink?.stop(); world.pause() }      // no streaming, no sensors in the background
         if (ready && petViews.isNotEmpty()) { rememberPets(); state.save(this) }
     }
 

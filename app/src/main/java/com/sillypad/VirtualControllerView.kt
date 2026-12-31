@@ -17,10 +17,9 @@ import kotlin.math.min
 
 /**
  * A full on-screen Xbox-style controller (used by the Gaming layout). Fully multi-touch:
- *  - two analog sticks (drag from the center; a quick tap clicks the stick = L3/R3)
+ *  - two analog sticks (drag from the center; double-tap and hold for L3/R3)
  *  - D-pad you can slide your thumb across (diagonals included)
  *  - A / B / X / Y, LB / RB, LT / RT, View / Guide / Menu
- *  - L3 / R3 buttons (click the sticks in; hold them to hold)
  * It feeds the same virtual gamepad as a real controller (through the InputRouter).
  */
 @SuppressLint("ViewConstructor", "ClickableViewAccessibility")
@@ -37,6 +36,7 @@ class VirtualControllerView(ctx: Context, private val router: InputRouter, priva
     private class Stick(val left: Boolean) : Control() {
         var cx = 0f; var cy = 0f; var radius = 0f
         var kx = 0f; var ky = 0f            // knob offset, -1..1
+        val click = StickClickGesture()
     }
     private class DPad : Control() {
         var cx = 0f; var cy = 0f; var size = 0f
@@ -54,9 +54,7 @@ class VirtualControllerView(ctx: Context, private val router: InputRouter, priva
     private val view = Btn(Pad.BACK, "View", null, true)
     private val menu = Btn(Pad.START, "Menu", null, true)
     private val guide = Btn(Pad.GUIDE, "Guide", null, true)
-    private val l3 = Btn(Pad.L3, "L3", null, true)
-    private val r3 = Btn(Pad.R3, "R3", null, true)
-    private val buttons = listOf(a, b, x, y, lb, rb, lt, rt, view, menu, guide, l3, r3)
+    private val buttons = listOf(a, b, x, y, lb, rb, lt, rt, view, menu, guide)
     private val leftStick = Stick(true)
     private val rightStick = Stick(false)
     private val dpad = DPad()
@@ -64,11 +62,16 @@ class VirtualControllerView(ctx: Context, private val router: InputRouter, priva
     // pointer id -> what it's holding
     private val held = HashMap<Int, Control>()
     private val pressed = HashMap<Btn, Int>()                  // button -> number of fingers on it
-    private val stickDown = HashMap<Stick, Long>()              // stick -> time the finger went down
+    var editing = false
+        set(value) {
+            if (value && !field) reset()
+            field = value
+        }
 
     // ---------------------------------------------------------------- layout (Xbox arrangement)
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+        if (ow > 0 && oh > 0 && (w != ow || h != oh)) reset()
         val m = min(w, h).toFloat()
         fun rect(btn: Btn, l: Float, t: Float, r: Float, bt: Float) = btn.r.set(l * w, t * h, r * w, bt * h)
         fun circle(btn: Btn, fx: Float, fy: Float, rad: Float) = btn.r.set(fx * w - rad, fy * h - rad, fx * w + rad, fy * h + rad)
@@ -82,8 +85,6 @@ class VirtualControllerView(ctx: Context, private val router: InputRouter, priva
         circle(x, fx - sp / w, fy, br); circle(y, fx, fy - sp / h, br)
         val cr = m * 0.06f
         circle(view, 0.42f, 0.24f, cr); circle(menu, 0.58f, 0.24f, cr); circle(guide, 0.50f, 0.12f, cr * 1.1f)
-        // Stick clicks: small buttons tucked beside each stick
-        circle(l3, 0.045f, 0.90f, cr); circle(r3, 0.765f, 0.92f, cr)
     }
 
     // ---------------------------------------------------------------- drawing
@@ -129,10 +130,14 @@ class VirtualControllerView(ctx: Context, private val router: InputRouter, priva
         for (s in listOf(leftStick, rightStick)) {
             fill.color = scheme.surface; c.drawCircle(s.cx, s.cy, s.radius, fill)
             fill.color = alpha(scheme.text, 30); c.drawCircle(s.cx, s.cy, s.radius * 0.62f, fill)
-            fill.color = if (s in stickDown) scheme.keyDown else scheme.key
+            fill.color = if (s in held.values) scheme.keyDown else scheme.key
             c.drawCircle(s.cx + s.kx * s.radius * 0.55f, s.cy + s.ky * s.radius * 0.55f, s.radius * 0.42f, fill)
             text.color = alpha(scheme.text, 140); text.textSize = s.radius * 0.18f
-            c.drawText(if (s.left) "L" else "R", s.cx + s.kx * s.radius * 0.55f,
+            if (s.click.clicked) {
+                ring.color = scheme.accent; ring.strokeWidth = 3 * d
+                c.drawCircle(s.cx + s.kx * s.radius * 0.55f, s.cy + s.ky * s.radius * 0.55f, s.radius * 0.43f, ring)
+            }
+            c.drawText(if (s.left) "L3" else "R3", s.cx + s.kx * s.radius * 0.55f,
                 s.cy + s.ky * s.radius * 0.55f - (text.descent() + text.ascent()) / 2, text)
         }
         // D-pad: a cross; held directions light up
@@ -217,38 +222,47 @@ class VirtualControllerView(ctx: Context, private val router: InputRouter, priva
         dpad.held.clear(); dpad.held.addAll(want)
     }
 
-    private fun down(id: Int, px: Float, py: Float) {
+    private fun clickAction(s: Stick) = Action.pad(if (s.left) Pad.L3 else Pad.R3)
+
+    private fun down(id: Int, px: Float, py: Float, time: Long) {
         val ctl = hit(px, py) ?: return
+        // A second finger cannot steal a stick or its click from its owner.
+        if ((ctl is Stick || ctl is DPad) && ctl in held.values) return
         held[id] = ctl
         when (ctl) {
             is Btn -> press(ctl)
-            is Stick -> { stickDown[ctl] = SystemClock.uptimeMillis(); updateStick(ctl, px, py) }
+            is Stick -> {
+                val clicked = ctl.click.down(time, (px - ctl.cx) / ctl.radius, (py - ctl.cy) / ctl.radius)
+                updateStick(ctl, px, py)
+                if (clicked) {
+                    router.press(clickAction(ctl))
+                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                }
+            }
             is DPad -> updateDpad(px, py)
         }
     }
 
     private fun move(id: Int, px: Float, py: Float) {
         when (val ctl = held[id]) {
-            is Stick -> updateStick(ctl, px, py)
+            is Stick -> {
+                ctl.click.move((px - ctl.cx) / ctl.radius, (py - ctl.cy) / ctl.radius)
+                updateStick(ctl, px, py)
+            }
             is DPad -> updateDpad(px, py)
             else -> {}
         }
     }
 
-    private fun up(id: Int) {
+    private fun up(id: Int, px: Float, py: Float, time: Long, cancelled: Boolean = false) {
         when (val ctl = held.remove(id)) {
             is Btn -> release(ctl)
             is Stick -> {
-                val t = stickDown.remove(ctl) ?: 0L
-                // A quick tap that barely moved the stick = clicking the stick in
-                val quick = SystemClock.uptimeMillis() - t < 220 && hypot(ctl.kx, ctl.ky) < 0.35f
+                val release = if (cancelled) ctl.click.reset() else
+                    ctl.click.up(time, (px - ctl.cx) / ctl.radius, (py - ctl.cy) / ctl.radius)
+                if (release) router.release(clickAction(ctl))
                 ctl.kx = 0f; ctl.ky = 0f
                 router.screenStick(ctl.left, 0f, 0f)
-                if (quick) {                                       // quick tap on a stick = stick click
-                    val click = Action.pad(if (ctl.left) Pad.L3 else Pad.R3)
-                    router.press(click); performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                    postDelayed({ router.release(click) }, 70)
-                }
             }
             is DPad -> { dpad.held.forEach { router.release(Action.pad(it)) }; dpad.held.clear() }
             null -> {}
@@ -256,23 +270,43 @@ class VirtualControllerView(ctx: Context, private val router: InputRouter, priva
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (editing) return true
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 if (e.actionMasked == MotionEvent.ACTION_DOWN) requestUnbufferedDispatch(e)
                 val i = e.actionIndex
-                down(e.getPointerId(i), e.getX(i), e.getY(i))
+                down(e.getPointerId(i), e.getX(i), e.getY(i), e.eventTime)
             }
-            MotionEvent.ACTION_MOVE -> for (i in 0 until e.pointerCount) move(e.getPointerId(i), e.getX(i), e.getY(i))
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> up(e.getPointerId(e.actionIndex))
-            MotionEvent.ACTION_CANCEL -> held.keys.toList().forEach { up(it) }
+            MotionEvent.ACTION_MOVE -> {
+                // A batched drag which returns to centre is still a drag.
+                for (h in 0 until e.historySize) for (i in 0 until e.pointerCount) {
+                    val ctl = held[e.getPointerId(i)] as? Stick ?: continue
+                    ctl.click.move((e.getHistoricalX(i, h) - ctl.cx) / ctl.radius,
+                        (e.getHistoricalY(i, h) - ctl.cy) / ctl.radius)
+                }
+                for (i in 0 until e.pointerCount) move(e.getPointerId(i), e.getX(i), e.getY(i))
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                val i = e.actionIndex
+                // FLAG_CANCELED (0x20) is issued on Android 13+ for palm rejection.
+                up(e.getPointerId(i), e.getX(i), e.getY(i), e.eventTime, e.flags and 0x20 != 0)
+            }
+            MotionEvent.ACTION_CANCEL -> reset()
         }
         invalidate()
         return true
     }
 
-    /** Let go of everything (layout switch, app in background). */
+    /** Let go of everything, including primed (but not yet clicked) gestures. */
     fun reset() {
-        held.keys.toList().forEach { up(it) }
+        held.keys.toList().forEach { up(it, 0f, 0f, 0L, cancelled = true) }
+        listOf(leftStick, rightStick).forEach { it.click.reset() }
+        trails.clear(); flashAt.clear()
         invalidate()
+    }
+
+    override fun onDetachedFromWindow() {
+        reset()
+        super.onDetachedFromWindow()
     }
 }
